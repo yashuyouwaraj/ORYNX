@@ -176,12 +176,35 @@ public class TaskCheckpointService {
             String outputJson,
             String errorMessage
     ) {
+        markTaskTerminal(workflowId, taskKey, taskName, taskType, executionOrder, dependsOnJson,
+                terminalStatus, generation, workerId, attempts, outputJson, errorMessage, null);
+    }
+
+    public void markTaskTerminal(
+            Long workflowId,
+            String taskKey,
+            String taskName,
+            String taskType,
+            Integer executionOrder,
+            String dependsOnJson,
+            TaskCheckpointStatus terminalStatus,
+            Long generation,
+            String workerId,
+            int attempts,
+            String outputJson,
+            String errorMessage,
+            TaskSkipReason skipReason
+    ) {
         long startNs = System.nanoTime();
         try {
             String boundedOutput = enforceOutputBound(outputJson);
+            TaskSkipReason effectiveSkipReason = (terminalStatus == TaskCheckpointStatus.SKIPPED)
+                    ? (skipReason != null ? skipReason : TaskSkipReason.DEPENDENCY_FAILED)
+                    : null;
             executeWithInsertRaceRetry(workflowId, taskKey, () -> {
                 doMarkTaskTerminal(workflowId, taskKey, taskName, taskType, executionOrder,
-                        dependsOnJson, terminalStatus, generation, workerId, attempts, boundedOutput, errorMessage);
+                        dependsOnJson, terminalStatus, generation, workerId, attempts, boundedOutput,
+                        errorMessage, effectiveSkipReason);
                 return Boolean.TRUE;
             });
         } finally {
@@ -201,7 +224,8 @@ public class TaskCheckpointService {
             String workerId,
             int attempts,
             String outputJson,
-            String errorMessage
+            String errorMessage,
+            TaskSkipReason skipReason
     ) {
         long effectiveGen = generation != null ? generation : 1L;
         Instant now = Instant.now();
@@ -223,9 +247,16 @@ public class TaskCheckpointService {
                         workflowId, taskKey, terminalStatus);
                 return;
             }
+            if (existing.getStatus() == TaskCheckpointStatus.SKIPPED
+                    && terminalStatus != TaskCheckpointStatus.SKIPPED) {
+                log.warn("Suppressing regression of SKIPPED checkpoint {}/{} to {}",
+                        workflowId, taskKey, terminalStatus);
+                return;
+            }
             existing.setExecutionGeneration(effectiveGen);
             existing.setWorkerId(workerId);
             existing.setStatus(terminalStatus);
+            existing.setSkipReason(skipReason);
             existing.setAttempt(Math.max(existing.getAttempt() != null ? existing.getAttempt() : 0, attempts));
             if (outputJson != null) {
                 existing.setOutputJson(outputJson);
@@ -250,6 +281,7 @@ public class TaskCheckpointService {
                 .executionOrder(executionOrder)
                 .dependsOnJson(dependsOnJson)
                 .status(terminalStatus)
+                .skipReason(skipReason)
                 .executionGeneration(effectiveGen)
                 .workerId(workerId)
                 .attempt(attempts)

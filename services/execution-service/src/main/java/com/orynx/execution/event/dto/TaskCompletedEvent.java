@@ -16,6 +16,7 @@ public class TaskCompletedEvent {
     private Integer executionOrder;
     private boolean success;
     private boolean skipped;
+    private String skipReason;
     private boolean cancelled;
     private int attempts;
     private Long generation;

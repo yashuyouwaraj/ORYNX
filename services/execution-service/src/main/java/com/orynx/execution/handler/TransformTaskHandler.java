@@ -1,7 +1,10 @@
 package com.orynx.execution.handler;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.orynx.execution.dag.DagDataflowResolver;
 import org.springframework.stereotype.Component;
 
+import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -9,7 +12,7 @@ import java.util.Map;
 
 /**
  * Narrowly scoped, deterministic data transformation handler.
- * Supports only fixed, safe operations (UPPERCASE, LOWERCASE, CONCAT, PICK_KEYS, MERGE_UPSTREAM)
+ * Supports only fixed, safe operations (UPPERCASE, LOWERCASE, CONCAT, PICK_KEYS, MERGE_UPSTREAM, JSON_EXTRACT)
  * with zero scripting, expression evaluation, or shell execution.
  */
 @Component
@@ -18,6 +21,8 @@ public class TransformTaskHandler implements TaskHandler {
     public static final int DEFAULT_MAX_PARTS = 256;
     public static final int DEFAULT_MAX_STRING_CHARS = 16_384;
     public static final int DEFAULT_MAX_MERGED_KEYS = 256;
+    public static final int DEFAULT_MAX_JSON_SOURCE_BYTES = 32_768;
+    private static final ObjectMapper JSON_MAPPER = new ObjectMapper();
 
     @Override
     public String getTaskType() {
@@ -94,11 +99,58 @@ public class TransformTaskHandler implements TaskHandler {
                 }
                 out.putAll(merged);
             }
+            case "JSON_EXTRACT" -> {
+                return executeJsonExtract(cfg);
+            }
             default -> {
                 return TaskHandlerResult.failed("Unsupported TRANSFORM operation: " + op);
             }
         }
         return TaskHandlerResult.ok(out);
+    }
+
+    private TaskHandlerResult executeJsonExtract(Map<String, Object> cfg) {
+        Object rawSource = cfg.get("source");
+        Object rawPath = cfg.get("path");
+        if (!(rawPath instanceof String path) || path.isBlank()) {
+            return TaskHandlerResult.nonRetryableFailed("TRANSFORM JSON_EXTRACT requires a non-blank 'path'");
+        }
+        boolean required = !(cfg.get("required") instanceof Boolean b) || b;
+
+        Object parsedRoot;
+        if (rawSource instanceof Map<?, ?> || rawSource instanceof List<?>) {
+            parsedRoot = rawSource;
+        } else if (rawSource instanceof String jsonStr) {
+            if (jsonStr.getBytes(StandardCharsets.UTF_8).length > DEFAULT_MAX_JSON_SOURCE_BYTES) {
+                return TaskHandlerResult.nonRetryableFailed(
+                        "TRANSFORM JSON_EXTRACT source exceeds maximum size of " + DEFAULT_MAX_JSON_SOURCE_BYTES + " bytes"
+                );
+            }
+            try {
+                parsedRoot = JSON_MAPPER.readValue(jsonStr, Object.class);
+            } catch (Exception e) {
+                return TaskHandlerResult.nonRetryableFailed("TRANSFORM JSON_EXTRACT failed: invalid JSON input");
+            }
+        } else {
+            return TaskHandlerResult.nonRetryableFailed("TRANSFORM JSON_EXTRACT requires a JSON string, object, or array 'source'");
+        }
+
+        try {
+            Object extracted = DagDataflowResolver.navigatePath(parsedRoot, path.trim());
+            if (extracted == DagDataflowResolver.MissingValue.INSTANCE) {
+                if (required) {
+                    return TaskHandlerResult.nonRetryableFailed("TRANSFORM JSON_EXTRACT path not found: " + path.trim());
+                }
+                Map<String, Object> out = new LinkedHashMap<>();
+                out.put("value", cfg.get("defaultValue"));
+                return TaskHandlerResult.ok(out);
+            }
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("value", extracted);
+            return TaskHandlerResult.ok(out);
+        } catch (DagDataflowResolver.DataflowResolutionException dre) {
+            return TaskHandlerResult.nonRetryableFailed("TRANSFORM JSON_EXTRACT invalid path: " + dre.getMessage());
+        }
     }
 
     private Map<String, Object> mergeUpstream(Map<String, Map<String, Object>> upstream) {

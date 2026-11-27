@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.orynx.execution.checkpoint.TaskCheckpointService;
 import com.orynx.execution.checkpoint.TaskCheckpointStatus;
+import com.orynx.execution.checkpoint.TaskSkipReason;
 import com.orynx.execution.checkpoint.WorkflowTaskCheckpoint;
 import com.orynx.execution.coordination.ExecutionCoordinationService;
 import com.orynx.execution.coordination.StaleWorkerExecutionException;
@@ -185,18 +186,20 @@ public class DagExecutionCoordinator {
                 ? new HashSet<>(event.getCompletedTaskKeys())
                 : Collections.emptySet();
         Map<String, Map<String, Object>> outputsByTaskKey = new ConcurrentHashMap<>();
-        int preCompletedCount = 0;
+        int preSettledCount = 0;
         AtomicInteger maxCompletedOrder = new AtomicInteger(0);
+        boolean recoveredFailure = false;
 
         for (DagNode node : graph.nodes.values()) {
             WorkflowTaskCheckpoint cp = existingCheckpoints.get(node.taskKey);
             boolean completedInCheckpoint = cp != null && cp.getStatus() == TaskCheckpointStatus.COMPLETED;
+            boolean skippedInCheckpoint = cp != null && cp.getStatus() == TaskCheckpointStatus.SKIPPED;
             boolean completedInResumeHint = preserveCheckpoints && orchestratorCompletedKeys.contains(node.taskKey);
             if (completedInCheckpoint || completedInResumeHint) {
                 node.terminal.set(true);
                 node.completedSuccess.set(true);
                 node.dispatched.set(true);
-                preCompletedCount++;
+                preSettledCount++;
                 if (node.executionOrder > maxCompletedOrder.get()) {
                     maxCompletedOrder.set(node.executionOrder);
                 }
@@ -207,20 +210,38 @@ public class DagExecutionCoordinator {
                 for (DagNode dep : node.dependents) {
                     dep.remainingDeps.decrementAndGet();
                 }
+            } else if (skippedInCheckpoint) {
+                TaskSkipReason restoredReason = cp.getSkipReason() != null
+                        ? cp.getSkipReason()
+                        : TaskSkipReason.DEPENDENCY_FAILED;
+                node.terminal.set(true);
+                node.dispatched.set(true);
+                node.skipReason.set(restoredReason);
+                if (restoredReason == TaskSkipReason.DEPENDENCY_FAILED) {
+                    recoveredFailure = true;
+                }
+                preSettledCount++;
+                for (DagNode dep : node.dependents) {
+                    dep.remainingDeps.decrementAndGet();
+                }
             }
         }
 
-        if (preCompletedCount > 0) {
-            log.info("DAG {} for workflow {} (gen={}): skipping {} already-COMPLETED task(s)",
-                    mode, workflowId, effectiveGen, preCompletedCount);
+        if (preSettledCount > 0) {
+            log.info("DAG {} for workflow {} (gen={}): skipping {} already-settled task(s)",
+                    mode, workflowId, effectiveGen, preSettledCount);
             if (executionMetrics != null) {
                 executionMetrics.recordDagRecovery();
             }
         }
 
-        int initialRemaining = graph.nodes.size() - preCompletedCount;
+        int initialRemaining = graph.nodes.size() - preSettledCount;
         if (initialRemaining <= 0) {
-            completeWorkflowSuccess(workflowId, workflowName, effectiveGen, instanceId, startMs);
+            if (recoveredFailure) {
+                completeWorkflowFailure(workflowId, workflowName, effectiveGen, instanceId, startMs);
+            } else {
+                completeWorkflowSuccess(workflowId, workflowName, effectiveGen, instanceId, startMs);
+            }
             return;
         }
 
@@ -402,8 +423,50 @@ public class DagExecutionCoordinator {
                 return;
             }
 
+            // 1. Evaluate Join Policy (ALL_SUCCESS / ANY_SUCCESS) after all direct predecessors have settled
+            TaskSkipReason joinSkipReason = evaluateJoinSkipReason(state, node);
+            if (joinSkipReason != null) {
+                String msg = joinSkipReason == TaskSkipReason.DEPENDENCY_FAILED
+                        ? "Skipped due to failed upstream dependency"
+                        : "Skipped because join policy " + node.joinPolicy + " was not satisfied by branch-skipped predecessors";
+                handleTaskBranchSkipped(state, node, joinSkipReason, msg);
+                return;
+            }
+
+            // 2. Evaluate optional `when` condition against upstream outputs
+            if (node.when != null && !node.when.isEmpty()) {
+                boolean shouldExecute;
+                try {
+                    shouldExecute = DagConditionEvaluator.evaluate(node.when, node.ancestorKeys, state.outputsByTaskKey);
+                } catch (DagConditionEvaluator.ConditionEvaluationException cex) {
+                    taskSpan.setStatus(StatusCode.ERROR, cex.getMessage());
+                    handleTaskFailure(state, node, 0, "Condition evaluation error: " + cex.getMessage(),
+                            System.currentTimeMillis() - taskStartMs);
+                    return;
+                }
+                if (!shouldExecute) {
+                    handleTaskBranchSkipped(state, node, TaskSkipReason.BRANCH_SKIPPED,
+                            "Skipped because 'when' condition evaluated to false");
+                    return;
+                }
+            }
+
+            // 3. Resolve inter-task dataflow expressions for non-HTTP_CALL tasks
+            // (HTTP_CALL resolves dataflow + secrets in a single non-recursive pass inside HttpCallTaskHandler)
+            Map<String, Object> effectiveConfig = node.config;
+            if (!"HTTP_CALL".equals(node.taskType)) {
+                try {
+                    effectiveConfig = DagDataflowResolver.resolveConfig(node.config, node.ancestorKeys, state.outputsByTaskKey);
+                } catch (DagDataflowResolver.DataflowResolutionException dre) {
+                    taskSpan.setStatus(StatusCode.ERROR, dre.getMessage());
+                    handleTaskFailure(state, node, 0, "Dataflow resolution error: " + dre.getMessage(),
+                            System.currentTimeMillis() - taskStartMs);
+                    return;
+                }
+            }
+
             // Validate task config payload bounds before running handler
-            String configError = validateConfigBounds(node.config);
+            String configError = validateConfigBounds(effectiveConfig);
             if (configError != null) {
                 taskSpan.setStatus(StatusCode.ERROR, configError);
                 handleTaskFailure(state, node, 0, configError, System.currentTimeMillis() - taskStartMs);
@@ -478,8 +541,9 @@ public class DagExecutionCoordinator {
                         .taskType(node.taskType)
                         .attempt(attempt)
                         .timeoutMs(node.timeoutMs)
-                        .config(node.config)
+                        .config(effectiveConfig)
                         .upstreamOutputs(upstreamOutputs)
+                        .ancestorKeys(node.ancestorKeys)
                         .cancellationCheck(() -> node.terminal.get()
                                 || isCancelled(state.workflowId)
                                 || isFenced(state.workflowId, state.generation, state.instanceId))
@@ -810,14 +874,15 @@ public class DagExecutionCoordinator {
             DagNode downstream = toSkip.poll();
             if (downstream.terminal.compareAndSet(false, true)) {
                 downstream.dispatched.set(true);
-                String skipReason = "Skipped due to failed upstream dependency: " + node.taskKey;
+                downstream.skipReason.set(TaskSkipReason.DEPENDENCY_FAILED);
+                String skipMessage = "Skipped due to failed upstream dependency: " + node.taskKey;
                 try {
                     if (checkpointService != null) {
                         checkpointService.markTaskTerminal(
                                 state.workflowId, downstream.taskKey, downstream.name, downstream.taskType,
                                 downstream.executionOrder, downstream.dependsOnJson,
                                 TaskCheckpointStatus.SKIPPED, state.generation, state.instanceId,
-                                0, null, skipReason
+                                0, null, skipMessage, TaskSkipReason.DEPENDENCY_FAILED
                         );
                     }
                     executionEventProducer.publishTaskCompleted(
@@ -830,10 +895,11 @@ public class DagExecutionCoordinator {
                                     .executionOrder(downstream.executionOrder)
                                     .success(false)
                                     .skipped(true)
+                                    .skipReason(TaskSkipReason.DEPENDENCY_FAILED.name())
                                     .attempts(0)
                                     .generation(state.generation)
                                     .eventId("wf:" + state.workflowId + ":gen:" + state.generation + ":task-skipped:" + downstream.taskKey)
-                                    .errorMessage(skipReason)
+                                    .errorMessage(skipMessage)
                                     .build()
                     );
                     if (executionMetrics != null) {
@@ -844,6 +910,99 @@ public class DagExecutionCoordinator {
                 }
                 toSkip.addAll(downstream.dependents);
             }
+        }
+    }
+
+    private TaskSkipReason evaluateJoinSkipReason(DagRunState state, DagNode node) {
+        if (node.dependsOn.isEmpty()) {
+            return null;
+        }
+        int completedCount = 0;
+        int failedCount = 0;
+        int branchSkippedCount = 0;
+
+        for (String depKey : node.dependsOn) {
+            DagNode parent = state.graph.nodes.get(depKey);
+            if (parent == null) {
+                continue;
+            }
+            if (parent.completedSuccess.get()) {
+                completedCount++;
+            } else {
+                TaskSkipReason parentSkip = parent.skipReason.get();
+                if (parentSkip == TaskSkipReason.BRANCH_SKIPPED || parentSkip == TaskSkipReason.DEPENDENCY_SKIPPED) {
+                    branchSkippedCount++;
+                } else {
+                    failedCount++;
+                }
+            }
+        }
+
+        // Any predecessor FAILED or DEPENDENCY_FAILED must NEVER be masked by ALL_SUCCESS or ANY_SUCCESS
+        if (failedCount > 0) {
+            return TaskSkipReason.DEPENDENCY_FAILED;
+        }
+        if ("ANY_SUCCESS".equals(node.joinPolicy)) {
+            return completedCount >= 1 ? null : TaskSkipReason.DEPENDENCY_SKIPPED;
+        }
+        // Default: ALL_SUCCESS
+        return branchSkippedCount > 0 ? TaskSkipReason.DEPENDENCY_SKIPPED : null;
+    }
+
+    private void handleTaskBranchSkipped(
+            DagRunState state,
+            DagNode node,
+            TaskSkipReason skipReason,
+            String message
+    ) {
+        if (!node.terminal.compareAndSet(false, true)) {
+            return;
+        }
+        node.skipReason.set(skipReason);
+        if (skipReason == TaskSkipReason.DEPENDENCY_FAILED) {
+            state.failed.set(true);
+        }
+        try {
+            if (checkpointService != null) {
+                checkpointService.markTaskTerminal(
+                        state.workflowId, node.taskKey, node.name, node.taskType, node.executionOrder,
+                        node.dependsOnJson, TaskCheckpointStatus.SKIPPED, state.generation, state.instanceId,
+                        0, null, message, skipReason
+                );
+            }
+            executionEventProducer.publishTaskCompleted(
+                    TaskCompletedEvent.builder()
+                            .workflowId(state.workflowId)
+                            .workflowName(state.workflowName)
+                            .taskKey(node.taskKey)
+                            .taskName(node.name)
+                            .taskType(node.taskType)
+                            .executionOrder(node.executionOrder)
+                            .success(false)
+                            .skipped(true)
+                            .skipReason(skipReason.name())
+                            .attempts(0)
+                            .generation(state.generation)
+                            .eventId("wf:" + state.workflowId + ":gen:" + state.generation + ":task-skipped:" + node.taskKey)
+                            .errorMessage(message)
+                            .build()
+            );
+            if (executionMetrics != null) {
+                executionMetrics.recordDagTaskOutcome(node.taskType, "SKIPPED", 0L);
+            }
+
+            // Unlock downstream dependents whose direct predecessors have all settled
+            if (!shouldStopScheduling(state)) {
+                for (DagNode dep : node.dependents) {
+                    if (!dep.terminal.get() && dep.remainingDeps.decrementAndGet() == 0) {
+                        if (dep.dispatched.compareAndSet(false, true)) {
+                            state.readyQueue.add(dep);
+                        }
+                    }
+                }
+            }
+        } finally {
+            state.remainingNodes.decrementAndGet();
         }
     }
 
@@ -993,10 +1152,10 @@ public class DagExecutionCoordinator {
             return Map.of();
         }
         Map<String, Map<String, Object>> result = new LinkedHashMap<>();
-        for (String depKey : node.dependsOn) {
-            Map<String, Object> out = state.outputsByTaskKey.get(depKey);
+        for (String ancKey : node.ancestorKeys) {
+            Map<String, Object> out = state.outputsByTaskKey.get(ancKey);
             if (out != null) {
-                result.put(depKey, out);
+                result.put(ancKey, out);
             }
         }
         return result;
@@ -1019,8 +1178,12 @@ public class DagExecutionCoordinator {
             long timeoutMs = req.getTimeoutMs() != null && req.getTimeoutMs() > 0 ? req.getTimeoutMs() : DEFAULT_TIMEOUT_MS;
             int maxRetries = req.getMaxRetries() != null && req.getMaxRetries() >= 0 ? req.getMaxRetries() : 0;
             Map<String, Object> config = req.getConfig() != null ? req.getConfig() : Map.of();
+            Map<String, Object> when = req.getWhen() != null && !req.getWhen().isEmpty() ? req.getWhen() : null;
+            String joinPolicy = (req.getJoinPolicy() != null && "ANY_SUCCESS".equalsIgnoreCase(req.getJoinPolicy().trim()))
+                    ? "ANY_SUCCESS"
+                    : "ALL_SUCCESS";
 
-            DagNode node = new DagNode(key, req.getName(), type, order, timeoutMs, maxRetries, config);
+            DagNode node = new DagNode(key, req.getName(), type, order, timeoutMs, maxRetries, config, when, joinPolicy);
             nodes.put(key, node);
             keys.add(key);
         }
@@ -1045,6 +1208,20 @@ public class DagExecutionCoordinator {
             node.dependsOn.addAll(validDeps);
             node.dependsOnJson = toJsonSafe(validDeps);
             node.remainingDeps.set(validDeps.size());
+        }
+
+        // Compute transitive ancestor closure for each node (enforces ancestor-only dataflow at runtime)
+        for (DagNode node : nodes.values()) {
+            ArrayDeque<String> bfs = new ArrayDeque<>(node.dependsOn);
+            while (!bfs.isEmpty()) {
+                String ancKey = bfs.poll();
+                if (node.ancestorKeys.add(ancKey)) {
+                    DagNode ancNode = nodes.get(ancKey);
+                    if (ancNode != null) {
+                        bfs.addAll(ancNode.dependsOn);
+                    }
+                }
+            }
         }
 
         return new DagGraph(nodes);
@@ -1186,16 +1363,21 @@ public class DagExecutionCoordinator {
         final long timeoutMs;
         final int maxRetries;
         final Map<String, Object> config;
+        final Map<String, Object> when;
+        final String joinPolicy;
         final List<String> dependsOn = new ArrayList<>();
+        final Set<String> ancestorKeys = new LinkedHashSet<>();
         final List<DagNode> dependents = new ArrayList<>();
         final AtomicInteger remainingDeps = new AtomicInteger(0);
         final AtomicBoolean dispatched = new AtomicBoolean(false);
         final AtomicBoolean terminal = new AtomicBoolean(false);
         final AtomicBoolean completedSuccess = new AtomicBoolean(false);
+        final AtomicReference<TaskSkipReason> skipReason = new AtomicReference<>();
         String dependsOnJson;
 
         DagNode(String taskKey, String name, String taskType, int executionOrder,
-                long timeoutMs, int maxRetries, Map<String, Object> config) {
+                long timeoutMs, int maxRetries, Map<String, Object> config,
+                Map<String, Object> when, String joinPolicy) {
             this.taskKey = taskKey;
             this.name = name;
             this.taskType = taskType;
@@ -1203,6 +1385,8 @@ public class DagExecutionCoordinator {
             this.timeoutMs = timeoutMs;
             this.maxRetries = maxRetries;
             this.config = config;
+            this.when = when;
+            this.joinPolicy = joinPolicy;
         }
     }
 

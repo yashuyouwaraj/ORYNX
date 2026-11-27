@@ -5,6 +5,7 @@ import lombok.Getter;
 
 import java.util.Collections;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.BooleanSupplier;
 
 @Getter
@@ -32,6 +33,9 @@ public class TaskHandlerContext {
 
     @Builder.Default
     private final Map<String, Map<String, Object>> upstreamOutputs = Collections.emptyMap();
+
+    @Builder.Default
+    private final Set<String> ancestorKeys = Collections.emptySet();
 
     @Builder.Default
     private final BooleanSupplier cancellationCheck = () -> false;

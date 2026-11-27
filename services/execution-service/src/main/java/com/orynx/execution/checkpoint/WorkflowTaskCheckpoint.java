@@ -52,6 +52,10 @@ public class WorkflowTaskCheckpoint {
     @Column(name = "status", nullable = false, length = 32)
     private TaskCheckpointStatus status;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "skip_reason", length = 32)
+    private TaskSkipReason skipReason;
+
     @Column(name = "execution_generation", nullable = false)
     private Long executionGeneration;
 
