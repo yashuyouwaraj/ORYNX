@@ -124,8 +124,8 @@ public class DagValidator {
             if ("HTTP_CALL".equals(taskType)) {
                 validateHttpCallConfig(key, req.getConfig());
             } else {
-                // Secret placeholders are strictly restricted to HTTP_CALL tasks
-                if (!extractSecretReferences(req.getConfig()).isEmpty()) {
+                // Secret placeholder syntax (valid or malformed) is strictly restricted to HTTP_CALL tasks
+                if (containsSecretPlaceholderSyntax(req.getConfig())) {
                     throw new IllegalArgumentException(
                             "Task '" + key + "' of type " + taskType + " must not reference secrets; only HTTP_CALL tasks may resolve secrets"
                     );
@@ -251,10 +251,10 @@ public class DagValidator {
             int[] exprCount = new int[]{0};
             validateDataflowReferencesInValue(key, config, allowedAncestors, exprCount);
 
-            // Validate optional `when` condition block (forbids secrets, enforces ancestor-only refs & bounds)
+            // Validate optional `when` condition block (forbids any secret syntax, enforces ancestor-only refs & bounds)
             Map<String, Object> when = null;
             if (req.getWhen() != null && !req.getWhen().isEmpty()) {
-                if (!extractSecretReferences(req.getWhen()).isEmpty()) {
+                if (containsSecretPlaceholderSyntax(req.getWhen())) {
                     throw new IllegalArgumentException(
                             "Task '" + key + "' 'when' condition must not reference secrets"
                     );
@@ -450,11 +450,19 @@ public class DagValidator {
                 if (text.startsWith("{{tasks", open)) {
                     throw new IllegalArgumentException("Task '" + taskKey + "' contains an unclosed dataflow expression");
                 }
+                if (text.startsWith("{{secret:", open)) {
+                    throw new IllegalArgumentException("Task '" + taskKey + "' contains an unclosed secret placeholder");
+                }
                 idx = open + 2;
                 continue;
             }
             String token = text.substring(open, close + 2);
             if (token.startsWith("{{secret:")) {
+                if (!SECRET_REF_PATTERN.matcher(token).matches()) {
+                    throw new IllegalArgumentException(
+                            "Task '" + taskKey + "' contains a malformed secret placeholder"
+                    );
+                }
                 idx = close + 2;
                 continue;
             }
@@ -605,6 +613,26 @@ public class DagValidator {
         if (!unary) {
             validateDataflowReferencesInValue(taskKey, cond.get("right"), allowedAncestors, condExprCount);
         }
+    }
+
+    private static boolean containsSecretPlaceholderSyntax(Object value) {
+        if (value instanceof String s) {
+            return s.contains("{{secret:");
+        }
+        if (value instanceof Map<?, ?> map) {
+            for (Object v : map.values()) {
+                if (containsSecretPlaceholderSyntax(v)) {
+                    return true;
+                }
+            }
+        } else if (value instanceof Collection<?> col) {
+            for (Object item : col) {
+                if (containsSecretPlaceholderSyntax(item)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     public static Set<String> extractSecretReferences(Map<String, Object> config) {

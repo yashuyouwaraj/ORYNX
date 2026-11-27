@@ -132,6 +132,15 @@ public class TaskCheckpointService {
                 log.info("Task checkpoint {}/{} already COMPLETED; skipping duplicate run", workflowId, taskKey);
                 return false;
             }
+            if (existing.getStatus() == TaskCheckpointStatus.SKIPPED) {
+                log.info("Task checkpoint {}/{} already SKIPPED (reason={}); refusing transition to RUNNING",
+                        workflowId, taskKey, existing.getSkipReason());
+                return false;
+            }
+            if (existing.getStatus() == TaskCheckpointStatus.FAILED) {
+                log.info("Task checkpoint {}/{} already FAILED; refusing transition to RUNNING", workflowId, taskKey);
+                return false;
+            }
             existing.setExecutionGeneration(effectiveGen);
             existing.setWorkerId(workerId);
             existing.setStatus(TaskCheckpointStatus.RUNNING);
@@ -160,6 +169,14 @@ public class TaskCheckpointService {
                 .build();
         repository.saveAndFlush(created);
         return true;
+    }
+
+    @Transactional(readOnly = true)
+    public Optional<WorkflowTaskCheckpoint> findCheckpoint(Long workflowId, String taskKey) {
+        if (workflowId == null || taskKey == null) {
+            return Optional.empty();
+        }
+        return repository.findByWorkflowIdAndTaskKey(workflowId, taskKey);
     }
 
     public void markTaskTerminal(

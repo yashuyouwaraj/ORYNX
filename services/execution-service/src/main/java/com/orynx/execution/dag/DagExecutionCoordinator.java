@@ -194,6 +194,7 @@ public class DagExecutionCoordinator {
             WorkflowTaskCheckpoint cp = existingCheckpoints.get(node.taskKey);
             boolean completedInCheckpoint = cp != null && cp.getStatus() == TaskCheckpointStatus.COMPLETED;
             boolean skippedInCheckpoint = cp != null && cp.getStatus() == TaskCheckpointStatus.SKIPPED;
+            boolean failedInCheckpoint = cp != null && cp.getStatus() == TaskCheckpointStatus.FAILED;
             boolean completedInResumeHint = preserveCheckpoints && orchestratorCompletedKeys.contains(node.taskKey);
             if (completedInCheckpoint || completedInResumeHint) {
                 node.terminal.set(true);
@@ -220,6 +221,14 @@ public class DagExecutionCoordinator {
                 if (restoredReason == TaskSkipReason.DEPENDENCY_FAILED) {
                     recoveredFailure = true;
                 }
+                preSettledCount++;
+                for (DagNode dep : node.dependents) {
+                    dep.remainingDeps.decrementAndGet();
+                }
+            } else if (failedInCheckpoint) {
+                node.terminal.set(true);
+                node.dispatched.set(true);
+                recoveredFailure = true;
                 preSettledCount++;
                 for (DagNode dep : node.dependents) {
                     dep.remainingDeps.decrementAndGet();
@@ -263,6 +272,9 @@ public class DagExecutionCoordinator {
                 Context.current(),
                 MDC.getCopyOfContextMap()
         );
+        if (recoveredFailure) {
+            runState.failed.set(true);
+        }
 
         // Enqueue initially ready tasks (in-degree == 0 and not already COMPLETED)
         for (DagNode node : graph.nodes.values()) {
@@ -487,7 +499,33 @@ public class DagExecutionCoordinator {
                         1
                 );
                 if (!shouldRun) {
-                    // Already COMPLETED in durable store
+                    // Distinguish already-COMPLETED vs already-SKIPPED vs already-FAILED in durable store
+                    Optional<WorkflowTaskCheckpoint> existingCp =
+                            checkpointService.findCheckpoint(state.workflowId, node.taskKey);
+                    if (existingCp.isPresent()) {
+                        WorkflowTaskCheckpoint cp = existingCp.get();
+                        if (cp.getStatus() == TaskCheckpointStatus.SKIPPED) {
+                            TaskSkipReason restoredReason = cp.getSkipReason() != null
+                                    ? cp.getSkipReason()
+                                    : TaskSkipReason.DEPENDENCY_FAILED;
+                            String msg = cp.getErrorMessage() != null
+                                    ? cp.getErrorMessage()
+                                    : "Task already durably skipped (" + restoredReason + ")";
+                            handleTaskBranchSkipped(state, node, restoredReason, msg);
+                            return;
+                        }
+                        if (cp.getStatus() == TaskCheckpointStatus.FAILED) {
+                            handleTaskFailure(state, node,
+                                    cp.getAttempt() != null ? cp.getAttempt() : 0,
+                                    cp.getErrorMessage() != null ? cp.getErrorMessage() : "Task already durably failed",
+                                    System.currentTimeMillis() - taskStartMs);
+                            return;
+                        }
+                        handleTaskSuccess(state, node, 1, parseOutputJson(cp.getOutputJson()),
+                                System.currentTimeMillis() - taskStartMs);
+                        return;
+                    }
+                    // Backward-compatible fallback for unit-test mocks where findCheckpoint returns empty
                     handleTaskSuccess(state, node, 1, Map.of(), System.currentTimeMillis() - taskStartMs);
                     return;
                 }

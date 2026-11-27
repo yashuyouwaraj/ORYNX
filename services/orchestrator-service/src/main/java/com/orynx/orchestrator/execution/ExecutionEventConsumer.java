@@ -246,7 +246,15 @@ public class ExecutionEventConsumer {
             if (workflowMetrics != null) {
                 workflowMetrics.recordTaskExecuted(targetStatus.name());
             }
-            log.info("Task {} marked {}", task.getName(), task.getStatus());
+            if (targetStatus == TaskStatus.SKIPPED && event.getSkipReason() != null && !event.getSkipReason().isBlank()) {
+                String safeSkipReason = switch (event.getSkipReason().trim().toUpperCase(java.util.Locale.ROOT)) {
+                    case "BRANCH_SKIPPED", "DEPENDENCY_SKIPPED", "DEPENDENCY_FAILED" -> event.getSkipReason().trim().toUpperCase(java.util.Locale.ROOT);
+                    default -> "UNKNOWN";
+                };
+                log.info("Task {} marked SKIPPED (skipReason={})", task.getName(), safeSkipReason);
+            } else {
+                log.info("Task {} marked {}", task.getName(), task.getStatus());
+            }
         }
 
         if (event.isSuccess()) {
