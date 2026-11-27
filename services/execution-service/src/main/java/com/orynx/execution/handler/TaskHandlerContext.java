@@ -13,6 +13,12 @@ public class TaskHandlerContext {
 
     private final Long workflowId;
     private final Long userId;
+    /**
+     * Stable logical execution run ID (from WorkflowExecutionRequestEvent.executionId).
+     * Remains constant across retries, crash recovery, and pause/resume of the same logical run,
+     * and changes on explicit user-initiated workflow retry.
+     */
+    private final Long runExecutionId;
     private final String executionId;
     private final Long generation;
     private final String taskKey;

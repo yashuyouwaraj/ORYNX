@@ -86,7 +86,7 @@ public class SecretService {
     public void deleteSecret(Long secretId, Long userId) {
         requireUserId(userId);
         UserSecret existing = repository.findByIdAndUserId(secretId, userId)
-                .orElseThrow(() -> new IllegalArgumentException("Secret not found: " + secretId));
+                .orElseThrow(() -> new SecretNotFoundException("Secret not found"));
         repository.delete(existing);
         log.info("Deleted secret id={} key='{}' for userId={}", existing.getId(), existing.getSecretKey(), userId);
     }

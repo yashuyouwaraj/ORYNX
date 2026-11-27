@@ -12,12 +12,13 @@
 ## 2. SSRF Defense-in-Depth (`SsrfProtectionValidator`)
 - Permits only `http` and `https` schemes; blocks URL `userInfo` credentials, `localhost`, `*.local`, `*.internal`, cloud metadata hosts (`metadata.google.internal`, `169.254.169.254`), loopback (`127.0.0.0/8`, `::1`), RFC1918 private ranges (`10/8`, `172.16/12`, `192.168/16`), CGNAT (`100.64/10`), link-local (`169.254/16`, `fe80::/10`), IPv6 ULA (`fc00::/7`), multicast, unspecified (`0.0.0.0`, `::`), and IPv4-mapped IPv6 (`::ffff:0:0/96`).
 - **DNS Rebinding Protection**: Validates all DNS records and returns a pinned `InetAddress`; `HttpCallTaskHandler` connects directly to the pinned IP over `Socket`/`SSLSocket` (with SNI + HTTPS hostname verification), never re-resolving DNS on connect.
-- **Redirect Re-Validation**: Up to `orynx.execution.http.max-redirects=3` hops, each re-validated through `SsrfProtectionValidator`; strips `Authorization`, `Cookie`, and `X-API-Key` on cross-origin redirects.
+- **Redirect Re-Validation**: Up to `orynx.execution.http.max-redirects=3` hops, each re-validated through `SsrfProtectionValidator`; strips `Authorization`, `Cookie`, `X-API-Key`, and **all custom headers containing resolved `{{secret:...}}` references** on cross-origin redirects.
 - **Egress Policy**: Configurable `orynx.execution.http.allowed-hosts` and `orynx.execution.http.blocked-hosts`.
 
 ## 3. `HTTP_CALL` Handler & Retry Classification
 - Supported methods: `GET`, `POST`, `PUT`, `PATCH`, `DELETE`.
-- Bounded concurrency (`Semaphore(32)`), connect/read/total timeouts, `32 KB` streaming response cap, deterministic `Idempotency-Key: orynx-wf-{workflowId}-gen-{gen}-task-{taskKey}`.
+- Bounded concurrency (`Semaphore(32)`), connect/read/total timeouts, guaranteed raw/TLS socket cleanup on handshake or setup failure, `32 KB` streaming response cap with strict `Content-Length` and chunked-encoding validation.
+- **Stable Idempotency Key**: `Idempotency-Key: orynx-wf-{workflowId}-exec-{runExecutionId}-task-{taskKey}` (falling back to `orynx-wf-{workflowId}-task-{taskKey}` for legacy events without `executionId`). Bound to the logical run identity rather than fencing `generation`, so retries, crash recoveries, and pause/resume of the same run reuse the exact same key while explicit user `RETRY` produces a fresh key. External side effects remain at-least-once unless honored by the remote API.
 - **Retryable (`retryable=true`)**: `408`, `429`, `500`, `502`, `503`, `504`, network/read timeouts, pool saturation.
 - **Non-retryable (`retryable=false`)**: `400`, `401`, `403`, `404` (all other `4xx`), SSRF violations, unowned/missing secrets, invalid config, response >32 KB.
 

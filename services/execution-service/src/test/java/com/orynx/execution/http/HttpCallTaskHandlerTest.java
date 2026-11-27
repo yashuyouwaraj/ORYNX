@@ -122,7 +122,7 @@ class HttpCallTaskHandlerTest {
     void executesAllFiveHttpMethodsWithSecretInjectionAndDeterministicIdempotencyKey() throws Exception {
         for (String method : new String[]{"GET", "POST", "PUT", "PATCH", "DELETE"}) {
             TaskHandlerContext ctx = TaskHandlerContext.builder()
-                    .workflowId(50L).userId(7L).generation(2L).taskKey("call1").taskType("HTTP_CALL").timeoutMs(5000L)
+                    .workflowId(50L).runExecutionId(100L).userId(7L).generation(2L).taskKey("call1").taskType("HTTP_CALL").timeoutMs(5000L)
                     .config(Map.of(
                             "method", method,
                             "url", "http://test.mock.local:" + port + "/echo",
@@ -134,7 +134,7 @@ class HttpCallTaskHandlerTest {
             assertThat(res.isSuccess()).as("Method %s should succeed", method).isTrue();
             assertThat(lastMethod.get()).isEqualTo(method);
             assertThat(lastAuth.get()).isEqualTo("Bearer sk-live-secret-999");
-            assertThat(lastIdempotencyKey.get()).isEqualTo("orynx-wf-50-gen-2-task-call1");
+            assertThat(lastIdempotencyKey.get()).isEqualTo("orynx-wf-50-exec-100-task-call1");
             assertThat(res.getOutput()).containsEntry("statusCode", 200);
             assertThat(String.valueOf(res.getOutput())).doesNotContain("sk-live-secret-999");
         }
