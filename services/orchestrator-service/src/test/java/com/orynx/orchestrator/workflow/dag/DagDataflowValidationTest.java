@@ -181,4 +181,69 @@ class DagDataflowValidationTest {
         ));
         assertThat(valid.topologicalTasks()).hasSize(1);
     }
+
+    @Test
+    void step31_validatesRetryPolicyBoundsAndRejectsInvalidPolicies() {
+        // Valid retryPolicy accepted
+        DagValidator.ValidatedDag valid = validator.validateAndNormalize(List.of(
+                CreateWorkflowTaskRequest.builder()
+                        .taskKey("fetch").name("Fetch").taskType("HTTP_CALL")
+                        .dependsOn(List.of())
+                        .config(Map.of("method", "GET", "url", "https://api.example.com/items"))
+                        .maxRetries(3)
+                        .retryPolicy(Map.of(
+                                "initialBackoffMs", 250,
+                                "maxBackoffMs", 5000,
+                                "backoffMultiplier", 2.0,
+                                "jitter", true
+                        ))
+                        .build()
+        ));
+        assertThat(valid.topologicalTasks().get(0).retryPolicy())
+                .containsEntry("initialBackoffMs", 250L)
+                .containsEntry("maxBackoffMs", 5000L)
+                .containsEntry("backoffMultiplier", 2.0)
+                .containsEntry("jitter", true);
+
+        // Negative backoff rejected
+        assertThatThrownBy(() -> validator.validateAndNormalize(List.of(
+                CreateWorkflowTaskRequest.builder().taskKey("a").name("A").taskType("NOOP").dependsOn(List.of())
+                        .retryPolicy(Map.of("initialBackoffMs", -1)).build()
+        ))).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("between 0 and 60000");
+
+        // > 60_000ms rejected
+        assertThatThrownBy(() -> validator.validateAndNormalize(List.of(
+                CreateWorkflowTaskRequest.builder().taskKey("a").name("A").taskType("NOOP").dependsOn(List.of())
+                        .retryPolicy(Map.of("maxBackoffMs", 60_001)).build()
+        ))).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("between 0 and 60000");
+
+        // maxBackoffMs < initialBackoffMs rejected
+        assertThatThrownBy(() -> validator.validateAndNormalize(List.of(
+                CreateWorkflowTaskRequest.builder().taskKey("a").name("A").taskType("NOOP").dependsOn(List.of())
+                        .retryPolicy(Map.of("initialBackoffMs", 2000, "maxBackoffMs", 1000)).build()
+        ))).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("must be >=");
+
+        // Multiplier out of [1.0, 10.0] rejected
+        assertThatThrownBy(() -> validator.validateAndNormalize(List.of(
+                CreateWorkflowTaskRequest.builder().taskKey("a").name("A").taskType("NOOP").dependsOn(List.of())
+                        .retryPolicy(Map.of("backoffMultiplier", 0.5)).build()
+        ))).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("backoffMultiplier");
+
+        assertThatThrownBy(() -> validator.validateAndNormalize(List.of(
+                CreateWorkflowTaskRequest.builder().taskKey("a").name("A").taskType("NOOP").dependsOn(List.of())
+                        .retryPolicy(Map.of("backoffMultiplier", 12.0)).build()
+        ))).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("backoffMultiplier");
+
+        // Non-boolean jitter rejected
+        assertThatThrownBy(() -> validator.validateAndNormalize(List.of(
+                CreateWorkflowTaskRequest.builder().taskKey("a").name("A").taskType("NOOP").dependsOn(List.of())
+                        .retryPolicy(Map.of("jitter", "yes")).build()
+        ))).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("must be a boolean");
+
+        // Unknown key rejected
+        assertThatThrownBy(() -> validator.validateAndNormalize(List.of(
+                CreateWorkflowTaskRequest.builder().taskKey("a").name("A").taskType("NOOP").dependsOn(List.of())
+                        .retryPolicy(Map.of("unknownField", 123)).build()
+        ))).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("unsupported key");
+    }
 }

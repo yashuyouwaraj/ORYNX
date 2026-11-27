@@ -32,4 +32,6 @@ public class TaskExecutionRequest {
 
     private Integer maxRetries;
 
+    private Map<String, Object> retryPolicy;
+
 }

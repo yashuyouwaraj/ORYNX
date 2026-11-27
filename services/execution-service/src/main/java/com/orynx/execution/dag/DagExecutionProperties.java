@@ -26,4 +26,12 @@ public class DagExecutionProperties {
     private int maxPayloadNestingDepth = 8;
 
     private int maxTransformParts = 256;
+
+    private long defaultInitialBackoffMs = 500L;
+
+    private long defaultMaxBackoffMs = 30_000L;
+
+    private double defaultBackoffMultiplier = 2.0;
+
+    private boolean defaultJitterEnabled = true;
 }

@@ -35,10 +35,16 @@ public class DagValidator {
     public static final int MAX_CONDITION_DEPTH = 3;
     public static final int MAX_CONDITION_PREDICATES = 16;
     public static final int MAX_IN_LIST_SIZE = 128;
+    public static final long MAX_RETRY_BACKOFF_MS = 60_000L;
+    public static final double MIN_RETRY_MULTIPLIER = 1.0;
+    public static final double MAX_RETRY_MULTIPLIER = 10.0;
 
     public static final Set<String> ALLOWED_TASK_TYPES = Set.of("NOOP", "ECHO", "TRANSFORM", "SIMULATED", "HTTP_CALL");
     public static final Set<String> ALLOWED_HTTP_METHODS = Set.of("GET", "POST", "PUT", "PATCH", "DELETE");
     public static final Set<String> ALLOWED_JOIN_POLICIES = Set.of("ALL_SUCCESS", "ANY_SUCCESS");
+    public static final Set<String> ALLOWED_RETRY_POLICY_KEYS = Set.of(
+            "initialBackoffMs", "maxBackoffMs", "backoffMultiplier", "jitter"
+    );
     public static final Set<String> ALLOWED_CONDITION_OPERATORS = Set.of(
             "EQ", "NEQ", "GT", "GTE", "LT", "LTE", "CONTAINS", "IN", "EXISTS", "NOT_EXISTS"
     );
@@ -62,6 +68,7 @@ public class DagValidator {
             String joinPolicy,
             long timeoutMs,
             int maxRetries,
+            Map<String, Object> retryPolicy,
             int executionOrder,
             int depth
     ) {}
@@ -264,6 +271,8 @@ public class DagValidator {
                 when = Map.copyOf(req.getWhen());
             }
 
+            Map<String, Object> retryPolicy = validateRetryPolicy(key, req.getRetryPolicy());
+
             validated.add(new ValidatedTaskSpec(
                     key,
                     req.getName().trim(),
@@ -274,6 +283,7 @@ public class DagValidator {
                     joinPolicy,
                     timeoutMs,
                     maxRetries,
+                    retryPolicy,
                     i + 1,
                     depthMap.getOrDefault(key, 1)
             ));
@@ -310,6 +320,86 @@ public class DagValidator {
                 );
             }
         }
+    }
+
+    private Map<String, Object> validateRetryPolicy(String key, Map<String, Object> rawPolicy) {
+        if (rawPolicy == null || rawPolicy.isEmpty()) {
+            return null;
+        }
+        Map<String, Object> normalized = new LinkedHashMap<>();
+        Long initialBackoffMs = null;
+        Long maxBackoffMs = null;
+
+        for (Map.Entry<String, Object> entry : rawPolicy.entrySet()) {
+            String field = entry.getKey();
+            Object value = entry.getValue();
+            if (!ALLOWED_RETRY_POLICY_KEYS.contains(field)) {
+                throw new IllegalArgumentException(
+                        "Task '" + key + "' retryPolicy contains unsupported key '" + field + "'. Allowed: " + ALLOWED_RETRY_POLICY_KEYS
+                );
+            }
+            switch (field) {
+                case "initialBackoffMs" -> {
+                    long v = requireIntegralBackoff(key, field, value);
+                    initialBackoffMs = v;
+                    normalized.put(field, v);
+                }
+                case "maxBackoffMs" -> {
+                    long v = requireIntegralBackoff(key, field, value);
+                    maxBackoffMs = v;
+                    normalized.put(field, v);
+                }
+                case "backoffMultiplier" -> {
+                    if (!(value instanceof Number num)) {
+                        throw new IllegalArgumentException("Task '" + key + "' retryPolicy.backoffMultiplier must be a number");
+                    }
+                    double mult = num.doubleValue();
+                    if (Double.isNaN(mult) || Double.isInfinite(mult)
+                            || mult < MIN_RETRY_MULTIPLIER || mult > MAX_RETRY_MULTIPLIER) {
+                        throw new IllegalArgumentException(
+                                "Task '" + key + "' retryPolicy.backoffMultiplier must be between "
+                                        + MIN_RETRY_MULTIPLIER + " and " + MAX_RETRY_MULTIPLIER
+                        );
+                    }
+                    normalized.put(field, mult);
+                }
+                case "jitter" -> {
+                    if (!(value instanceof Boolean b)) {
+                        throw new IllegalArgumentException("Task '" + key + "' retryPolicy.jitter must be a boolean");
+                    }
+                    normalized.put(field, b);
+                }
+                default -> throw new IllegalArgumentException("Unsupported retryPolicy key: " + field);
+            }
+        }
+
+        if (initialBackoffMs != null && maxBackoffMs != null && maxBackoffMs < initialBackoffMs) {
+            throw new IllegalArgumentException(
+                    "Task '" + key + "' retryPolicy.maxBackoffMs (" + maxBackoffMs
+                            + ") must be >= initialBackoffMs (" + initialBackoffMs + ")"
+            );
+        }
+
+        return Map.copyOf(normalized);
+    }
+
+    private long requireIntegralBackoff(String taskKey, String field, Object value) {
+        if (!(value instanceof Number num)) {
+            throw new IllegalArgumentException("Task '" + taskKey + "' retryPolicy." + field + " must be an integer");
+        }
+        if (value instanceof Double || value instanceof Float) {
+            double d = num.doubleValue();
+            if (Double.isNaN(d) || Double.isInfinite(d) || Math.floor(d) != d) {
+                throw new IllegalArgumentException("Task '" + taskKey + "' retryPolicy." + field + " must be a whole number");
+            }
+        }
+        long ms = num.longValue();
+        if (ms < 0 || ms > MAX_RETRY_BACKOFF_MS) {
+            throw new IllegalArgumentException(
+                    "Task '" + taskKey + "' retryPolicy." + field + " must be between 0 and " + MAX_RETRY_BACKOFF_MS
+            );
+        }
+        return ms;
     }
 
     private int validateConfigPayload(String key, Map<String, Object> config) {

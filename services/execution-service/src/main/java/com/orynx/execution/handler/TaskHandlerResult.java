@@ -20,6 +20,8 @@ public class TaskHandlerResult {
     @Builder.Default
     private final boolean retryable = true;
 
+    private final Long retryAfterMs;
+
     public static TaskHandlerResult ok(Map<String, Object> output) {
         return TaskHandlerResult.builder()
                 .success(true)
@@ -29,9 +31,14 @@ public class TaskHandlerResult {
     }
 
     public static TaskHandlerResult failed(String errorMessage) {
+        return failed(errorMessage, null);
+    }
+
+    public static TaskHandlerResult failed(String errorMessage, Long retryAfterMs) {
         return TaskHandlerResult.builder()
                 .success(false)
                 .retryable(true)
+                .retryAfterMs(retryAfterMs)
                 .errorMessage(errorMessage != null ? errorMessage : "Task execution failed")
                 .build();
     }

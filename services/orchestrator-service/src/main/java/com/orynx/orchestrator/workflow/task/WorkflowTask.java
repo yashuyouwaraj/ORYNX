@@ -58,6 +58,9 @@ public class WorkflowTask {
     @Column(name = "join_policy", length = 32)
     private String joinPolicy;
 
+    @Column(name = "retry_policy_json", columnDefinition = "TEXT")
+    private String retryPolicyJson;
+
     @Column(name = "timeout_ms")
     @Builder.Default
     private Long timeoutMs = 30_000L;
