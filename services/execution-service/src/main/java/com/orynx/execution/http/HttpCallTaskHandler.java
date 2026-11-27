@@ -44,9 +44,29 @@ public class HttpCallTaskHandler implements TaskHandler {
     public static final Pattern SECRET_PLACEHOLDER = Pattern.compile("\\{\\{secret:([A-Za-z0-9._-]{1,64})\\}\\}");
     private static final int MAX_CONCURRENT_HTTP_CALLS = 32;
 
+    interface SocketConnector {
+        Socket createPlainSocket();
+
+        SSLSocket upgradeToTls(Socket rawSocket, String originalHost, int port) throws IOException;
+    }
+
+    private static final SocketConnector DEFAULT_SOCKET_CONNECTOR = new SocketConnector() {
+        @Override
+        public Socket createPlainSocket() {
+            return new Socket();
+        }
+
+        @Override
+        public SSLSocket upgradeToTls(Socket rawSocket, String originalHost, int port) throws IOException {
+            SSLSocketFactory factory = (SSLSocketFactory) SSLSocketFactory.getDefault();
+            return (SSLSocket) factory.createSocket(rawSocket, originalHost, port, true);
+        }
+    };
+
     private final SsrfProtectionValidator ssrfValidator;
     private final HttpExecutionProperties properties;
     private final SecretResolver secretResolver;
+    private final SocketConnector socketConnector;
     private final Semaphore connectionLimiter = new Semaphore(MAX_CONCURRENT_HTTP_CALLS);
 
     @Autowired(required = false)
@@ -58,9 +78,19 @@ public class HttpCallTaskHandler implements TaskHandler {
             HttpExecutionProperties properties,
             @Autowired(required = false) SecretResolver secretResolver
     ) {
+        this(ssrfValidator, properties, secretResolver, DEFAULT_SOCKET_CONNECTOR);
+    }
+
+    HttpCallTaskHandler(
+            SsrfProtectionValidator ssrfValidator,
+            HttpExecutionProperties properties,
+            SecretResolver secretResolver,
+            SocketConnector socketConnector
+    ) {
         this.ssrfValidator = ssrfValidator;
         this.properties = properties != null ? properties : new HttpExecutionProperties();
         this.secretResolver = secretResolver;
+        this.socketConnector = socketConnector != null ? socketConnector : DEFAULT_SOCKET_CONNECTOR;
     }
 
     @Override
@@ -84,8 +114,10 @@ public class HttpCallTaskHandler implements TaskHandler {
         }
 
         List<String> resolvedSecrets = new ArrayList<>();
+        Set<String> secretBearingHeaders = new HashSet<>();
         try {
-            Map<String, String> headers = resolveHeaders(cfg.get("headers"), context.getUserId(), resolvedSecrets);
+            Map<String, String> headers = resolveHeaders(
+                    cfg.get("headers"), context.getUserId(), resolvedSecrets, secretBearingHeaders);
             String body = resolveBody(cfg.get("body"), context.getUserId(), resolvedSecrets);
 
             // Deterministic Idempotency-Key for at-least-once safety unless caller provided one
@@ -100,7 +132,7 @@ public class HttpCallTaskHandler implements TaskHandler {
             }
 
             try {
-                return executeWithRedirects(method, rawUrl, headers, body, context, resolvedSecrets);
+                return executeWithRedirects(method, rawUrl, headers, secretBearingHeaders, body, context, resolvedSecrets);
             } finally {
                 connectionLimiter.release();
             }
@@ -133,6 +165,7 @@ public class HttpCallTaskHandler implements TaskHandler {
             String method,
             String initialUrl,
             Map<String, String> originalHeaders,
+            Set<String> secretBearingHeaders,
             String body,
             TaskHandlerContext context,
             List<String> resolvedSecrets
@@ -162,12 +195,15 @@ public class HttpCallTaskHandler implements TaskHandler {
                 String location = response.headers().get("location");
                 SsrfProtectionValidator.ValidatedTarget nextTarget = ssrfValidator.validateRedirect(target.uri(), location);
 
-                // Strip sensitive auth headers when redirecting across origins
+                // Strip standard auth headers AND any custom header carrying resolved secrets on cross-origin redirects
                 if (!sameOrigin(target, nextTarget)) {
-                    currentHeaders.entrySet().removeIf(e ->
-                            e.getKey().equalsIgnoreCase("Authorization")
-                                    || e.getKey().equalsIgnoreCase("Cookie")
-                                    || e.getKey().equalsIgnoreCase("X-API-Key"));
+                    currentHeaders.entrySet().removeIf(e -> {
+                        String lower = e.getKey().toLowerCase(Locale.ROOT);
+                        return lower.equals("authorization")
+                                || lower.equals("cookie")
+                                || lower.equals("x-api-key")
+                                || secretBearingHeaders.contains(lower);
+                    });
                 }
                 if (status == 303 || ((status == 301 || status == 302) && "POST".equals(currentMethod))) {
                     currentMethod = "GET";
@@ -194,20 +230,29 @@ public class HttpCallTaskHandler implements TaskHandler {
         int readTimeout = (int) Math.min(properties.getReadTimeoutMs(), remainingMs);
         int maxBytes = Math.max(1024, properties.getMaxResponseBytes());
 
-        Socket rawSocket = new Socket();
-        rawSocket.connect(new InetSocketAddress(target.pinnedAddress(), target.port()), Math.max(100, connectTimeout));
-        rawSocket.setSoTimeout(Math.max(100, readTimeout));
+        Socket rawSocket = socketConnector.createPlainSocket();
+        Socket activeSocket = null;
+        try {
+            rawSocket.connect(new InetSocketAddress(target.pinnedAddress(), target.port()), Math.max(100, connectTimeout));
+            rawSocket.setSoTimeout(Math.max(100, readTimeout));
 
-        Socket activeSocket = rawSocket;
-        if (target.https()) {
-            SSLSocketFactory factory = (SSLSocketFactory) SSLSocketFactory.getDefault();
-            SSLSocket sslSocket = (SSLSocket) factory.createSocket(rawSocket, target.originalHost(), target.port(), true);
-            SSLParameters sslParams = sslSocket.getSSLParameters();
-            sslParams.setEndpointIdentificationAlgorithm("HTTPS");
-            sslParams.setServerNames(List.of(new SNIHostName(target.originalHost())));
-            sslSocket.setSSLParameters(sslParams);
-            sslSocket.startHandshake();
-            activeSocket = sslSocket;
+            if (target.https()) {
+                SSLSocket sslSocket = socketConnector.upgradeToTls(rawSocket, target.originalHost(), target.port());
+                activeSocket = sslSocket;
+                SSLParameters sslParams = sslSocket.getSSLParameters();
+                sslParams.setEndpointIdentificationAlgorithm("HTTPS");
+                sslParams.setServerNames(List.of(new SNIHostName(target.originalHost())));
+                sslSocket.setSSLParameters(sslParams);
+                sslSocket.startHandshake();
+            } else {
+                activeSocket = rawSocket;
+            }
+        } catch (Throwable t) {
+            closeQuietly(activeSocket, t);
+            if (activeSocket != rawSocket) {
+                closeQuietly(rawSocket, t);
+            }
+            throw t;
         }
 
         try (Socket socket = activeSocket) {
@@ -296,19 +341,35 @@ public class HttpCallTaskHandler implements TaskHandler {
     }
 
     private byte[] readFixedOrEofBody(InputStream in, String contentLengthHeader, int maxBytes) throws IOException {
+        long declared = -1L;
         if (contentLengthHeader != null) {
             try {
-                long declared = Long.parseLong(contentLengthHeader.trim());
-                if (declared > maxBytes) {
-                    throw new ResponseTooLargeException("HTTP response body exceeds maximum limit of " + maxBytes + " bytes");
-                }
-            } catch (NumberFormatException ignored) {
-                // Fall through to streaming bound enforcement
+                declared = Long.parseLong(contentLengthHeader.trim());
+            } catch (NumberFormatException nfe) {
+                throw new IOException("Invalid Content-Length header");
+            }
+            if (declared < 0) {
+                throw new IOException("Negative Content-Length header");
+            }
+            if (declared > maxBytes) {
+                throw new ResponseTooLargeException("HTTP response body exceeds maximum limit of " + maxBytes + " bytes");
             }
         }
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
         byte[] buf = new byte[4096];
         int total = 0;
+        if (declared >= 0) {
+            while (total < declared) {
+                int toRead = (int) Math.min(buf.length, declared - total);
+                int n = in.read(buf, 0, toRead);
+                if (n == -1) {
+                    throw new IOException("Truncated HTTP response body: expected " + declared + " bytes, got " + total);
+                }
+                baos.write(buf, 0, n);
+                total += n;
+            }
+            return baos.toByteArray();
+        }
         int n;
         while ((n = in.read(buf)) != -1) {
             total += n;
@@ -322,25 +383,39 @@ public class HttpCallTaskHandler implements TaskHandler {
 
     private byte[] readChunkedBody(BufferedInputStream in, int maxBytes) throws IOException {
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
-        int total = 0;
+        long total = 0L;
         while (true) {
             String sizeLine = readLine(in);
             if (sizeLine == null) {
-                break;
+                throw new IOException("Truncated HTTP chunked response");
             }
             int semi = sizeLine.indexOf(';');
             String hex = (semi >= 0 ? sizeLine.substring(0, semi) : sizeLine).trim();
             if (hex.isEmpty()) {
                 continue;
             }
-            int chunkSize = Integer.parseInt(hex, 16);
+            if (hex.startsWith("-") || hex.startsWith("+")) {
+                throw new IOException("Invalid signed HTTP chunk size");
+            }
+            long chunkSize;
+            try {
+                chunkSize = Long.parseLong(hex, 16);
+            } catch (NumberFormatException nfe) {
+                throw new IOException("Malformed HTTP chunk size");
+            }
+            if (chunkSize < 0) {
+                throw new IOException("Negative HTTP chunk size");
+            }
             if (chunkSize == 0) {
                 break;
             }
-            if (total + chunkSize > maxBytes) {
+            if (chunkSize > maxBytes || total + chunkSize > maxBytes) {
                 throw new ResponseTooLargeException("HTTP chunked response body exceeds maximum limit of " + maxBytes + " bytes");
             }
-            byte[] chunk = in.readNBytes(chunkSize);
+            byte[] chunk = in.readNBytes((int) chunkSize);
+            if (chunk.length < chunkSize) {
+                throw new IOException("Truncated HTTP chunked response");
+            }
             baos.write(chunk);
             total += chunk.length;
             readLine(in); // trailing CRLF
@@ -384,12 +459,20 @@ public class HttpCallTaskHandler implements TaskHandler {
         return TaskHandlerResult.nonRetryableFailed("HTTP_CALL failed with non-retryable status " + statusCode);
     }
 
-    private Map<String, String> resolveHeaders(Object rawHeaders, Long userId, List<String> resolvedSecrets) {
+    private Map<String, String> resolveHeaders(
+            Object rawHeaders,
+            Long userId,
+            List<String> resolvedSecrets,
+            Set<String> secretBearingHeaders
+    ) {
         Map<String, String> headers = new LinkedHashMap<>();
         if (rawHeaders instanceof Map<?, ?> map) {
             for (Map.Entry<?, ?> entry : map.entrySet()) {
                 String key = String.valueOf(entry.getKey()).trim();
                 String val = entry.getValue() != null ? String.valueOf(entry.getValue()) : "";
+                if (val.contains("{{secret:")) {
+                    secretBearingHeaders.add(key.toLowerCase(Locale.ROOT));
+                }
                 headers.put(key, substituteSecrets(val, userId, resolvedSecrets));
             }
         }
@@ -450,11 +533,31 @@ public class HttpCallTaskHandler implements TaskHandler {
         }
     }
 
+    /**
+     * Generates a deterministic Idempotency-Key bound to the stable logical execution run
+     * (workflowId + runExecutionId + taskKey), NOT the lease-fencing generation.
+     * Preserves identical keys across retries, crash recoveries, and pause/resume of the same
+     * logical run while generating a fresh key on an explicit user workflow retry.
+     */
     private String buildIdempotencyKey(TaskHandlerContext ctx) {
         long wfId = ctx.getWorkflowId() != null ? ctx.getWorkflowId() : 0L;
-        long gen = ctx.getGeneration() != null ? ctx.getGeneration() : 1L;
         String key = ctx.getTaskKey() != null ? ctx.getTaskKey() : "task";
-        return "orynx-wf-" + wfId + "-gen-" + gen + "-task-" + key;
+        if (ctx.getRunExecutionId() != null) {
+            return "orynx-wf-" + wfId + "-exec-" + ctx.getRunExecutionId() + "-task-" + key;
+        }
+        return "orynx-wf-" + wfId + "-task-" + key;
+    }
+
+    private void closeQuietly(Socket socket, Throwable primaryException) {
+        if (socket != null) {
+            try {
+                socket.close();
+            } catch (Throwable closeEx) {
+                if (primaryException != null) {
+                    primaryException.addSuppressed(closeEx);
+                }
+            }
+        }
     }
 
     private boolean isRedirect(int status) {

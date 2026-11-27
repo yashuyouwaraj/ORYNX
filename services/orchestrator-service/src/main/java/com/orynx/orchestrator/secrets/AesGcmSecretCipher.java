@@ -77,7 +77,7 @@ public class AesGcmSecretCipher implements SecretCipher {
 
     private SecretKey requireKey() {
         if (masterKey == null) {
-            throw new IllegalStateException(
+            throw new SecretVaultConfigurationException(
                     "Secrets vault is not configured: ORYNX_SECRETS_MASTER_KEY must be a valid 256-bit key"
             );
         }

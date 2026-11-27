@@ -230,6 +230,7 @@ public class DagExecutionCoordinator {
                 workflowId,
                 workflowName,
                 event.getUserId(),
+                event.getExecutionId(),
                 effectiveGen,
                 instanceId,
                 canonicalExecutionId,
@@ -469,6 +470,7 @@ public class DagExecutionCoordinator {
                 TaskHandlerContext ctx = TaskHandlerContext.builder()
                         .workflowId(state.workflowId)
                         .userId(state.userId)
+                        .runExecutionId(state.runExecutionId)
                         .executionId(state.canonicalExecutionId)
                         .generation(state.generation)
                         .taskKey(node.taskKey)
@@ -1208,6 +1210,7 @@ public class DagExecutionCoordinator {
         final Long workflowId;
         final String workflowName;
         final Long userId;
+        final Long runExecutionId;
         final long generation;
         final String instanceId;
         final String canonicalExecutionId;
@@ -1228,13 +1231,14 @@ public class DagExecutionCoordinator {
         final AtomicBoolean paused = new AtomicBoolean(false);
         final AtomicBoolean fenced = new AtomicBoolean(false);
 
-        DagRunState(Long workflowId, String workflowName, Long userId, long generation, String instanceId,
+        DagRunState(Long workflowId, String workflowName, Long userId, Long runExecutionId, long generation, String instanceId,
                     String canonicalExecutionId, DagGraph graph, Map<String, Map<String, Object>> outputsByTaskKey,
                     int initialRemaining, int maxPerWorkflowConcurrency, AtomicInteger maxCompletedOrder,
                     Context parentOtelContext, Map<String, String> callerMdc) {
             this.workflowId = workflowId;
             this.workflowName = workflowName;
             this.userId = userId;
+            this.runExecutionId = runExecutionId;
             this.generation = generation;
             this.instanceId = instanceId;
             this.canonicalExecutionId = canonicalExecutionId;

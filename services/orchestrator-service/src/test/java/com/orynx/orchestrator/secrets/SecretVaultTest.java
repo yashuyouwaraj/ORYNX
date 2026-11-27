@@ -50,12 +50,12 @@ class SecretVaultTest {
     void missingOrWeakMasterKeyFailsClosed() {
         AesGcmSecretCipher missing = new AesGcmSecretCipher("", 1);
         assertThatThrownBy(() -> missing.encrypt("token"))
-                .isInstanceOf(IllegalStateException.class)
+                .isInstanceOf(SecretVaultConfigurationException.class)
                 .hasMessageContaining("ORYNX_SECRETS_MASTER_KEY");
 
         AesGcmSecretCipher weak = new AesGcmSecretCipher("too-short-key", 1);
         assertThatThrownBy(() -> weak.encrypt("token"))
-                .isInstanceOf(IllegalStateException.class)
+                .isInstanceOf(SecretVaultConfigurationException.class)
                 .hasMessageContaining("ORYNX_SECRETS_MASTER_KEY");
     }
 
@@ -85,7 +85,7 @@ class SecretVaultTest {
         // User 2 cannot delete User 1's secret
         when(repo.findByIdAndUserId(42L, 2L)).thenReturn(Optional.empty());
         assertThatThrownBy(() -> service.deleteSecret(42L, 2L))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isInstanceOf(SecretNotFoundException.class)
                 .hasMessageContaining("Secret not found");
         verify(repo, never()).delete(any());
 
