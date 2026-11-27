@@ -24,6 +24,10 @@ public class CreateWorkflowTaskRequest {
 
     private Map<String, Object> config;
 
+    private Map<String, Object> when;
+
+    private String joinPolicy;
+
     private Long timeoutMs;
 
     private Integer maxRetries;

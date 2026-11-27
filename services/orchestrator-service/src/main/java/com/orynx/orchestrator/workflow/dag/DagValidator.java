@@ -28,11 +28,28 @@ public class DagValidator {
     public static final int MAX_TOTAL_WORKFLOW_CONFIG_BYTES = 262_144;
     public static final int MAX_CONFIG_NESTING_DEPTH = 8;
     public static final int MAX_CONFIG_KEYS = 64;
+    public static final int MAX_EXPRESSION_LENGTH = 256;
+    public static final int MAX_PATH_SEGMENTS = 8;
+    public static final int MAX_ARRAY_INDEX = 9_999;
+    public static final int MAX_EXPRESSIONS_PER_TASK_CONFIG = 64;
+    public static final int MAX_CONDITION_DEPTH = 3;
+    public static final int MAX_CONDITION_PREDICATES = 16;
+    public static final int MAX_IN_LIST_SIZE = 128;
 
     public static final Set<String> ALLOWED_TASK_TYPES = Set.of("NOOP", "ECHO", "TRANSFORM", "SIMULATED", "HTTP_CALL");
     public static final Set<String> ALLOWED_HTTP_METHODS = Set.of("GET", "POST", "PUT", "PATCH", "DELETE");
+    public static final Set<String> ALLOWED_JOIN_POLICIES = Set.of("ALL_SUCCESS", "ANY_SUCCESS");
+    public static final Set<String> ALLOWED_CONDITION_OPERATORS = Set.of(
+            "EQ", "NEQ", "GT", "GTE", "LT", "LTE", "CONTAINS", "IN", "EXISTS", "NOT_EXISTS"
+    );
     private static final Pattern VALID_KEY_PATTERN = Pattern.compile("^[A-Za-z0-9._-]{1,64}$");
     private static final Pattern SECRET_REF_PATTERN = Pattern.compile("\\{\\{secret:([A-Za-z0-9._-]{1,64})\\}\\}");
+    private static final Pattern DATAFLOW_EXPR_PATTERN = Pattern.compile(
+            "^\\{\\{tasks\\.([A-Za-z0-9._-]{1,64})\\.output((?:\\.[A-Za-z0-9_-]{1,64}|\\[(?:0|[1-9][0-9]{0,3})\\])+)\\}\\}$"
+    );
+    private static final Pattern PATH_TOKEN_PATTERN = Pattern.compile(
+            "\\.([A-Za-z0-9_-]{1,64})|\\[(0|[1-9][0-9]{0,3})\\]"
+    );
     private static final ObjectMapper CONFIG_SIZE_MAPPER = new ObjectMapper();
 
     public record ValidatedTaskSpec(
@@ -41,6 +58,8 @@ public class DagValidator {
             String taskType,
             List<String> dependsOn,
             Map<String, Object> config,
+            Map<String, Object> when,
+            String joinPolicy,
             long timeoutMs,
             int maxRetries,
             int executionOrder,
@@ -104,6 +123,13 @@ public class DagValidator {
             validateBounds(key, req);
             if ("HTTP_CALL".equals(taskType)) {
                 validateHttpCallConfig(key, req.getConfig());
+            } else {
+                // Secret placeholders are strictly restricted to HTTP_CALL tasks
+                if (!extractSecretReferences(req.getConfig()).isEmpty()) {
+                    throw new IllegalArgumentException(
+                            "Task '" + key + "' of type " + taskType + " must not reference secrets; only HTTP_CALL tasks may resolve secrets"
+                    );
+                }
             }
             totalConfigBytes += validateConfigPayload(key, req.getConfig());
             if (totalConfigBytes > MAX_TOTAL_WORKFLOW_CONFIG_BYTES) {
@@ -166,10 +192,12 @@ public class DagValidator {
             }
         }
 
-        // Kahn's topological sort + longest-path depth calculation (deterministic queue order)
+        // Kahn's topological sort + longest-path depth + transitive ancestor closure
         ArrayDeque<String> queue = new ArrayDeque<>();
         Map<String, Integer> depthMap = new HashMap<>();
+        Map<String, Set<String>> ancestorsByTask = new HashMap<>();
         for (String key : normalizedKeys) {
+            ancestorsByTask.put(key, new HashSet<>());
             if (inDegree.get(key) == 0) {
                 queue.add(key);
                 depthMap.put(key, 1);
@@ -190,7 +218,11 @@ public class DagValidator {
                 throw new IllegalArgumentException("Workflow DAG exceeds maximum depth of " + MAX_DEPTH);
             }
 
+            Set<String> currentAncestors = ancestorsByTask.get(current);
             for (String next : dependents.get(current)) {
+                Set<String> nextAncestors = ancestorsByTask.get(next);
+                nextAncestors.add(current);
+                nextAncestors.addAll(currentAncestors);
                 int candidateDepth = curDepth + 1;
                 depthMap.merge(next, candidateDepth, Math::max);
                 int remaining = inDegree.get(next) - 1;
@@ -212,6 +244,25 @@ public class DagValidator {
             long timeoutMs = req.getTimeoutMs() != null ? req.getTimeoutMs() : DEFAULT_TIMEOUT_MS;
             int maxRetries = req.getMaxRetries() != null ? req.getMaxRetries() : DEFAULT_MAX_RETRIES;
             Map<String, Object> config = req.getConfig() != null ? Map.copyOf(req.getConfig()) : Map.of();
+            String joinPolicy = normalizeJoinPolicy(key, req.getJoinPolicy());
+            Set<String> allowedAncestors = ancestorsByTask.getOrDefault(key, Set.of());
+
+            // Validate dataflow expressions inside config against allowed upstream ancestors
+            int[] exprCount = new int[]{0};
+            validateDataflowReferencesInValue(key, config, allowedAncestors, exprCount);
+
+            // Validate optional `when` condition block (forbids secrets, enforces ancestor-only refs & bounds)
+            Map<String, Object> when = null;
+            if (req.getWhen() != null && !req.getWhen().isEmpty()) {
+                if (!extractSecretReferences(req.getWhen()).isEmpty()) {
+                    throw new IllegalArgumentException(
+                            "Task '" + key + "' 'when' condition must not reference secrets"
+                    );
+                }
+                int[] predicateCount = new int[]{0};
+                validateWhenCondition(key, req.getWhen(), allowedAncestors, 1, predicateCount);
+                when = Map.copyOf(req.getWhen());
+            }
 
             validated.add(new ValidatedTaskSpec(
                     key,
@@ -219,6 +270,8 @@ public class DagValidator {
                     normalizeTaskType(req.getTaskType()),
                     depsByTask.get(key),
                     config,
+                    when,
+                    joinPolicy,
                     timeoutMs,
                     maxRetries,
                     i + 1,
@@ -309,8 +362,9 @@ public class DagValidator {
         if (!(rawUrl instanceof String urlStr) || urlStr.isBlank()) {
             throw new IllegalArgumentException("HTTP_CALL task '" + key + "' requires a non-blank 'url'");
         }
+        String urlForStaticCheck = urlStr.trim().replaceAll("\\{\\{tasks\\.[^}]+\\}\\}", "placeholder");
         try {
-            java.net.URI uri = java.net.URI.create(urlStr.trim());
+            java.net.URI uri = java.net.URI.create(urlForStaticCheck);
             String scheme = uri.getScheme();
             if (scheme == null || (!scheme.equalsIgnoreCase("http") && !scheme.equalsIgnoreCase("https"))) {
                 throw new IllegalArgumentException("HTTP_CALL task '" + key + "' URL must use http or https scheme");
@@ -336,6 +390,220 @@ public class DagValidator {
                         "HTTP_CALL task '" + key + "' has unsupported method '" + rawMethod + "'. Allowed: " + ALLOWED_HTTP_METHODS
                 );
             }
+        }
+    }
+
+    private String normalizeJoinPolicy(String key, String rawJoinPolicy) {
+        if (rawJoinPolicy == null || rawJoinPolicy.isBlank()) {
+            return "ALL_SUCCESS";
+        }
+        String upper = rawJoinPolicy.trim().toUpperCase(Locale.ROOT);
+        if (!ALLOWED_JOIN_POLICIES.contains(upper)) {
+            throw new IllegalArgumentException(
+                    "Task '" + key + "' has unsupported joinPolicy '" + rawJoinPolicy + "'. Allowed: " + ALLOWED_JOIN_POLICIES
+            );
+        }
+        return upper;
+    }
+
+    private void validateDataflowReferencesInValue(
+            String taskKey,
+            Object value,
+            Set<String> allowedAncestors,
+            int[] exprCount
+    ) {
+        if (value instanceof String s) {
+            validateDataflowExpressionsInString(taskKey, s, allowedAncestors, exprCount);
+        } else if (value instanceof Map<?, ?> map) {
+            for (Object v : map.values()) {
+                validateDataflowReferencesInValue(taskKey, v, allowedAncestors, exprCount);
+            }
+        } else if (value instanceof Collection<?> col) {
+            for (Object item : col) {
+                validateDataflowReferencesInValue(taskKey, item, allowedAncestors, exprCount);
+            }
+        }
+    }
+
+    private void validateDataflowExpressionsInString(
+            String taskKey,
+            String text,
+            Set<String> allowedAncestors,
+            int[] exprCount
+    ) {
+        if (text == null || !text.contains("{{")) {
+            return;
+        }
+        int idx = 0;
+        while (idx < text.length()) {
+            int open = text.indexOf("{{", idx);
+            if (open < 0) {
+                return;
+            }
+            // Escaped literal `\{{` is not an expression
+            if (open > 0 && text.charAt(open - 1) == '\\') {
+                idx = open + 2;
+                continue;
+            }
+            int close = text.indexOf("}}", open + 2);
+            if (close < 0) {
+                if (text.startsWith("{{tasks", open)) {
+                    throw new IllegalArgumentException("Task '" + taskKey + "' contains an unclosed dataflow expression");
+                }
+                idx = open + 2;
+                continue;
+            }
+            String token = text.substring(open, close + 2);
+            if (token.startsWith("{{secret:")) {
+                idx = close + 2;
+                continue;
+            }
+            if (token.startsWith("{{tasks")) {
+                validateSingleDataflowExpression(taskKey, token, allowedAncestors, exprCount);
+            } else {
+                throw new IllegalArgumentException(
+                        "Task '" + taskKey + "' contains unsupported expression syntax '" + token + "'"
+                );
+            }
+            idx = close + 2;
+        }
+    }
+
+    private void validateSingleDataflowExpression(
+            String taskKey,
+            String expr,
+            Set<String> allowedAncestors,
+            int[] exprCount
+    ) {
+        if (++exprCount[0] > MAX_EXPRESSIONS_PER_TASK_CONFIG) {
+            throw new IllegalArgumentException(
+                    "Task '" + taskKey + "' exceeds maximum dataflow expression limit of " + MAX_EXPRESSIONS_PER_TASK_CONFIG
+            );
+        }
+        if (expr.length() > MAX_EXPRESSION_LENGTH) {
+            throw new IllegalArgumentException(
+                    "Task '" + taskKey + "' dataflow expression exceeds maximum length of " + MAX_EXPRESSION_LENGTH
+            );
+        }
+        java.util.regex.Matcher m = DATAFLOW_EXPR_PATTERN.matcher(expr);
+        if (!m.matches()) {
+            throw new IllegalArgumentException(
+                    "Task '" + taskKey + "' has malformed dataflow expression '" + expr + "'"
+            );
+        }
+        String refTaskKey = m.group(1);
+        String pathPart = m.group(2);
+        if (refTaskKey.equals(taskKey)) {
+            throw new IllegalArgumentException(
+                    "Task '" + taskKey + "' cannot reference its own output in dataflow expression"
+            );
+        }
+        if (!allowedAncestors.contains(refTaskKey)) {
+            throw new IllegalArgumentException(
+                    "Task '" + taskKey + "' references non-ancestor task '" + refTaskKey + "' in dataflow expression"
+            );
+        }
+        java.util.regex.Matcher pm = PATH_TOKEN_PATTERN.matcher(pathPart);
+        int segments = 0;
+        while (pm.find()) {
+            segments++;
+            if (segments > MAX_PATH_SEGMENTS) {
+                throw new IllegalArgumentException(
+                        "Task '" + taskKey + "' dataflow path exceeds maximum depth of " + MAX_PATH_SEGMENTS
+                );
+            }
+            if (pm.group(2) != null) {
+                int arrIdx = Integer.parseInt(pm.group(2));
+                if (arrIdx < 0 || arrIdx > MAX_ARRAY_INDEX) {
+                    throw new IllegalArgumentException(
+                            "Task '" + taskKey + "' dataflow array index out of bounds: " + arrIdx
+                    );
+                }
+            }
+        }
+    }
+
+    private void validateWhenCondition(
+            String taskKey,
+            Map<String, Object> cond,
+            Set<String> allowedAncestors,
+            int depth,
+            int[] predicateCount
+    ) {
+        if (depth > MAX_CONDITION_DEPTH) {
+            throw new IllegalArgumentException(
+                    "Task '" + taskKey + "' 'when' condition exceeds maximum nesting depth of " + MAX_CONDITION_DEPTH
+            );
+        }
+        boolean hasAll = cond.containsKey("all");
+        boolean hasAny = cond.containsKey("any");
+        boolean hasOp = cond.containsKey("operator");
+
+        int forms = (hasAll ? 1 : 0) + (hasAny ? 1 : 0) + (hasOp ? 1 : 0);
+        if (forms != 1) {
+            throw new IllegalArgumentException(
+                    "Task '" + taskKey + "' 'when' condition must specify exactly one of 'all', 'any', or leaf 'operator'"
+            );
+        }
+
+        if (hasAll || hasAny) {
+            Object rawList = hasAll ? cond.get("all") : cond.get("any");
+            if (!(rawList instanceof List<?> children) || children.isEmpty()) {
+                throw new IllegalArgumentException(
+                        "Task '" + taskKey + "' 'when' combinator must contain a non-empty list of conditions"
+                );
+            }
+            for (Object child : children) {
+                if (!(child instanceof Map<?, ?> rawChild)) {
+                    throw new IllegalArgumentException(
+                            "Task '" + taskKey + "' 'when' combinator entry must be a condition object"
+                    );
+                }
+                @SuppressWarnings("unchecked")
+                Map<String, Object> childMap = (Map<String, Object>) rawChild;
+                validateWhenCondition(taskKey, childMap, allowedAncestors, depth + 1, predicateCount);
+            }
+            return;
+        }
+
+        if (++predicateCount[0] > MAX_CONDITION_PREDICATES) {
+            throw new IllegalArgumentException(
+                    "Task '" + taskKey + "' 'when' condition exceeds maximum predicate count of " + MAX_CONDITION_PREDICATES
+            );
+        }
+
+        Object rawOp = cond.get("operator");
+        if (!(rawOp instanceof String opStr) || opStr.isBlank()) {
+            throw new IllegalArgumentException("Task '" + taskKey + "' 'when' predicate requires a non-blank 'operator'");
+        }
+        String op = opStr.trim().toUpperCase(Locale.ROOT);
+        if (!ALLOWED_CONDITION_OPERATORS.contains(op)) {
+            throw new IllegalArgumentException(
+                    "Task '" + taskKey + "' 'when' has unsupported operator '" + rawOp + "'. Allowed: " + ALLOWED_CONDITION_OPERATORS
+            );
+        }
+        if (!cond.containsKey("left")) {
+            throw new IllegalArgumentException("Task '" + taskKey + "' 'when' predicate requires 'left' operand");
+        }
+        boolean unary = "EXISTS".equals(op) || "NOT_EXISTS".equals(op);
+        if (unary && cond.containsKey("right")) {
+            throw new IllegalArgumentException("Task '" + taskKey + "' 'when' unary operator '" + op + "' must not specify 'right'");
+        }
+        if (!unary && !cond.containsKey("right")) {
+            throw new IllegalArgumentException("Task '" + taskKey + "' 'when' operator '" + op + "' requires 'right' operand");
+        }
+        if ("IN".equals(op)) {
+            Object right = cond.get("right");
+            if (right instanceof List<?> list && list.size() > MAX_IN_LIST_SIZE) {
+                throw new IllegalArgumentException(
+                        "Task '" + taskKey + "' 'when' IN list exceeds maximum size of " + MAX_IN_LIST_SIZE
+                );
+            }
+        }
+        int[] condExprCount = new int[]{0};
+        validateDataflowReferencesInValue(taskKey, cond.get("left"), allowedAncestors, condExprCount);
+        if (!unary) {
+            validateDataflowReferencesInValue(taskKey, cond.get("right"), allowedAncestors, condExprCount);
         }
     }
 

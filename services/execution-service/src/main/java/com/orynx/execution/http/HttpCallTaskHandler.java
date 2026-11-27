@@ -1,5 +1,7 @@
 package com.orynx.execution.http;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.orynx.execution.dag.DagDataflowResolver;
 import com.orynx.execution.observability.ExecutionMetrics;
 import com.orynx.execution.observability.ExecutionObservabilitySanitizer;
 import com.orynx.execution.secrets.SecretResolver;
@@ -49,6 +51,13 @@ public class HttpCallTaskHandler implements TaskHandler {
     private static final int MAX_CONCURRENT_HTTP_CALLS = 32;
     private static final int MAX_CHUNK_TRAILERS = 64;
     private static final int MAX_CHUNK_TRAILER_BYTES = 8_192;
+    private static final int MAX_PARSED_JSON_DEPTH = 8;
+    private static final int MAX_OUTPUT_HEADERS = 32;
+    private static final int MAX_OUTPUT_HEADERS_BYTES = 4_096;
+    private static final Set<String> EXCLUDED_RESPONSE_HEADERS = Set.of(
+            "set-cookie", "authorization", "proxy-authenticate", "www-authenticate", "cookie"
+    );
+    private static final ObjectMapper JSON_MAPPER = new ObjectMapper();
 
     interface SocketConnector {
         Socket createPlainSocket();
@@ -122,10 +131,22 @@ public class HttpCallTaskHandler implements TaskHandler {
         List<String> resolvedSecrets = new ArrayList<>();
         Set<String> secretBearingHeaders = new HashSet<>();
         AtomicBoolean bodyContainsSecret = new AtomicBoolean(false);
+        Set<String> allowedAncestors = (context.getAncestorKeys() != null && !context.getAncestorKeys().isEmpty())
+                ? context.getAncestorKeys()
+                : (context.getUpstreamOutputs() != null ? context.getUpstreamOutputs().keySet() : Set.of());
+        Map<String, Map<String, Object>> upstreamOutputs = context.getUpstreamOutputs() != null
+                ? context.getUpstreamOutputs()
+                : Map.of();
+
         try {
+            // Single-pass resolution for URL (dataflow only; secrets forbidden in URLs; control chars rejected)
+            String resolvedUrl = resolveUrl(rawUrl, allowedAncestors, upstreamOutputs);
             Map<String, String> headers = resolveHeaders(
-                    cfg.get("headers"), context.getUserId(), resolvedSecrets, secretBearingHeaders);
-            String body = resolveBody(cfg.get("body"), context.getUserId(), resolvedSecrets, bodyContainsSecret);
+                    cfg.get("headers"), context.getUserId(), allowedAncestors, upstreamOutputs,
+                    resolvedSecrets, secretBearingHeaders);
+            String body = resolveBody(
+                    cfg.get("body"), context.getUserId(), allowedAncestors, upstreamOutputs,
+                    resolvedSecrets, bodyContainsSecret);
 
             // Deterministic Idempotency-Key for at-least-once safety unless caller provided one
             boolean hasIdempotencyKey = headers.keySet().stream()
@@ -140,10 +161,12 @@ public class HttpCallTaskHandler implements TaskHandler {
 
             try {
                 return executeWithRedirects(
-                        method, rawUrl, headers, secretBearingHeaders, body, bodyContainsSecret.get(), context, resolvedSecrets);
+                        method, resolvedUrl, headers, secretBearingHeaders, body, bodyContainsSecret.get(), context, resolvedSecrets);
             } finally {
                 connectionLimiter.release();
             }
+        } catch (DagDataflowResolver.DataflowResolutionException dre) {
+            return TaskHandlerResult.nonRetryableFailed("HTTP_CALL dataflow error: " + redactSecrets(dre.getMessage(), resolvedSecrets));
         } catch (SsrfViolationException ssrf) {
             if (executionMetrics != null) {
                 executionMetrics.recordHttpSsrfBlocked();
@@ -227,7 +250,7 @@ public class HttpCallTaskHandler implements TaskHandler {
                 continue;
             }
 
-            return classifyResponse(status, response.body(), resolvedSecrets);
+            return classifyResponse(status, response.body(), response.headers(), resolvedSecrets);
         }
 
         return TaskHandlerResult.nonRetryableFailed("HTTP_CALL exceeded maximum redirect limit");
@@ -643,11 +666,29 @@ public class HttpCallTaskHandler implements TaskHandler {
         return line.toString(StandardCharsets.ISO_8859_1);
     }
 
-    private TaskHandlerResult classifyResponse(int statusCode, String body, List<String> resolvedSecrets) {
+    private TaskHandlerResult classifyResponse(
+            int statusCode,
+            String body,
+            Map<String, String> responseHeaders,
+            List<String> resolvedSecrets
+    ) {
         if (statusCode >= 200 && statusCode < 300) {
+            String safeBody = redactSecrets(body, resolvedSecrets);
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("statusCode", statusCode);
-            out.put("body", redactSecrets(body, resolvedSecrets));
+            out.put("body", safeBody);
+
+            // Parse structured JSON ONLY from the already-redacted body (bounded depth, non-fatal on non-JSON)
+            Object parsedJson = parseBoundedJson(safeBody);
+            if (parsedJson != null) {
+                out.put("json", parsedJson);
+            }
+
+            // Safe, redacted response headers (excludes auth/cookie headers, bounded count & bytes)
+            Map<String, String> safeHeaders = extractSafeResponseHeaders(responseHeaders, resolvedSecrets);
+            if (!safeHeaders.isEmpty()) {
+                out.put("headers", safeHeaders);
+            }
             return TaskHandlerResult.ok(out);
         }
         if (statusCode == 408 || statusCode == 429 || statusCode == 500 || statusCode == 502 || statusCode == 503 || statusCode == 504) {
@@ -656,9 +697,95 @@ public class HttpCallTaskHandler implements TaskHandler {
         return TaskHandlerResult.nonRetryableFailed("HTTP_CALL failed with non-retryable status " + statusCode);
     }
 
+    private Object parseBoundedJson(String safeBody) {
+        if (safeBody == null) {
+            return null;
+        }
+        String trimmed = safeBody.trim();
+        if (trimmed.isEmpty() || (trimmed.charAt(0) != '{' && trimmed.charAt(0) != '[')) {
+            return null;
+        }
+        try {
+            Object parsed = JSON_MAPPER.readValue(trimmed, Object.class);
+            if (exceedsDepth(parsed, 1)) {
+                return null;
+            }
+            return parsed;
+        } catch (Exception ignored) {
+            // Non-JSON or malformed JSON response: omit `json` field without failing HTTP_CALL
+            return null;
+        }
+    }
+
+    private boolean exceedsDepth(Object value, int depth) {
+        if (depth > MAX_PARSED_JSON_DEPTH) {
+            return true;
+        }
+        if (value instanceof Map<?, ?> map) {
+            for (Object v : map.values()) {
+                if (exceedsDepth(v, depth + 1)) {
+                    return true;
+                }
+            }
+        } else if (value instanceof List<?> list) {
+            for (Object item : list) {
+                if (exceedsDepth(item, depth + 1)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private Map<String, String> extractSafeResponseHeaders(
+            Map<String, String> responseHeaders,
+            List<String> resolvedSecrets
+    ) {
+        if (responseHeaders == null || responseHeaders.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, String> safe = new LinkedHashMap<>();
+        int totalBytes = 0;
+        for (Map.Entry<String, String> entry : responseHeaders.entrySet()) {
+            if (safe.size() >= MAX_OUTPUT_HEADERS) {
+                break;
+            }
+            String lowerName = entry.getKey().toLowerCase(Locale.ROOT);
+            if (EXCLUDED_RESPONSE_HEADERS.contains(lowerName)) {
+                continue;
+            }
+            String safeVal = redactSecrets(entry.getValue(), resolvedSecrets);
+            int entryBytes = lowerName.length() + safeVal.length() + 4;
+            if (totalBytes + entryBytes > MAX_OUTPUT_HEADERS_BYTES) {
+                break;
+            }
+            totalBytes += entryBytes;
+            safe.put(lowerName, safeVal);
+        }
+        return safe;
+    }
+
+    private String resolveUrl(
+            String rawUrl,
+            Set<String> allowedAncestors,
+            Map<String, Map<String, Object>> upstreamOutputs
+    ) {
+        // Secrets are strictly forbidden in URLs; only dataflow placeholders are resolved
+        String resolved = DagDataflowResolver.resolveTemplateString(rawUrl, allowedAncestors, upstreamOutputs, null);
+        if (resolved == null || resolved.isBlank()) {
+            throw new IllegalArgumentException("HTTP_CALL resolved URL must not be blank");
+        }
+        if (resolved.contains("\r") || resolved.contains("\n") || resolved.indexOf('\0') >= 0) {
+            throw new IllegalArgumentException("HTTP_CALL resolved URL contains forbidden control characters");
+        }
+        return resolved.trim();
+    }
+
     private Map<String, String> resolveHeaders(
             Object rawHeaders,
             Long userId,
+            Set<String> allowedAncestors,
+            Map<String, Map<String, Object>> upstreamOutputs,
             List<String> resolvedSecrets,
             Set<String> secretBearingHeaders
     ) {
@@ -667,10 +794,16 @@ public class HttpCallTaskHandler implements TaskHandler {
             for (Map.Entry<?, ?> entry : map.entrySet()) {
                 String key = String.valueOf(entry.getKey()).trim();
                 String val = entry.getValue() != null ? String.valueOf(entry.getValue()) : "";
-                if (val.contains("{{secret:")) {
-                    secretBearingHeaders.add(key.toLowerCase(Locale.ROOT));
-                }
-                headers.put(key, substituteSecrets(val, userId, resolvedSecrets));
+                String resolvedVal = DagDataflowResolver.resolveTemplateString(
+                        val,
+                        allowedAncestors,
+                        upstreamOutputs,
+                        secretKey -> {
+                            secretBearingHeaders.add(key.toLowerCase(Locale.ROOT));
+                            return lookupSecret(secretKey, userId, resolvedSecrets);
+                        }
+                );
+                headers.put(key, resolvedVal);
             }
         }
         return headers;
@@ -679,6 +812,8 @@ public class HttpCallTaskHandler implements TaskHandler {
     private String resolveBody(
             Object rawBody,
             Long userId,
+            Set<String> allowedAncestors,
+            Map<String, Map<String, Object>> upstreamOutputs,
             List<String> resolvedSecrets,
             AtomicBoolean bodyContainsSecret
     ) {
@@ -686,32 +821,25 @@ public class HttpCallTaskHandler implements TaskHandler {
             return null;
         }
         String text = String.valueOf(rawBody);
-        int secretsBefore = resolvedSecrets.size();
-        String resolved = substituteSecrets(text, userId, resolvedSecrets);
-        if (resolvedSecrets.size() > secretsBefore) {
-            bodyContainsSecret.set(true);
-        }
-        return resolved;
+        return DagDataflowResolver.resolveTemplateString(
+                text,
+                allowedAncestors,
+                upstreamOutputs,
+                secretKey -> {
+                    bodyContainsSecret.set(true);
+                    return lookupSecret(secretKey, userId, resolvedSecrets);
+                }
+        );
     }
 
-    private String substituteSecrets(String input, Long userId, List<String> resolvedSecrets) {
-        if (input == null || !input.contains("{{secret:")) {
-            return input;
+    private String lookupSecret(String secretKey, Long userId, List<String> resolvedSecrets) {
+        if (secretResolver == null || userId == null) {
+            throw new SecretResolutionException("Cannot resolve secret reference '" + secretKey + "': missing user context or secret resolver");
         }
-        Matcher matcher = SECRET_PLACEHOLDER.matcher(input);
-        StringBuilder sb = new StringBuilder();
-        while (matcher.find()) {
-            String secretKey = matcher.group(1);
-            if (secretResolver == null || userId == null) {
-                throw new SecretResolutionException("Cannot resolve secret reference '" + secretKey + "': missing user context or secret resolver");
-            }
-            String value = secretResolver.resolve(userId, secretKey)
-                    .orElseThrow(() -> new SecretResolutionException("Secret '" + secretKey + "' not found for workflow owner"));
-            resolvedSecrets.add(value);
-            matcher.appendReplacement(sb, Matcher.quoteReplacement(value));
-        }
-        matcher.appendTail(sb);
-        return sb.toString();
+        String value = secretResolver.resolve(userId, secretKey)
+                .orElseThrow(() -> new SecretResolutionException("Secret '" + secretKey + "' not found for workflow owner"));
+        resolvedSecrets.add(value);
+        return value;
     }
 
     private String redactSecrets(String text, List<String> resolvedSecrets) {

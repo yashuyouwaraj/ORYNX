@@ -52,6 +52,12 @@ public class WorkflowTask {
     @Column(name = "config_json", columnDefinition = "TEXT")
     private String configJson;
 
+    @Column(name = "when_json", columnDefinition = "TEXT")
+    private String whenJson;
+
+    @Column(name = "join_policy", length = 32)
+    private String joinPolicy;
+
     @Column(name = "timeout_ms")
     @Builder.Default
     private Long timeoutMs = 30_000L;
