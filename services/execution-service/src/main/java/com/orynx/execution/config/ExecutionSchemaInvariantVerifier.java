@@ -37,7 +37,8 @@ public class ExecutionSchemaInvariantVerifier implements ApplicationRunner {
         }
         List<String> violations = new ArrayList<>();
 
-        // 1. Identity on surrogate PK
+        // 1. Primary key on natural-key coordination table & identity on surrogate PK
+        verifyPrimaryKey("workflow_execution_coordination", List.of("workflow_id"), violations);
         verifyIdentityOrDefault("workflow_task_checkpoints", "id", violations);
 
         // 2. Unique constraint for atomic checkpoint row-locking
@@ -78,6 +79,28 @@ public class ExecutionSchemaInvariantVerifier implements ApplicationRunner {
         return Boolean.TRUE.equals(jdbcTemplate.execute((ConnectionCallback<Boolean>) conn ->
                 "PostgreSQL".equalsIgnoreCase(conn.getMetaData().getDatabaseProductName())
         ));
+    }
+
+    private void verifyPrimaryKey(String table, List<String> expectedCols, List<String> violations) {
+        List<String> actualCols = jdbcTemplate.query(
+                """
+                SELECT a.attname
+                FROM pg_constraint c
+                JOIN pg_class t ON c.conrelid = t.oid
+                JOIN pg_namespace n ON n.oid = t.relnamespace
+                JOIN unnest(c.conkey) WITH ORDINALITY AS k(attnum, ord) ON true
+                JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = k.attnum
+                WHERE n.nspname = 'public'
+                  AND t.relname = ?
+                  AND c.contype = 'p'
+                ORDER BY k.ord
+                """,
+                (rs, rowNum) -> rs.getString(1),
+                table
+        );
+        if (!expectedCols.equals(actualCols)) {
+            violations.add("PRIMARY KEY on " + table + " expected columns " + expectedCols + " but found " + actualCols);
+        }
     }
 
     private void verifyIdentityOrDefault(String table, String column, List<String> violations) {

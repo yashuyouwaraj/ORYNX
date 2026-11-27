@@ -10,7 +10,11 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Step 32: Read-only PostgreSQL catalog invariant verifier for orchestrator-service.
@@ -147,6 +151,8 @@ public class OrchestratorSchemaInvariantVerifier implements ApplicationRunner {
         }
     }
 
+    private static final Pattern QUOTED_LITERAL_PATTERN = Pattern.compile("'([^']+)'");
+
     private void verifyCheckConstraintTokens(String table, String constraintName, List<String> requiredTokens, List<String> violations) {
         List<String> defs = jdbcTemplate.query(
                 """
@@ -166,11 +172,21 @@ public class OrchestratorSchemaInvariantVerifier implements ApplicationRunner {
             violations.add("Missing CHECK constraint " + constraintName + " on " + table);
             return;
         }
-        String def = defs.get(0);
-        for (String token : requiredTokens) {
-            if (!def.contains("'" + token + "'")) {
+        Set<String> actualTokens = new LinkedHashSet<>();
+        Matcher matcher = QUOTED_LITERAL_PATTERN.matcher(defs.get(0));
+        while (matcher.find()) {
+            actualTokens.add(matcher.group(1));
+        }
+        Set<String> expectedSet = new LinkedHashSet<>(requiredTokens);
+        for (String token : expectedSet) {
+            if (!actualTokens.contains(token)) {
                 violations.add("CHECK constraint " + constraintName + " on " + table + " missing required value '" + token + "'");
             }
+        }
+        Set<String> unexpected = new LinkedHashSet<>(actualTokens);
+        unexpected.removeAll(expectedSet);
+        if (!unexpected.isEmpty()) {
+            violations.add("CHECK constraint " + constraintName + " on " + table + " contains unexpected value(s) " + unexpected);
         }
     }
 

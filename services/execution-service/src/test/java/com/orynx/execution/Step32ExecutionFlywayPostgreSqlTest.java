@@ -204,12 +204,14 @@ class Step32ExecutionFlywayPostgreSqlTest {
         ExecutionSchemaInvariantVerifier legacyVerifier = new ExecutionSchemaInvariantVerifier(legacyDb);
         legacyVerifier.verify();
 
-        // 2. Fail-closed drift: drop uk_wf_task_checkpoint and alter index
+        // 2. Fail-closed drift: drop PK on coordination, drop uk_wf_task_checkpoint, and alter index
+        legacyDb.execute("ALTER TABLE workflow_execution_coordination DROP CONSTRAINT workflow_execution_coordination_pkey");
         legacyDb.execute("ALTER TABLE workflow_task_checkpoints DROP CONSTRAINT uk_wf_task_checkpoint");
         legacyDb.execute("DROP INDEX idx_exec_coord_status_lease");
         legacyDb.execute("CREATE INDEX idx_exec_coord_status_lease ON workflow_execution_coordination (workflow_name)");
         assertThatThrownBy(legacyVerifier::verify)
                 .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("PRIMARY KEY on workflow_execution_coordination")
                 .hasMessageContaining("uk_wf_task_checkpoint")
                 .hasMessageContaining("idx_exec_coord_status_lease");
 
