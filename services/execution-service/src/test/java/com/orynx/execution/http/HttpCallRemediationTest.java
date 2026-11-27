@@ -30,6 +30,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -53,10 +54,20 @@ class HttpCallRemediationTest {
 
     private final AtomicReference<Map<String, String>> originBHeaders = new AtomicReference<>();
     private final AtomicReference<Map<String, String>> originAHeaders = new AtomicReference<>();
+    private final AtomicReference<String> originABody = new AtomicReference<>();
+    private final AtomicReference<String> originAMethod = new AtomicReference<>();
+    private final AtomicReference<String> originBBody = new AtomicReference<>();
+    private final AtomicReference<String> originBMethod = new AtomicReference<>();
+    private final AtomicInteger originBHits = new AtomicInteger(0);
 
     @BeforeEach
     void setUp() throws Exception {
         rawServerPool = Executors.newCachedThreadPool();
+        originBHits.set(0);
+        originABody.set(null);
+        originAMethod.set(null);
+        originBBody.set(null);
+        originBMethod.set(null);
 
         originAServer = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
         portA = originAServer.getAddress().getPort();
@@ -67,6 +78,8 @@ class HttpCallRemediationTest {
             Map<String, String> captured = new LinkedHashMap<>();
             ex.getRequestHeaders().forEach((k, v) -> captured.put(k, String.join(",", v)));
             originAHeaders.set(captured);
+            originAMethod.set(ex.getRequestMethod());
+            originABody.set(new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
             byte[] resp = "{\"origin\":\"A\"}".getBytes(StandardCharsets.UTF_8);
             ex.sendResponseHeaders(200, resp.length);
             try (OutputStream os = ex.getResponseBody()) {
@@ -75,27 +88,48 @@ class HttpCallRemediationTest {
         });
 
         originAServer.createContext("/redirect-same-origin", ex -> {
+            ex.getRequestBody().readAllBytes();
             ex.getResponseHeaders().add("Location", "http://origin-a.mock.local:" + portA + "/echo");
             ex.sendResponseHeaders(302, -1);
             ex.close();
         });
 
         originAServer.createContext("/redirect-cross-origin", ex -> {
+            ex.getRequestBody().readAllBytes();
             ex.getResponseHeaders().add("Location", "http://origin-b.mock.local:" + portB + "/target");
             ex.sendResponseHeaders(302, -1);
             ex.close();
         });
 
+        for (int statusCode : new int[]{301, 302, 303, 307, 308}) {
+            originAServer.createContext("/redirect-cross/" + statusCode, ex -> {
+                ex.getRequestBody().readAllBytes();
+                ex.getResponseHeaders().add("Location", "http://origin-b.mock.local:" + portB + "/target");
+                ex.sendResponseHeaders(statusCode, -1);
+                ex.close();
+            });
+            originAServer.createContext("/redirect-same/" + statusCode, ex -> {
+                ex.getRequestBody().readAllBytes();
+                ex.getResponseHeaders().add("Location", "http://origin-a.mock.local:" + portA + "/echo");
+                ex.sendResponseHeaders(statusCode, -1);
+                ex.close();
+            });
+        }
+
         originAServer.createContext("/redirect-to-loopback", ex -> {
+            ex.getRequestBody().readAllBytes();
             ex.getResponseHeaders().add("Location", "http://127.0.0.1:" + portB + "/target");
             ex.sendResponseHeaders(302, -1);
             ex.close();
         });
 
         originBServer.createContext("/target", ex -> {
+            originBHits.incrementAndGet();
             Map<String, String> captured = new LinkedHashMap<>();
             ex.getRequestHeaders().forEach((k, v) -> captured.put(k, String.join(",", v)));
             originBHeaders.set(captured);
+            originBMethod.set(ex.getRequestMethod());
+            originBBody.set(new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
             byte[] resp = "{\"origin\":\"B\"}".getBytes(StandardCharsets.UTF_8);
             ex.sendResponseHeaders(200, resp.length);
             try (OutputStream os = ex.getResponseBody()) {
@@ -535,5 +569,205 @@ class HttpCallRemediationTest {
         assertThat(blocked.isSuccess()).isFalse();
         assertThat(blocked.isRetryable()).isFalse();
         assertThat(blocked.getErrorMessage()).contains("SSRF");
+    }
+
+    // =========================================================================
+    // S29-R-m-01: Strict HTTP Response Framing (chunked + Content-Length)
+    // =========================================================================
+
+    @Test
+    void s29Rm01_rejectsEmptyChunkSizeMalformedExtensionsMissingCrlfInvalidTerminatorAndMalformedTrailers() throws Exception {
+        // Empty chunk-size line
+        TaskHandlerResult emptyLine = executeAgainstRawResponse(
+                "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n\r\n5\r\nhello\r\n0\r\n\r\n", true);
+        assertThat(emptyLine.isSuccess()).isFalse();
+        assertThat(emptyLine.getErrorMessage()).contains("Empty HTTP chunk-size line");
+
+        // Invalid hex chunk size (+5)
+        TaskHandlerResult plusSigned = executeAgainstRawResponse(
+                "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n+5\r\nhello\r\n0\r\n\r\n", true);
+        assertThat(plusSigned.isSuccess()).isFalse();
+        assertThat(plusSigned.getErrorMessage()).contains("chunk size");
+
+        // Malformed chunk extensions
+        for (String badExt : new String[]{
+                "5;\r\nhello\r\n0\r\n\r\n",
+                "5;bad name=1\r\nhello\r\n0\r\n\r\n",
+                "5;ext=\r\nhello\r\n0\r\n\r\n",
+                "5;ext=\"unterminated\r\nhello\r\n0\r\n\r\n",
+                "5;ext=1;\r\nhello\r\n0\r\n\r\n"
+        }) {
+            TaskHandlerResult res = executeAgainstRawResponse(
+                    "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n" + badExt, true);
+            assertThat(res.isSuccess()).as("Malformed extension should fail: %s", badExt).isFalse();
+            assertThat(res.getErrorMessage()).contains("extension");
+        }
+
+        // Missing CRLF after chunk payload
+        TaskHandlerResult missingCrlf = executeAgainstRawResponse(
+                "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello0\r\n\r\n", true);
+        assertThat(missingCrlf.isSuccess()).isFalse();
+        assertThat(missingCrlf.getErrorMessage()).contains("CRLF");
+
+        // Bare LF after chunk payload
+        TaskHandlerResult bareLfPayload = executeAgainstRawResponse(
+                "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\n0\r\n\r\n", true);
+        assertThat(bareLfPayload.isSuccess()).isFalse();
+        assertThat(bareLfPayload.getErrorMessage()).contains("CRLF");
+
+        // Invalid chunk terminator (missing final empty CRLF after 0\r\n)
+        TaskHandlerResult badTerminator = executeAgainstRawResponse(
+                "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n", true);
+        assertThat(badTerminator.isSuccess()).isFalse();
+        assertThat(badTerminator.getErrorMessage()).contains("terminator");
+
+        // Malformed trailers (missing colon, invalid header name with space)
+        TaskHandlerResult trailerNoColon = executeAgainstRawResponse(
+                "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\nBrokenTrailer\r\n\r\n", true);
+        assertThat(trailerNoColon.isSuccess()).isFalse();
+        assertThat(trailerNoColon.getErrorMessage()).contains("trailer");
+
+        TaskHandlerResult trailerBadName = executeAgainstRawResponse(
+                "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\nBad Name: 123\r\n\r\n", true);
+        assertThat(trailerBadName.isSuccess()).isFalse();
+        assertThat(trailerBadName.getErrorMessage()).contains("trailer");
+    }
+
+    @Test
+    void s29Rm01_acceptsValidChunkedWithExtensionsAndTrailersAndRejectsDuplicateOrAmbiguousFraming() throws Exception {
+        // Valid chunked response with RFC 9112 chunk extensions and trailers
+        TaskHandlerResult validChunked = executeAgainstRawResponse(
+                "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+                        + "5;ext=val;quoted=\"a\\\"b\";flag\r\nhello\r\n"
+                        + "6\r\n world\r\n"
+                        + "0\r\nX-Checksum: sha256-abc\r\nX-Trace: ok\r\n\r\n",
+                true
+        );
+        assertThat(validChunked.isSuccess()).isTrue();
+        assertThat(validChunked.getOutput().get("body")).isEqualTo("hello world");
+
+        // Duplicate identical Content-Length headers -> fail closed
+        TaskHandlerResult dupIdentical = executeAgainstRawResponse(
+                "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nContent-Length: 5\r\n\r\nhello", true);
+        assertThat(dupIdentical.isSuccess()).isFalse();
+        assertThat(dupIdentical.getErrorMessage()).contains("Duplicate Content-Length");
+
+        // Conflicting Content-Length headers -> fail closed
+        TaskHandlerResult dupConflicting = executeAgainstRawResponse(
+                "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nContent-Length: 10\r\n\r\nhello", true);
+        assertThat(dupConflicting.isSuccess()).isFalse();
+        assertThat(dupConflicting.getErrorMessage()).contains("Duplicate Content-Length");
+
+        // Comma-separated Content-Length value -> fail closed
+        TaskHandlerResult commaCl = executeAgainstRawResponse(
+                "HTTP/1.1 200 OK\r\nContent-Length: 5, 5\r\n\r\nhello", true);
+        assertThat(commaCl.isSuccess()).isFalse();
+        assertThat(commaCl.getErrorMessage()).contains("Invalid Content-Length");
+
+        // Ambiguous Transfer-Encoding + Content-Length -> fail closed
+        TaskHandlerResult ambiguous = executeAgainstRawResponse(
+                "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Length: 5\r\n\r\n5\r\nhello\r\n0\r\n\r\n", true);
+        assertThat(ambiguous.isSuccess()).isFalse();
+        assertThat(ambiguous.getErrorMessage()).contains("Ambiguous HTTP framing");
+    }
+
+    // =========================================================================
+    // S29-R-m-02: Secret-Bearing Request Bodies on Cross-Origin Redirects
+    // =========================================================================
+
+    @Test
+    void s29Rm02_rejectsCrossOriginRedirectsWhenRequestBodyContainsResolvedSecrets() throws Exception {
+        HttpCallTaskHandler handler = newHandler(0, false, null);
+
+        // POST, PUT, PATCH with secret-bearing body across 301, 302, 303, 307, 308
+        for (String method : new String[]{"POST", "PUT", "PATCH"}) {
+            for (int statusCode : new int[]{301, 302, 303, 307, 308}) {
+                originBHits.set(0);
+                TaskHandlerResult res = handler.execute(TaskHandlerContext.builder()
+                        .workflowId(90L).runExecutionId(500L).userId(7L).generation(1L)
+                        .taskKey("sec-body-" + method + "-" + statusCode)
+                        .taskType("HTTP_CALL").timeoutMs(5000L)
+                        .config(Map.of(
+                                "method", method,
+                                "url", "http://origin-a.mock.local:" + portA + "/redirect-cross/" + statusCode,
+                                "body", "{\"apiKey\":\"{{secret:API_TOKEN}}\"}"
+                        )).build());
+
+                assertThat(res.isSuccess())
+                        .as("%s with secret body on cross-origin %d must fail closed", method, statusCode)
+                        .isFalse();
+                assertThat(res.isRetryable()).isFalse();
+                assertThat(res.getErrorMessage()).contains("cross-origin redirect refused");
+                assertThat(res.getErrorMessage()).doesNotContain("sk-secret-value-123");
+                assertThat(originBHits.get())
+                        .as("Origin B must NEVER receive a request for %s %d with secret body", method, statusCode)
+                        .isZero();
+            }
+        }
+    }
+
+    @Test
+    void s29Rm02_preservesNonSecretCrossOriginRedirectsAndSameOriginSecretBodyRedirects() throws Exception {
+        HttpCallTaskHandler handler = newHandler(0, false, null);
+
+        // Non-secret POST body on cross-origin 307 & 308: allowed under safe redirect policy, sensitive headers stripped
+        for (int statusCode : new int[]{307, 308}) {
+            originBHits.set(0);
+            TaskHandlerResult res = handler.execute(TaskHandlerContext.builder()
+                    .workflowId(91L).runExecutionId(501L).userId(7L).generation(1L)
+                    .taskKey("plain-body-" + statusCode)
+                    .taskType("HTTP_CALL").timeoutMs(5000L)
+                    .config(Map.of(
+                            "method", "POST",
+                            "url", "http://origin-a.mock.local:" + portA + "/redirect-cross/" + statusCode,
+                            "headers", Map.of("Authorization", "Bearer {{secret:API_TOKEN}}"),
+                            "body", "{\"event\":\"public-ping\"}"
+                    )).build());
+
+            assertThat(res.isSuccess()).as("Non-secret POST on cross-origin %d should succeed", statusCode).isTrue();
+            assertThat(originBHits.get()).isEqualTo(1);
+            assertThat(originBMethod.get()).isEqualTo("POST");
+            assertThat(originBBody.get()).isEqualTo("{\"event\":\"public-ping\"}");
+            Map<String, String> lowerB = new LinkedHashMap<>();
+            originBHeaders.get().forEach((k, v) -> lowerB.put(k.toLowerCase(), v));
+            assertThat(lowerB).doesNotContainKey("authorization");
+        }
+
+        // Non-secret POST body on cross-origin 301, 302, 303: converted to GET with empty body
+        for (int statusCode : new int[]{301, 302, 303}) {
+            originBHits.set(0);
+            TaskHandlerResult res = handler.execute(TaskHandlerContext.builder()
+                    .workflowId(92L).runExecutionId(502L).userId(7L).generation(1L)
+                    .taskKey("plain-post-" + statusCode)
+                    .taskType("HTTP_CALL").timeoutMs(5000L)
+                    .config(Map.of(
+                            "method", "POST",
+                            "url", "http://origin-a.mock.local:" + portA + "/redirect-cross/" + statusCode,
+                            "body", "{\"event\":\"public-ping\"}"
+                    )).build());
+
+            assertThat(res.isSuccess()).as("Non-secret POST on cross-origin %d should succeed", statusCode).isTrue();
+            assertThat(originBHits.get()).isEqualTo(1);
+            assertThat(originBMethod.get()).isEqualTo("GET");
+            assertThat(originBBody.get()).isEmpty();
+        }
+
+        // Same-origin 307 & 308 with secret-bearing body: allowed and preserves body on same origin
+        for (int statusCode : new int[]{307, 308}) {
+            originABody.set(null);
+            TaskHandlerResult same = handler.execute(TaskHandlerContext.builder()
+                    .workflowId(93L).runExecutionId(503L).userId(7L).generation(1L)
+                    .taskKey("same-sec-body-" + statusCode)
+                    .taskType("HTTP_CALL").timeoutMs(5000L)
+                    .config(Map.of(
+                            "method", "POST",
+                            "url", "http://origin-a.mock.local:" + portA + "/redirect-same/" + statusCode,
+                            "body", "{\"apiKey\":\"{{secret:API_TOKEN}}\"}"
+                    )).build());
+
+            assertThat(same.isSuccess()).as("Same-origin %d with secret body should succeed", statusCode).isTrue();
+            assertThat(originAMethod.get()).isEqualTo("POST");
+            assertThat(originABody.get()).isEqualTo("{\"apiKey\":\"sk-secret-value-123\"}");
+        }
     }
 }
