@@ -211,14 +211,39 @@ class Step32OrchestratorFlywayPostgreSqlTest {
         OrchestratorSchemaInvariantVerifier driftVerifier = new OrchestratorSchemaInvariantVerifier(driftDb);
         driftVerifier.verify();
 
-        // Drift: drop NOT NULL on user_secrets.encrypted_value and replace uk_user_secrets_user_key with wrong column
+        // Drift: drop NOT NULL, replace unique constraint, drop FK, and inject unexpected CHECK enum literal
         driftDb.execute("ALTER TABLE user_secrets ALTER COLUMN encrypted_value DROP NOT NULL");
         driftDb.execute("ALTER TABLE user_secrets DROP CONSTRAINT uk_user_secrets_user_key");
         driftDb.execute("ALTER TABLE user_secrets ADD CONSTRAINT uk_user_secrets_user_key UNIQUE (secret_key)");
+        driftDb.execute("ALTER TABLE workflow_tasks DROP CONSTRAINT fk_workflow_tasks_workflow");
+        driftDb.execute("ALTER TABLE workflows DROP CONSTRAINT workflows_status_check");
+        driftDb.execute("ALTER TABLE workflows ADD CONSTRAINT workflows_status_check CHECK (status IN ('CREATED', 'RUNNING', 'PAUSED', 'COMPLETED', 'FAILED', 'CANCELLED', 'ROGUE_STATUS'))");
         assertThatThrownBy(driftVerifier::verify)
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("uk_user_secrets_user_key")
-                .hasMessageContaining("encrypted_value");
+                .hasMessageContaining("encrypted_value")
+                .hasMessageContaining("Missing foreign key on workflow_tasks.workflow_id")
+                .hasMessageContaining("unexpected value(s)")
+                .hasMessageContaining("ROGUE_STATUS");
+
+        // 4. Wrong column type -> Hibernate ddl-auto=validate fails closed with SchemaManagementException
+        JdbcTemplate wrongTypeDb = createIsolatedDb("orch_wrong_type");
+        buildFlyway(wrongTypeDb).migrate();
+        wrongTypeDb.execute("ALTER TABLE workflows ALTER COLUMN name TYPE INTEGER USING 0");
+        org.springframework.orm.jpa.LocalContainerEntityManagerFactoryBean emf =
+                new org.springframework.orm.jpa.LocalContainerEntityManagerFactoryBean();
+        emf.setDataSource(wrongTypeDb.getDataSource());
+        emf.setPackagesToScan("com.orynx.orchestrator.workflow", "com.orynx.orchestrator.execution", "com.orynx.orchestrator.secrets");
+        emf.setJpaVendorAdapter(new org.springframework.orm.jpa.vendor.HibernateJpaVendorAdapter());
+        java.util.Properties jpaProps = new java.util.Properties();
+        jpaProps.setProperty("hibernate.hbm2ddl.auto", "validate");
+        jpaProps.setProperty("hibernate.physical_naming_strategy", "org.hibernate.boot.model.naming.CamelCaseToUnderscoresNamingStrategy");
+        emf.setJpaProperties(jpaProps);
+        assertThatThrownBy(emf::afterPropertiesSet)
+                .rootCause()
+                .isInstanceOf(org.hibernate.tool.schema.spi.SchemaManagementException.class)
+                .hasMessageContaining("wrong column type")
+                .hasMessageContaining("name");
 
         // Checksum tamper
         driftDb.update("UPDATE flyway_schema_history_orchestrator SET checksum = -12345 WHERE version = '1'");
