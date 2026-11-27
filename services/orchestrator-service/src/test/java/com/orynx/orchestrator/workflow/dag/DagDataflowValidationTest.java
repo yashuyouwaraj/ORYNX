@@ -132,4 +132,53 @@ class DagDataflowValidationTest {
                         .when(d1).build()
         ))).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("maximum nesting depth");
     }
+
+    @Test
+    void s30m02_rejectsMalformedSecretTokensInWhenNonHttpTasksAndHttpCall() {
+        // Malformed secret token in `when`
+        assertThatThrownBy(() -> validator.validateAndNormalize(List.of(
+                CreateWorkflowTaskRequest.builder().taskKey("a").name("A").taskType("NOOP").dependsOn(List.of())
+                        .when(Map.of("left", "{{secret:bad key}}", "operator", "EQ", "right", "x")).build()
+        ))).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("must not reference secrets");
+
+        // Malformed secret token in ECHO, TRANSFORM, NOOP, SIMULATED
+        for (String taskType : List.of("ECHO", "TRANSFORM", "NOOP", "SIMULATED")) {
+            assertThatThrownBy(() -> validator.validateAndNormalize(List.of(
+                    CreateWorkflowTaskRequest.builder().taskKey("a").name("A").taskType(taskType).dependsOn(List.of())
+                            .config(Map.of("val", "{{secret:bad key}}")).build()
+            ))).as("Task type %s must reject malformed secret token", taskType)
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("only HTTP_CALL tasks may resolve secrets");
+        }
+
+        // Malformed & unclosed secret token in HTTP_CALL
+        assertThatThrownBy(() -> validator.validateAndNormalize(List.of(
+                CreateWorkflowTaskRequest.builder().taskKey("h").name("H").taskType("HTTP_CALL").dependsOn(List.of())
+                        .config(Map.of(
+                                "method", "GET",
+                                "url", "https://api.example.com/test",
+                                "headers", Map.of("Authorization", "Bearer {{secret:bad key}}")
+                        )).build()
+        ))).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("malformed secret placeholder");
+
+        assertThatThrownBy(() -> validator.validateAndNormalize(List.of(
+                CreateWorkflowTaskRequest.builder().taskKey("h").name("H").taskType("HTTP_CALL").dependsOn(List.of())
+                        .config(Map.of(
+                                "method", "GET",
+                                "url", "https://api.example.com/test",
+                                "headers", Map.of("Authorization", "Bearer {{secret:UNCLOSED")
+                        )).build()
+        ))).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("unclosed secret placeholder");
+
+        // Valid HTTP_CALL secret reference still accepted
+        DagValidator.ValidatedDag valid = validator.validateAndNormalize(List.of(
+                CreateWorkflowTaskRequest.builder().taskKey("h").name("H").taskType("HTTP_CALL").dependsOn(List.of())
+                        .config(Map.of(
+                                "method", "GET",
+                                "url", "https://api.example.com/test",
+                                "headers", Map.of("Authorization", "Bearer {{secret:API_TOKEN}}")
+                        )).build()
+        ));
+        assertThat(valid.topologicalTasks()).hasSize(1);
+    }
 }

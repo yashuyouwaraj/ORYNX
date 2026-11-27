@@ -54,8 +54,20 @@ public class HttpCallTaskHandler implements TaskHandler {
     private static final int MAX_PARSED_JSON_DEPTH = 8;
     private static final int MAX_OUTPUT_HEADERS = 32;
     private static final int MAX_OUTPUT_HEADERS_BYTES = 4_096;
-    private static final Set<String> EXCLUDED_RESPONSE_HEADERS = Set.of(
-            "set-cookie", "authorization", "proxy-authenticate", "www-authenticate", "cookie"
+    private static final Set<String> ALLOWED_RESPONSE_HEADERS = Set.of(
+            "content-type",
+            "content-length",
+            "date",
+            "etag",
+            "last-modified",
+            "cache-control",
+            "retry-after",
+            "location",
+            "x-request-id",
+            "x-correlation-id",
+            "x-ratelimit-limit",
+            "x-ratelimit-remaining",
+            "x-ratelimit-reset"
     );
     private static final ObjectMapper JSON_MAPPER = new ObjectMapper();
 
@@ -751,7 +763,7 @@ public class HttpCallTaskHandler implements TaskHandler {
                 break;
             }
             String lowerName = entry.getKey().toLowerCase(Locale.ROOT);
-            if (EXCLUDED_RESPONSE_HEADERS.contains(lowerName)) {
+            if (!ALLOWED_RESPONSE_HEADERS.contains(lowerName)) {
                 continue;
             }
             String safeVal = redactSecrets(entry.getValue(), resolvedSecrets);
