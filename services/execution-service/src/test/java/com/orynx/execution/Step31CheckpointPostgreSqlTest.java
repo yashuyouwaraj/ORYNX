@@ -10,6 +10,8 @@ import com.orynx.execution.secrets.AesGcmSecretCipher;
 import com.orynx.execution.secrets.DatabaseSecretResolver;
 import com.orynx.execution.secrets.ExecutionUserSecret;
 import com.orynx.execution.secrets.ExecutionUserSecretRepository;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
@@ -28,8 +30,17 @@ import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
+import java.util.ArrayList;
 import java.util.Base64;
+import java.util.List;
 import java.util.Optional;
+import java.util.TimeZone;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -49,8 +60,19 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @Testcontainers(disabledWithoutDocker = true)
 class Step31CheckpointPostgreSqlTest {
 
-    static {
-        java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("UTC"));
+    private static TimeZone previousTimeZone;
+
+    @BeforeAll
+    static void setUtcTimeZoneForPostgres17() {
+        previousTimeZone = TimeZone.getDefault();
+        TimeZone.setDefault(TimeZone.getTimeZone("UTC"));
+    }
+
+    @AfterAll
+    static void restorePreviousTimeZone() {
+        if (previousTimeZone != null) {
+            TimeZone.setDefault(previousTimeZone);
+        }
     }
 
     @Container
@@ -151,5 +173,87 @@ class Step31CheckpointPostgreSqlTest {
 
         assertThat(resolver.resolve(42L, "API_KEY")).isEqualTo(Optional.of(plaintext));
         assertThat(resolver.resolve(99L, "API_KEY")).isEmpty();
+    }
+
+    @Test
+    void serializesConcurrentForUpdateCheckpointsAndInsertRacesOnPostgres17() throws Exception {
+        long wfId = 7099L;
+        String taskKey = "contended-task";
+        int threads = 4;
+        ExecutorService pool = Executors.newFixedThreadPool(threads);
+        try {
+            // Phase 1: 4 threads simultaneously race first-insert on the exact same (workflow_id, task_key) row
+            CountDownLatch ready1 = new CountDownLatch(threads);
+            CountDownLatch go1 = new CountDownLatch(1);
+            List<Future<Boolean>> insertFutures = new ArrayList<>();
+            for (int i = 0; i < threads; i++) {
+                final String workerId = "race-worker-" + i;
+                insertFutures.add(pool.submit(() -> {
+                    ready1.countDown();
+                    assertThat(go1.await(10, TimeUnit.SECONDS)).isTrue();
+                    return checkpointService.markTaskRunning(
+                            wfId, taskKey, "Contended Task", "HTTP_CALL", 1, "[]",
+                            1L, workerId, 1
+                    );
+                }));
+            }
+            assertThat(ready1.await(10, TimeUnit.SECONDS)).isTrue();
+            go1.countDown();
+
+            int acquiredCount = 0;
+            for (Future<Boolean> f : insertFutures) {
+                if (Boolean.TRUE.equals(f.get(15, TimeUnit.SECONDS))) {
+                    acquiredCount++;
+                }
+            }
+            // All 4 concurrent first-insert / FOR UPDATE calls succeed without unhandled unique-constraint failure
+            assertThat(acquiredCount).isEqualTo(threads);
+            assertThat(checkpointRepository.findByWorkflowId(wfId)).hasSize(1);
+
+            // Phase 2: Mark terminal SKIPPED, then race concurrent markTaskRunning + markTaskTerminal(COMPLETED)
+            checkpointService.markTaskTerminal(
+                    wfId, taskKey, "Contended Task", "HTTP_CALL", 1, "[]",
+                    TaskCheckpointStatus.SKIPPED, 1L, "race-worker-0", 0, null,
+                    "Branch skipped", TaskSkipReason.BRANCH_SKIPPED
+            );
+
+            CountDownLatch ready2 = new CountDownLatch(threads);
+            CountDownLatch go2 = new CountDownLatch(1);
+            AtomicInteger runningAfterSkip = new AtomicInteger(0);
+            List<Future<Void>> raceFutures = new ArrayList<>();
+            for (int i = 0; i < threads; i++) {
+                final int idx = i;
+                raceFutures.add(pool.submit(() -> {
+                    ready2.countDown();
+                    assertThat(go2.await(10, TimeUnit.SECONDS)).isTrue();
+                    if (idx % 2 == 0) {
+                        if (checkpointService.markTaskRunning(
+                                wfId, taskKey, "Contended Task", "HTTP_CALL", 1, "[]",
+                                1L, "late-worker-" + idx, 2)) {
+                            runningAfterSkip.incrementAndGet();
+                        }
+                    } else {
+                        checkpointService.markTaskTerminal(
+                                wfId, taskKey, "Contended Task", "HTTP_CALL", 1, "[]",
+                                TaskCheckpointStatus.COMPLETED, 1L, "late-worker-" + idx, 2,
+                                "{\"ok\":true}", null
+                        );
+                    }
+                    return null;
+                }));
+            }
+            assertThat(ready2.await(10, TimeUnit.SECONDS)).isTrue();
+            go2.countDown();
+            for (Future<Void> f : raceFutures) {
+                f.get(15, TimeUnit.SECONDS);
+            }
+
+            assertThat(runningAfterSkip.get()).isZero();
+            WorkflowTaskCheckpoint finalRow = checkpointRepository.findByWorkflowIdAndTaskKey(wfId, taskKey).orElseThrow();
+            assertThat(finalRow.getStatus()).isEqualTo(TaskCheckpointStatus.SKIPPED);
+            assertThat(finalRow.getSkipReason()).isEqualTo(TaskSkipReason.BRANCH_SKIPPED);
+        } finally {
+            pool.shutdownNow();
+        }
     }
 }

@@ -246,4 +246,53 @@ class DagDataflowValidationTest {
                         .retryPolicy(Map.of("unknownField", 123)).build()
         ))).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("unsupported key");
     }
+
+    @Test
+    void s31m02_rejectsBigIntegerOverflowBigDecimalAndFloatTruncations() {
+        // 2^64 BigInteger (previously silently wrapped to 0L via longValue())
+        java.math.BigInteger twoTo64 = java.math.BigInteger.ONE.shiftLeft(64);
+        assertThatThrownBy(() -> validator.validateAndNormalize(List.of(
+                CreateWorkflowTaskRequest.builder().taskKey("a").name("A").taskType("NOOP").dependsOn(List.of())
+                        .retryPolicy(Map.of("initialBackoffMs", twoTo64)).build()
+        ))).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("between 0 and 60000");
+
+        // Long.MAX_VALUE + 1 and Long.MIN_VALUE - 1
+        java.math.BigInteger maxPlusOne = java.math.BigInteger.valueOf(Long.MAX_VALUE).add(java.math.BigInteger.ONE);
+        java.math.BigInteger minMinusOne = java.math.BigInteger.valueOf(Long.MIN_VALUE).subtract(java.math.BigInteger.ONE);
+        for (Object invalid : List.of(
+                maxPlusOne,
+                minMinusOne,
+                new java.math.BigDecimal("100.5"),
+                new java.math.BigDecimal("18446744073709551616"),
+                100.5d,
+                100.5f,
+                Double.NaN,
+                Double.POSITIVE_INFINITY,
+                Double.NEGATIVE_INFINITY,
+                70_000.0d,
+                -1.0d
+        )) {
+            assertThatThrownBy(() -> validator.validateAndNormalize(List.of(
+                    CreateWorkflowTaskRequest.builder().taskKey("a").name("A").taskType("NOOP").dependsOn(List.of())
+                            .retryPolicy(Map.of("initialBackoffMs", invalid)).build()
+            ))).as("Must reject invalid numeric backoff value: %s (%s)", invalid, invalid.getClass().getSimpleName())
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
+
+        // Valid integral types at boundaries: Byte, Short, Integer, Long, BigInteger, BigDecimal
+        for (Object validVal : List.of(
+                (byte) 0,
+                (short) 500,
+                1000,
+                60_000L,
+                java.math.BigInteger.valueOf(250),
+                new java.math.BigDecimal("5000")
+        )) {
+            DagValidator.ValidatedDag ok = validator.validateAndNormalize(List.of(
+                    CreateWorkflowTaskRequest.builder().taskKey("a").name("A").taskType("NOOP").dependsOn(List.of())
+                            .retryPolicy(Map.of("maxBackoffMs", validVal)).build()
+            ));
+            assertThat(ok.topologicalTasks()).hasSize(1);
+        }
+    }
 }

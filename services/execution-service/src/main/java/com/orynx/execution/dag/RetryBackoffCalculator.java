@@ -64,6 +64,8 @@ public final class RetryBackoffCalculator {
         }
     }
 
+    public record ComputedBackoff(long delayMs, boolean retryAfterApplied) {}
+
     private RetryBackoffCalculator() {}
 
     /**
@@ -76,8 +78,7 @@ public final class RetryBackoffCalculator {
      * @return bounded delay in milliseconds within [0, policy.maxBackoffMs()]
      */
     public static long computeDelayMs(RetryPolicy policy, int failedAttempt, Long retryAfterMs) {
-        return computeDelayMs(policy, failedAttempt, retryAfterMs, bound ->
-                bound <= 0 ? 0L : ThreadLocalRandom.current().nextLong(bound + 1));
+        return computeBackoff(policy, failedAttempt, retryAfterMs).delayMs();
     }
 
     static long computeDelayMs(
@@ -86,12 +87,30 @@ public final class RetryBackoffCalculator {
             Long retryAfterMs,
             LongUnaryOperator fullJitterRandom
     ) {
+        return computeBackoff(policy, failedAttempt, retryAfterMs, fullJitterRandom).delayMs();
+    }
+
+    /**
+     * Computes bounded retry delay and accurately attributes whether the server-supplied
+     * Retry-After hint governed the selected delay (true only when bounded Retry-After > computed backoff).
+     */
+    public static ComputedBackoff computeBackoff(RetryPolicy policy, int failedAttempt, Long retryAfterMs) {
+        return computeBackoff(policy, failedAttempt, retryAfterMs, bound ->
+                bound <= 0 ? 0L : ThreadLocalRandom.current().nextLong(bound + 1));
+    }
+
+    static ComputedBackoff computeBackoff(
+            RetryPolicy policy,
+            int failedAttempt,
+            Long retryAfterMs,
+            LongUnaryOperator fullJitterRandom
+    ) {
         if (policy == null) {
-            return 0L;
+            return new ComputedBackoff(0L, false);
         }
         long maxBackoff = clampBackoff(policy.maxBackoffMs());
         if (maxBackoff <= 0L) {
-            return 0L;
+            return new ComputedBackoff(0L, false);
         }
 
         long expCap = computeExponentialCapMs(policy, failedAttempt, maxBackoff);
@@ -101,9 +120,11 @@ public final class RetryBackoffCalculator {
 
         if (retryAfterMs != null && retryAfterMs > 0L) {
             long boundedHint = Math.min(retryAfterMs, maxBackoff);
-            return Math.max(computed, boundedHint);
+            if (boundedHint > computed) {
+                return new ComputedBackoff(boundedHint, true);
+            }
         }
-        return Math.min(computed, maxBackoff);
+        return new ComputedBackoff(Math.min(computed, maxBackoff), false);
     }
 
     static long computeExponentialCapMs(RetryPolicy policy, int failedAttempt, long maxBackoff) {

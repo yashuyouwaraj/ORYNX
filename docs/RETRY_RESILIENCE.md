@@ -47,12 +47,12 @@ Retry sleeps in `DagExecutionCoordinator` execute in bounded cooperative slices 
 - Workflow cancellation (`WorkflowCancellationRegistry`) -> outcome `CANCELLED_DURING_BACKOFF`
 - Workflow pause (`WorkflowPauseRegistry`) -> outcome `PAUSED_DURING_BACKOFF`
 - Lease / generation fencing loss (`ExecutionCoordinationService.isFenced`) -> outcome `FENCED_DURING_BACKOFF`
-- Graceful worker pool shutdown or thread interruption -> outcome `CANCELLED_DURING_BACKOFF`
+- Graceful worker pool shutdown or non-cancelled thread interruption -> outcome `SHUTDOWN_DURING_BACKOFF` (suppresses terminal/cancellation events so lease expiry and `ExecutionRecoveryScanner` recover the workflow cleanly)
 
 ## 4. Retry Observability
 
-- **Timer**: `orynx.dag.task.retry.delay` tagged by `task_type` and `delay_source` (`RETRY_AFTER` / `BACKOFF`).
-- **Counter**: `orynx.dag.task.retry.outcomes` tagged by `task_type` and `outcome` (`SUCCEEDED_AFTER_RETRY`, `EXHAUSTED`, `CANCELLED_DURING_BACKOFF`, `PAUSED_DURING_BACKOFF`, `FENCED_DURING_BACKOFF`).
+- **Timer**: `orynx.dag.task.retry.delay` tagged by `task_type` and `delay_source` (`RETRY_AFTER` when the bounded `Retry-After` hint exceeded computed backoff, otherwise `BACKOFF`). Not recorded if the retry wait is already aborted.
+- **Counter**: `orynx.dag.task.retry.outcomes` tagged by `task_type` and `outcome` (`SUCCEEDED_AFTER_RETRY`, `EXHAUSTED`, `CANCELLED_DURING_BACKOFF`, `PAUSED_DURING_BACKOFF`, `FENCED_DURING_BACKOFF`, `SHUTDOWN_DURING_BACKOFF`).
 - Retry logs never emit secret values, resolved headers, or sensitive URL query strings.
 
 ## 5. Production Compose & Secrets Vault Wiring
