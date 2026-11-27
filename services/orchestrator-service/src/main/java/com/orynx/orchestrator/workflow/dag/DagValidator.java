@@ -387,13 +387,39 @@ public class DagValidator {
         if (!(value instanceof Number num)) {
             throw new IllegalArgumentException("Task '" + taskKey + "' retryPolicy." + field + " must be an integer");
         }
-        if (value instanceof Double || value instanceof Float) {
+        long ms;
+        if (value instanceof Byte || value instanceof Short || value instanceof Integer || value instanceof Long) {
+            ms = num.longValue();
+        } else if (value instanceof java.math.BigInteger bi) {
+            try {
+                ms = bi.longValueExact();
+            } catch (ArithmeticException overflow) {
+                throw new IllegalArgumentException(
+                        "Task '" + taskKey + "' retryPolicy." + field + " must be between 0 and " + MAX_RETRY_BACKOFF_MS
+                );
+            }
+        } else if (value instanceof java.math.BigDecimal bd) {
+            try {
+                ms = bd.longValueExact();
+            } catch (ArithmeticException invalid) {
+                throw new IllegalArgumentException(
+                        "Task '" + taskKey + "' retryPolicy." + field + " must be a whole number between 0 and " + MAX_RETRY_BACKOFF_MS
+                );
+            }
+        } else if (value instanceof Double || value instanceof Float) {
             double d = num.doubleValue();
             if (Double.isNaN(d) || Double.isInfinite(d) || Math.floor(d) != d) {
                 throw new IllegalArgumentException("Task '" + taskKey + "' retryPolicy." + field + " must be a whole number");
             }
+            if (d < 0.0 || d > (double) MAX_RETRY_BACKOFF_MS) {
+                throw new IllegalArgumentException(
+                        "Task '" + taskKey + "' retryPolicy." + field + " must be between 0 and " + MAX_RETRY_BACKOFF_MS
+                );
+            }
+            ms = (long) d;
+        } else {
+            throw new IllegalArgumentException("Task '" + taskKey + "' retryPolicy." + field + " must be an integer");
         }
-        long ms = num.longValue();
         if (ms < 0 || ms > MAX_RETRY_BACKOFF_MS) {
             throw new IllegalArgumentException(
                     "Task '" + taskKey + "' retryPolicy." + field + " must be between 0 and " + MAX_RETRY_BACKOFF_MS

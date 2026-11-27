@@ -115,10 +115,18 @@ class Step31RetryResilienceTest {
             assertThat(sample).isBetween(0L, 400L);
         }
 
-        // Retry-After integration: max(computed, min(retryAfterMs, maxBackoffMs))
-        assertThat(RetryBackoffCalculator.computeDelayMs(noJitter, 1, 350L)).isEqualTo(350L);
-        assertThat(RetryBackoffCalculator.computeDelayMs(noJitter, 2, 50L)).isEqualTo(200L);
-        assertThat(RetryBackoffCalculator.computeDelayMs(noJitter, 1, 999_999L)).isEqualTo(500L);
+        // Retry-After integration: max(computed, min(retryAfterMs, maxBackoffMs)) + accurate attribution
+        RetryBackoffCalculator.ComputedBackoff hintWins = RetryBackoffCalculator.computeBackoff(noJitter, 1, 350L);
+        assertThat(hintWins.delayMs()).isEqualTo(350L);
+        assertThat(hintWins.retryAfterApplied()).isTrue();
+
+        RetryBackoffCalculator.ComputedBackoff backoffWins = RetryBackoffCalculator.computeBackoff(noJitter, 2, 50L);
+        assertThat(backoffWins.delayMs()).isEqualTo(200L);
+        assertThat(backoffWins.retryAfterApplied()).isFalse();
+
+        RetryBackoffCalculator.ComputedBackoff hintCapped = RetryBackoffCalculator.computeBackoff(noJitter, 1, 999_999L);
+        assertThat(hintCapped.delayMs()).isEqualTo(500L);
+        assertThat(hintCapped.retryAfterApplied()).isTrue();
     }
 
     // -------------------------------------------------------------------------
@@ -271,9 +279,143 @@ class Step31RetryResilienceTest {
     }
 
     @Test
-    void executorShutdownAbortsRetryBackoffImmediatelyWithZeroExtraAttempts() throws Exception {
-        assertCooperativeAbortDuringBackoff(1013L, "CANCELLED_DURING_BACKOFF",
+    void executorShutdownAbortsRetryBackoffWithoutCancellingWorkflowAndAllowsRecovery() throws Exception {
+        assertCooperativeAbortDuringBackoff(1013L, "SHUTDOWN_DURING_BACKOFF",
                 (wfId, fencedFlag) -> executor.getThreadPoolExecutor().shutdown());
+
+        // S31-M-01: Graceful shutdown must NOT persist CANCELLED checkpoint, publish cancellation, or markCancelled
+        verify(checkpointService, never()).markTaskTerminal(
+                eq(1013L), anyString(), any(), any(), any(), any(),
+                eq(TaskCheckpointStatus.CANCELLED), any(), any(), anyInt(), any(), any()
+        );
+        verify(eventProducer, never()).publishTaskCompleted(any());
+        verify(eventProducer, never()).publishWorkflowCompleted(any());
+        verify(coordinationService, never()).markCancelled(eq(1013L));
+
+        // Verify recovery on a fresh healthy worker executor completes cleanly
+        ThreadPoolTaskExecutor recoveryExecutor = new ThreadPoolTaskExecutor();
+        recoveryExecutor.setCorePoolSize(2);
+        recoveryExecutor.setMaxPoolSize(4);
+        recoveryExecutor.setQueueCapacity(16);
+        recoveryExecutor.initialize();
+        try {
+            AtomicInteger recoveredAttempts = new AtomicInteger(0);
+            TaskHandler healthyHandler = new StubHandler("SIMULATED", ctx -> {
+                recoveredAttempts.incrementAndGet();
+                return TaskHandlerResult.ok(Map.of("recovered", true));
+            });
+            DagExecutionCoordinator recoveryCoordinator = new DagExecutionCoordinator(
+                    recoveryExecutor, properties, new TaskHandlerRegistry(List.of(healthyHandler)),
+                    checkpointService, eventProducer, cancellationRegistry, pauseRegistry,
+                    coordinationService, activeExecutionTracker, new ObjectMapper()
+            );
+            WorkflowExecutionRequestEvent recoveryEvent = singleTaskEvent(1013L, "SIMULATED", 2, Map.of(
+                    "initialBackoffMs", 10L, "maxBackoffMs", 100L, "jitter", false
+            ));
+            recoveryEvent.setExecutionMode("RECOVERY");
+            recoveryCoordinator.executeDag(recoveryEvent, 2L, "worker-2");
+            assertThat(recoveredAttempts.get()).isEqualTo(1);
+            verify(checkpointService).markTaskTerminal(
+                    eq(1013L), eq("t1"), any(), any(), any(), any(),
+                    eq(TaskCheckpointStatus.COMPLETED), eq(2L), eq("worker-2"), eq(1), any(), isNull()
+            );
+        } finally {
+            recoveryExecutor.shutdown();
+        }
+    }
+
+    @Test
+    void unexpectedInterruptionDuringBackoffAbortsAsShutdownWithoutCancellingWorkflow() throws Exception {
+        AtomicInteger attempts = new AtomicInteger(0);
+        CountDownLatch workerCaptured = new CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicReference<Thread> workerThreadRef = new java.util.concurrent.atomic.AtomicReference<>();
+        TaskHandler failingHandler = new StubHandler("SIMULATED", ctx -> {
+            attempts.incrementAndGet();
+            workerThreadRef.set(Thread.currentThread());
+            workerCaptured.countDown();
+            return TaskHandlerResult.failed("Transient upstream timeout");
+        });
+
+        DagExecutionCoordinator coordinator = buildCoordinator(failingHandler);
+        WorkflowExecutionRequestEvent event = singleTaskEvent(1014L, "SIMULATED", 3, Map.of(
+                "initialBackoffMs", 15_000L, "maxBackoffMs", 30_000L, "jitter", false
+        ));
+
+        Thread interrupter = new Thread(() -> {
+            try {
+                if (workerCaptured.await(5, TimeUnit.SECONDS)) {
+                    Thread.sleep(80L);
+                    Thread t = workerThreadRef.get();
+                    if (t != null) {
+                        t.interrupt();
+                    }
+                }
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        interrupter.start();
+
+        long start = System.currentTimeMillis();
+        coordinator.executeDag(event, 1L, "worker-1");
+        long elapsed = System.currentTimeMillis() - start;
+        interrupter.join(2_000L);
+
+        assertThat(attempts.get()).isEqualTo(1);
+        assertThat(elapsed).isLessThan(2_000L);
+        assertThat(meterRegistry.get("orynx.dag.task.retry.outcomes")
+                .tag("task_type", "SIMULATED")
+                .tag("outcome", "SHUTDOWN_DURING_BACKOFF")
+                .counter().count()).isEqualTo(1.0);
+        verify(checkpointService, never()).markTaskTerminal(
+                eq(1014L), anyString(), any(), any(), any(), any(),
+                eq(TaskCheckpointStatus.CANCELLED), any(), any(), anyInt(), any(), any()
+        );
+        verify(eventProducer, never()).publishTaskCompleted(any());
+        verify(coordinationService, never()).markCancelled(eq(1014L));
+    }
+
+    @Test
+    void s31m01_retryDelayMetricSkippedWhenAlreadyPausedAndAttributesBackoffWhenLargerThanRetryAfter() {
+        // 1. Retry-After (15ms) < computed backoff (60ms) -> delay_source must be BACKOFF
+        AtomicInteger attempts = new AtomicInteger(0);
+        TaskHandler handler = new StubHandler("HTTP_CALL", ctx -> {
+            if (attempts.incrementAndGet() == 1) {
+                return TaskHandlerResult.failed("HTTP 503", 15L);
+            }
+            return TaskHandlerResult.ok(Map.of("ok", true));
+        });
+        DagExecutionCoordinator coordinator = buildCoordinator(handler);
+        coordinator.executeDag(singleTaskEvent(1020L, "HTTP_CALL", 2, Map.of(
+                "initialBackoffMs", 60L, "maxBackoffMs", 200L, "jitter", false
+        )), 1L, "worker-1");
+
+        assertThat(meterRegistry.get("orynx.dag.task.retry.delay")
+                .tag("task_type", "HTTP_CALL")
+                .tag("delay_source", "BACKOFF")
+                .timer().count()).isEqualTo(1L);
+        assertThat(meterRegistry.find("orynx.dag.task.retry.delay")
+                .tag("task_type", "HTTP_CALL")
+                .tag("delay_source", "RETRY_AFTER")
+                .timer()).isNull();
+
+        // 2. Workflow paused during attempt 1 -> retry delay timer must NOT be recorded for aborted wait
+        TaskHandler pauseDuringAttempt = new StubHandler("SIMULATED", ctx -> {
+            pauseRegistry.pause(1021L);
+            return TaskHandlerResult.failed("Transient error");
+        });
+        DagExecutionCoordinator pauseCoord = buildCoordinator(pauseDuringAttempt);
+        pauseCoord.executeDag(singleTaskEvent(1021L, "SIMULATED", 2, Map.of(
+                "initialBackoffMs", 5_000L, "maxBackoffMs", 10_000L, "jitter", false
+        )), 1L, "worker-1");
+
+        assertThat(meterRegistry.find("orynx.dag.task.retry.delay")
+                .tag("task_type", "SIMULATED")
+                .timer()).isNull();
+        assertThat(meterRegistry.get("orynx.dag.task.retry.outcomes")
+                .tag("task_type", "SIMULATED")
+                .tag("outcome", "PAUSED_DURING_BACKOFF")
+                .counter().count()).isEqualTo(1.0);
     }
 
     @FunctionalInterface

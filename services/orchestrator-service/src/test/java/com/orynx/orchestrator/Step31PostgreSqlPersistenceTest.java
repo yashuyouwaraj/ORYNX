@@ -13,6 +13,8 @@ import com.orynx.orchestrator.workflow.WorkflowStatus;
 import com.orynx.orchestrator.workflow.task.TaskStatus;
 import com.orynx.orchestrator.workflow.task.WorkflowTask;
 import com.orynx.orchestrator.workflow.task.WorkflowTaskRepository;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
@@ -28,6 +30,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.List;
+import java.util.TimeZone;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -45,8 +48,19 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @Testcontainers(disabledWithoutDocker = true)
 class Step31PostgreSqlPersistenceTest {
 
-    static {
-        java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("UTC"));
+    private static TimeZone previousTimeZone;
+
+    @BeforeAll
+    static void setUtcTimeZoneForPostgres17() {
+        previousTimeZone = TimeZone.getDefault();
+        TimeZone.setDefault(TimeZone.getTimeZone("UTC"));
+    }
+
+    @AfterAll
+    static void restorePreviousTimeZone() {
+        if (previousTimeZone != null) {
+            TimeZone.setDefault(previousTimeZone);
+        }
     }
 
     @Container
