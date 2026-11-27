@@ -2,6 +2,7 @@ package com.orynx.execution.http;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.orynx.execution.dag.DagDataflowResolver;
+import com.orynx.execution.dag.RetryBackoffCalculator;
 import com.orynx.execution.observability.ExecutionMetrics;
 import com.orynx.execution.observability.ExecutionObservabilitySanitizer;
 import com.orynx.execution.secrets.SecretResolver;
@@ -22,6 +23,9 @@ import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -704,9 +708,56 @@ public class HttpCallTaskHandler implements TaskHandler {
             return TaskHandlerResult.ok(out);
         }
         if (statusCode == 408 || statusCode == 429 || statusCode == 500 || statusCode == 502 || statusCode == 503 || statusCode == 504) {
-            return TaskHandlerResult.failed("HTTP_CALL failed with retryable status " + statusCode);
+            Long retryAfterMs = null;
+            if ((statusCode == 429 || statusCode == 503) && responseHeaders != null) {
+                retryAfterMs = parseBoundedRetryAfterMs(
+                        responseHeaders.get("retry-after"),
+                        Clock.systemUTC(),
+                        RetryBackoffCalculator.MAX_ALLOWED_BACKOFF_MS
+                );
+            }
+            return TaskHandlerResult.failed("HTTP_CALL failed with retryable status " + statusCode, retryAfterMs);
         }
         return TaskHandlerResult.nonRetryableFailed("HTTP_CALL failed with non-retryable status " + statusCode);
+    }
+
+    /**
+     * Parses HTTP Retry-After header (RFC 9110 §10.2.3: delta-seconds or HTTP-date)
+     * and clamps the result to [0, maxBackoffMs]. Malformed or negative values return null.
+     */
+    public static Long parseBoundedRetryAfterMs(String rawHeader, Clock clock, long maxBackoffMs) {
+        if (rawHeader == null || rawHeader.isBlank() || maxBackoffMs <= 0L) {
+            return null;
+        }
+        String trimmed = rawHeader.trim();
+        // 1. Delta-seconds (strict non-negative ASCII digits)
+        if (DIGITS_PATTERN.matcher(trimmed).matches()) {
+            try {
+                long seconds = Long.parseLong(trimmed);
+                if (seconds > maxBackoffMs / 1000L) {
+                    return maxBackoffMs;
+                }
+                return Math.min(seconds * 1000L, maxBackoffMs);
+            } catch (NumberFormatException overflow) {
+                return maxBackoffMs;
+            }
+        }
+        // Reject explicit negative numbers immediately
+        if (trimmed.startsWith("-")) {
+            return null;
+        }
+        // 2. HTTP-date (RFC 1123 IMF-fixdate)
+        try {
+            ZonedDateTime target = ZonedDateTime.parse(trimmed, DateTimeFormatter.RFC_1123_DATE_TIME);
+            long nowMs = (clock != null ? clock : Clock.systemUTC()).millis();
+            long deltaMs = target.toInstant().toEpochMilli() - nowMs;
+            if (deltaMs <= 0L) {
+                return 0L;
+            }
+            return Math.min(deltaMs, maxBackoffMs);
+        } catch (Exception ignored) {
+            return null;
+        }
     }
 
     private Object parseBoundedJson(String safeBody) {

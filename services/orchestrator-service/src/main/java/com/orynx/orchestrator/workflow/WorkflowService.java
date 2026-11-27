@@ -443,6 +443,7 @@ public class WorkflowService {
                         .configJson(spec.config().isEmpty() ? null : toJsonSafe(spec.config()))
                         .whenJson(spec.when() == null || spec.when().isEmpty() ? null : toJsonSafe(spec.when()))
                         .joinPolicy(spec.joinPolicy())
+                        .retryPolicyJson(spec.retryPolicy() == null || spec.retryPolicy().isEmpty() ? null : toJsonSafe(spec.retryPolicy()))
                         .timeoutMs(spec.timeoutMs())
                         .maxRetries(spec.maxRetries())
                         .status(TaskStatus.PENDING)
@@ -481,6 +482,8 @@ public class WorkflowService {
                 .timeoutMs(task.getTimeoutMs() != null ? task.getTimeoutMs() : DagValidator.DEFAULT_TIMEOUT_MS)
                 .executionOrder(task.getExecutionOrder())
                 .maxRetries(task.getMaxRetries())
+                .retryPolicy(task.getRetryPolicyJson() != null && !task.getRetryPolicyJson().isBlank()
+                        ? fromConfigJson(task.getRetryPolicyJson()) : null)
                 .build();
     }
 

@@ -145,6 +145,28 @@ public class ExecutionMetrics {
         httpSsrfBlocked.increment();
     }
 
+    public void recordDagTaskRetryDelay(String taskType, long delayMs, boolean retryAfterUsed) {
+        String safeType = (taskType == null || taskType.isBlank()) ? "NOOP" : taskType.toUpperCase();
+        String source = retryAfterUsed ? "RETRY_AFTER" : "BACKOFF";
+        Timer.builder("orynx.dag.task.retry.delay")
+                .tag("task_type", safeType)
+                .tag("delay_source", source)
+                .description("Bounded retry backoff wait duration before task retry attempt")
+                .register(registry)
+                .record(Math.max(0L, delayMs), TimeUnit.MILLISECONDS);
+    }
+
+    public void recordDagTaskRetryOutcome(String taskType, String outcome) {
+        String safeType = (taskType == null || taskType.isBlank()) ? "NOOP" : taskType.toUpperCase();
+        String safeOutcome = (outcome == null || outcome.isBlank()) ? "UNKNOWN" : outcome.toUpperCase();
+        Counter.builder("orynx.dag.task.retry.outcomes")
+                .tag("task_type", safeType)
+                .tag("outcome", safeOutcome)
+                .description("DAG task retry outcomes (EXHAUSTED, CANCELLED_DURING_BACKOFF, FENCED_DURING_BACKOFF, PAUSED_DURING_BACKOFF)")
+                .register(registry)
+                .increment();
+    }
+
     private String normalizeHttpMethodTag(String method) {
         if (method == null) {
             return "OTHER";

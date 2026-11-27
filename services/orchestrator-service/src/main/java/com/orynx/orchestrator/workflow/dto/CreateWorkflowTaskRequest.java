@@ -32,5 +32,7 @@ public class CreateWorkflowTaskRequest {
 
     private Integer maxRetries;
 
+    private Map<String, Object> retryPolicy;
+
     private Integer executionOrder;
 }

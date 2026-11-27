@@ -599,6 +599,9 @@ public class DagExecutionCoordinator {
                 }
 
                 if (finalResult.isSuccess()) {
+                    if (attempt > 1 && executionMetrics != null) {
+                        executionMetrics.recordDagTaskRetryOutcome(node.taskType, "SUCCEEDED_AFTER_RETRY");
+                    }
                     break;
                 }
 
@@ -614,8 +617,21 @@ public class DagExecutionCoordinator {
                     return;
                 }
                 if (attempt < maxAttempts) {
-                    log.warn("DAG task {}/{} failed on attempt {}/{}: {}. Retrying...",
-                            state.workflowId, node.taskKey, attempt, maxAttempts, finalResult.getErrorMessage());
+                    long delayMs = RetryBackoffCalculator.computeDelayMs(
+                            node.retryPolicy, attempt, finalResult.getRetryAfterMs());
+                    boolean retryAfterUsed = finalResult.getRetryAfterMs() != null && finalResult.getRetryAfterMs() > 0L;
+                    if (executionMetrics != null) {
+                        executionMetrics.recordDagTaskRetryDelay(node.taskType, delayMs, retryAfterUsed);
+                    }
+                    log.warn("DAG task {}/{} failed on attempt {}/{}: {}. Retrying after {}ms (retryAfter={})...",
+                            state.workflowId, node.taskKey, attempt, maxAttempts,
+                            finalResult.getErrorMessage(), delayMs, retryAfterUsed);
+
+                    if (!sleepForRetryBackoff(state, node, delayMs)) {
+                        return;
+                    }
+                } else if (maxAttempts > 1 && executionMetrics != null) {
+                    executionMetrics.recordDagTaskRetryOutcome(node.taskType, "EXHAUSTED");
                 }
             }
 
@@ -1199,6 +1215,89 @@ public class DagExecutionCoordinator {
         return result;
     }
 
+    /**
+     * Cooperative, interruptible backoff wait between DAG task retry attempts.
+     * Immediately aborts if the workflow is cancelled, paused, fenced, or the worker pool shuts down.
+     *
+     * @return true if the backoff completed and the next attempt may proceed; false if aborted.
+     */
+    private boolean sleepForRetryBackoff(DagRunState state, DagNode node, long delayMs) {
+        if (delayMs <= 0L) {
+            return !shouldAbortRetryWait(state, node);
+        }
+        long deadline = System.currentTimeMillis() + delayMs;
+        while (true) {
+            if (shouldAbortRetryWait(state, node)) {
+                return false;
+            }
+            long remaining = deadline - System.currentTimeMillis();
+            if (remaining <= 0L) {
+                return !shouldAbortRetryWait(state, node);
+            }
+            long slice = Math.min(remaining, 100L);
+            try {
+                Thread.sleep(slice);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                if (isFenced(state.workflowId, state.generation, state.instanceId)) {
+                    state.fenced.set(true);
+                    if (executionMetrics != null) {
+                        executionMetrics.recordDagTaskRetryOutcome(node.taskType, "FENCED_DURING_BACKOFF");
+                    }
+                } else if (isPaused(state.workflowId)) {
+                    state.paused.set(true);
+                    if (executionMetrics != null) {
+                        executionMetrics.recordDagTaskRetryOutcome(node.taskType, "PAUSED_DURING_BACKOFF");
+                    }
+                } else {
+                    state.cancelled.set(true);
+                    markNodeCancelled(state, node);
+                    if (executionMetrics != null) {
+                        executionMetrics.recordDagTaskRetryOutcome(node.taskType, "CANCELLED_DURING_BACKOFF");
+                    }
+                }
+                return false;
+            }
+        }
+    }
+
+    private boolean shouldAbortRetryWait(DagRunState state, DagNode node) {
+        if (node.terminal.get()) {
+            return true;
+        }
+        if (isFenced(state.workflowId, state.generation, state.instanceId)) {
+            state.fenced.set(true);
+            if (executionMetrics != null) {
+                executionMetrics.recordDagTaskRetryOutcome(node.taskType, "FENCED_DURING_BACKOFF");
+            }
+            return true;
+        }
+        if (isCancelled(state.workflowId)) {
+            state.cancelled.set(true);
+            markNodeCancelled(state, node);
+            if (executionMetrics != null) {
+                executionMetrics.recordDagTaskRetryOutcome(node.taskType, "CANCELLED_DURING_BACKOFF");
+            }
+            return true;
+        }
+        if (isPaused(state.workflowId)) {
+            state.paused.set(true);
+            if (executionMetrics != null) {
+                executionMetrics.recordDagTaskRetryOutcome(node.taskType, "PAUSED_DURING_BACKOFF");
+            }
+            return true;
+        }
+        if (isExecutorShutDown()) {
+            state.cancelled.set(true);
+            markNodeCancelled(state, node);
+            if (executionMetrics != null) {
+                executionMetrics.recordDagTaskRetryOutcome(node.taskType, "CANCELLED_DURING_BACKOFF");
+            }
+            return true;
+        }
+        return false;
+    }
+
     private DagGraph buildGraph(List<TaskExecutionRequest> tasks) {
         Map<String, DagNode> nodes = new LinkedHashMap<>();
         List<String> keys = new ArrayList<>(tasks.size());
@@ -1220,8 +1319,10 @@ public class DagExecutionCoordinator {
             String joinPolicy = (req.getJoinPolicy() != null && "ANY_SUCCESS".equalsIgnoreCase(req.getJoinPolicy().trim()))
                     ? "ANY_SUCCESS"
                     : "ALL_SUCCESS";
+            RetryBackoffCalculator.RetryPolicy retryPolicy =
+                    RetryBackoffCalculator.RetryPolicy.fromMap(req.getRetryPolicy(), properties);
 
-            DagNode node = new DagNode(key, req.getName(), type, order, timeoutMs, maxRetries, config, when, joinPolicy);
+            DagNode node = new DagNode(key, req.getName(), type, order, timeoutMs, maxRetries, config, when, joinPolicy, retryPolicy);
             nodes.put(key, node);
             keys.add(key);
         }
@@ -1403,6 +1504,7 @@ public class DagExecutionCoordinator {
         final Map<String, Object> config;
         final Map<String, Object> when;
         final String joinPolicy;
+        final RetryBackoffCalculator.RetryPolicy retryPolicy;
         final List<String> dependsOn = new ArrayList<>();
         final Set<String> ancestorKeys = new LinkedHashSet<>();
         final List<DagNode> dependents = new ArrayList<>();
@@ -1415,7 +1517,8 @@ public class DagExecutionCoordinator {
 
         DagNode(String taskKey, String name, String taskType, int executionOrder,
                 long timeoutMs, int maxRetries, Map<String, Object> config,
-                Map<String, Object> when, String joinPolicy) {
+                Map<String, Object> when, String joinPolicy,
+                RetryBackoffCalculator.RetryPolicy retryPolicy) {
             this.taskKey = taskKey;
             this.name = name;
             this.taskType = taskType;
@@ -1425,6 +1528,7 @@ public class DagExecutionCoordinator {
             this.config = config;
             this.when = when;
             this.joinPolicy = joinPolicy;
+            this.retryPolicy = retryPolicy;
         }
     }
 
