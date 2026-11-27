@@ -67,6 +67,9 @@ public class WorkflowService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private WorkflowTaskDependencyRepository workflowTaskDependencyRepository;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.orynx.orchestrator.secrets.SecretService secretService;
+
     private final DagValidator dagValidator = new DagValidator();
     private final ObjectMapper dagObjectMapper = new ObjectMapper();
 
@@ -84,6 +87,7 @@ public class WorkflowService {
         DagValidator.ValidatedDag validatedDag = null;
         if (request.getTasks() != null && !request.getTasks().isEmpty()) {
             validatedDag = dagValidator.validateAndNormalize(request.getTasks());
+            validateSecretOwnership(validatedDag, userId);
         }
 
         Workflow dependsOn = null;
@@ -219,6 +223,7 @@ public class WorkflowService {
                         WorkflowExecutionRequestEvent.builder()
                                 .workflowId(workflow.getId())
                                 .workflowName(workflow.getName())
+                                .userId(workflow.getUserId())
                                 .tasks(taskRequests)
                                 .eventId(executionEventId)
                                 .executionId(savedExecution.getId())
@@ -409,6 +414,22 @@ public class WorkflowService {
         );
 
         workflowTaskRepository.saveAll(tasks);
+    }
+
+    private void validateSecretOwnership(DagValidator.ValidatedDag validatedDag, Long userId) {
+        if (secretService == null || validatedDag == null) {
+            return;
+        }
+        for (DagValidator.ValidatedTaskSpec spec : validatedDag.topologicalTasks()) {
+            java.util.Set<String> refs = DagValidator.extractSecretReferences(spec.config());
+            for (String secretKey : refs) {
+                if (userId == null || !secretService.existsForUser(userId, secretKey)) {
+                    throw new IllegalArgumentException(
+                            "Task '" + spec.taskKey() + "' references unavailable or unowned secret '" + secretKey + "'"
+                    );
+                }
+            }
+        }
     }
 
     private void persistValidatedDagTasks(Workflow workflow, DagValidator.ValidatedDag validatedDag) {
@@ -901,6 +922,7 @@ public class WorkflowService {
                         WorkflowExecutionRequestEvent.builder()
                                 .workflowId(updatedWorkflow.getId())
                                 .workflowName(updatedWorkflow.getName())
+                                .userId(updatedWorkflow.getUserId())
                                 .tasks(tasksToDispatch)
                                 .eventId(execRequestEventId)
                                 .executionId(execution.getId())
@@ -1027,6 +1049,7 @@ public class WorkflowService {
                         WorkflowExecutionRequestEvent.builder()
                                 .workflowId(updatedWorkflow.getId())
                                 .workflowName(updatedWorkflow.getName())
+                                .userId(updatedWorkflow.getUserId())
                                 .tasks(taskRequests)
                                 .eventId(retryEventId)
                                 .executionId(savedExecution.getId())

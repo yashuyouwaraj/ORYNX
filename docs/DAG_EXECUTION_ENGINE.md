@@ -38,7 +38,7 @@ Rejected with `HTTP 400` prior to persistence:
 - **`ECHO`**: Returns validated `config` and `upstreamOutputs`.
 - **`TRANSFORM`**: Narrowly scoped, deterministic operations (`UPPERCASE`, `LOWERCASE`, `CONCAT`, `PICK_KEYS`, `MERGE_UPSTREAM`) — zero scripting, expression evaluation, or shell execution.
 - **`SIMULATED`**: Opt-in handler for resilience testing (`delayMs` `0..10000ms`, `failureProbability` `0.0..1.0`, `forceFail`, `failUntilAttempt`).
-- **`HTTP_CALL` Security Boundary**: Intentionally **deferred** from Step 28 rather than shipping without full DNS-rebinding/redirect/private-IP SSRF validation and dedicated security audit.
+- **`HTTP_CALL` (Added in Step 29)**: Security-hardened outbound HTTP task (`GET`/`POST`/`PUT`/`PATCH`/`DELETE`) with DNS-rebinding-safe SSRF defense, redirect re-validation, `32 KB` response cap, deterministic `Idempotency-Key`, and runtime `{{secret:KEY}}` injection via the Encrypted Secrets Vault. See [EXTERNAL_TASK_RUNTIME.md](EXTERNAL_TASK_RUNTIME.md).
 
 ---
 

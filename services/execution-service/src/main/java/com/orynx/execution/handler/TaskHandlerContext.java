@@ -12,6 +12,7 @@ import java.util.function.BooleanSupplier;
 public class TaskHandlerContext {
 
     private final Long workflowId;
+    private final Long userId;
     private final String executionId;
     private final Long generation;
     private final String taskKey;

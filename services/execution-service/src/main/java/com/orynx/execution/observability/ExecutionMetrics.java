@@ -25,6 +25,7 @@ public class ExecutionMetrics {
     private final Counter workerRejected;
     private final Counter dagRecoveries;
     private final Counter dagTimeouts;
+    private final Counter httpSsrfBlocked;
     private final Timer executionSuccessDuration;
     private final Timer executionFailureDuration;
     private final Timer checkpointDuration;
@@ -57,6 +58,9 @@ public class ExecutionMetrics {
                 .register(registry);
         this.dagTimeouts = Counter.builder("orynx.dag.task.timeouts")
                 .description("Total DAG task attempts terminated due to timeout")
+                .register(registry);
+        this.httpSsrfBlocked = Counter.builder("orynx.dag.http.ssrf.blocked")
+                .description("Total outbound HTTP_CALL attempts blocked by SSRF or egress policy")
                 .register(registry);
         this.checkpointDuration = Timer.builder("orynx.dag.checkpoint.duration")
                 .description("Duration of durable task checkpoint persistence operations")
@@ -124,6 +128,31 @@ public class ExecutionMetrics {
 
     public void recordDagTaskTimeout() {
         dagTimeouts.increment();
+    }
+
+    public void recordHttpRequest(String method, String statusClass) {
+        String safeMethod = normalizeHttpMethodTag(method);
+        String safeClass = (statusClass == null || statusClass.isBlank()) ? "ERROR" : statusClass;
+        Counter.builder("orynx.dag.http.requests")
+                .tag("method", safeMethod)
+                .tag("status_class", safeClass)
+                .description("Total outbound HTTP_CALL task requests by method and bounded status class")
+                .register(registry)
+                .increment();
+    }
+
+    public void recordHttpSsrfBlocked() {
+        httpSsrfBlocked.increment();
+    }
+
+    private String normalizeHttpMethodTag(String method) {
+        if (method == null) {
+            return "OTHER";
+        }
+        return switch (method.trim().toUpperCase()) {
+            case "GET", "POST", "PUT", "PATCH", "DELETE" -> method.trim().toUpperCase();
+            default -> "OTHER";
+        };
     }
 
     public void recordDagRecovery() {
