@@ -17,9 +17,13 @@ public class TaskHandlerResult {
 
     private final String errorMessage;
 
+    @Builder.Default
+    private final boolean retryable = true;
+
     public static TaskHandlerResult ok(Map<String, Object> output) {
         return TaskHandlerResult.builder()
                 .success(true)
+                .retryable(false)
                 .output(output != null ? output : Collections.emptyMap())
                 .build();
     }
@@ -27,6 +31,15 @@ public class TaskHandlerResult {
     public static TaskHandlerResult failed(String errorMessage) {
         return TaskHandlerResult.builder()
                 .success(false)
+                .retryable(true)
+                .errorMessage(errorMessage != null ? errorMessage : "Task execution failed")
+                .build();
+    }
+
+    public static TaskHandlerResult nonRetryableFailed(String errorMessage) {
+        return TaskHandlerResult.builder()
+                .success(false)
+                .retryable(false)
                 .errorMessage(errorMessage != null ? errorMessage : "Task execution failed")
                 .build();
     }

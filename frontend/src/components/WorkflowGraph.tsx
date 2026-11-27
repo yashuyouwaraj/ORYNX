@@ -223,11 +223,18 @@ export default function WorkflowGraph({ nodes, connections }: Props) {
                   {node.taskKey ? `${node.taskKey}${node.taskType ? ` · ${node.taskType}` : ""}` : `Workflow #${node.id}`}
                 </span>
               </div>
-              {node.retryCount && node.retryCount > 0 ? (
-                <span className="shrink-0 rounded bg-orange-500/20 px-1.5 py-0.5 text-[10px] font-medium text-orange-300">
-                  retries: {node.retryCount}
-                </span>
-              ) : null}
+              <div className="flex shrink-0 items-center gap-1.5">
+                {node.taskType === "HTTP_CALL" ? (
+                  <span className="rounded border border-sky-400/40 bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-sky-300">
+                    HTTP
+                  </span>
+                ) : null}
+                {node.retryCount && node.retryCount > 0 ? (
+                  <span className="rounded bg-orange-500/20 px-1.5 py-0.5 text-[10px] font-medium text-orange-300">
+                    retries: {node.retryCount}
+                  </span>
+                ) : null}
+              </div>
             </div>
 
             <div className="mt-4 h-1.5 overflow-hidden rounded-full bg-zinc-800">

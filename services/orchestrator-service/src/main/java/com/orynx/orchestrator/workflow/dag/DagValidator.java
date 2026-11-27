@@ -29,8 +29,10 @@ public class DagValidator {
     public static final int MAX_CONFIG_NESTING_DEPTH = 8;
     public static final int MAX_CONFIG_KEYS = 64;
 
-    public static final Set<String> ALLOWED_TASK_TYPES = Set.of("NOOP", "ECHO", "TRANSFORM", "SIMULATED");
+    public static final Set<String> ALLOWED_TASK_TYPES = Set.of("NOOP", "ECHO", "TRANSFORM", "SIMULATED", "HTTP_CALL");
+    public static final Set<String> ALLOWED_HTTP_METHODS = Set.of("GET", "POST", "PUT", "PATCH", "DELETE");
     private static final Pattern VALID_KEY_PATTERN = Pattern.compile("^[A-Za-z0-9._-]{1,64}$");
+    private static final Pattern SECRET_REF_PATTERN = Pattern.compile("\\{\\{secret:([A-Za-z0-9._-]{1,64})\\}\\}");
     private static final ObjectMapper CONFIG_SIZE_MAPPER = new ObjectMapper();
 
     public record ValidatedTaskSpec(
@@ -100,6 +102,9 @@ public class DagValidator {
 
             String taskType = normalizeTaskType(req.getTaskType());
             validateBounds(key, req);
+            if ("HTTP_CALL".equals(taskType)) {
+                validateHttpCallConfig(key, req.getConfig());
+            }
             totalConfigBytes += validateConfigPayload(key, req.getConfig());
             if (totalConfigBytes > MAX_TOTAL_WORKFLOW_CONFIG_BYTES) {
                 throw new IllegalArgumentException(
@@ -292,6 +297,70 @@ public class DagValidator {
         } else if (value instanceof Collection<?> col) {
             for (Object item : col) {
                 validateNestingDepth(key, item, depth + 1);
+            }
+        }
+    }
+
+    private void validateHttpCallConfig(String key, Map<String, Object> config) {
+        if (config == null || config.isEmpty()) {
+            throw new IllegalArgumentException("HTTP_CALL task '" + key + "' requires a config with a valid 'url'");
+        }
+        Object rawUrl = config.get("url");
+        if (!(rawUrl instanceof String urlStr) || urlStr.isBlank()) {
+            throw new IllegalArgumentException("HTTP_CALL task '" + key + "' requires a non-blank 'url'");
+        }
+        try {
+            java.net.URI uri = java.net.URI.create(urlStr.trim());
+            String scheme = uri.getScheme();
+            if (scheme == null || (!scheme.equalsIgnoreCase("http") && !scheme.equalsIgnoreCase("https"))) {
+                throw new IllegalArgumentException("HTTP_CALL task '" + key + "' URL must use http or https scheme");
+            }
+            if (uri.getRawUserInfo() != null && !uri.getRawUserInfo().isEmpty()) {
+                throw new IllegalArgumentException("HTTP_CALL task '" + key + "' URL must not embed credentials in userInfo");
+            }
+            if (uri.getHost() == null || uri.getHost().isBlank()) {
+                throw new IllegalArgumentException("HTTP_CALL task '" + key + "' URL must include a valid host");
+            }
+        } catch (IllegalArgumentException e) {
+            if (e.getMessage() != null && e.getMessage().startsWith("HTTP_CALL task")) {
+                throw e;
+            }
+            throw new IllegalArgumentException("HTTP_CALL task '" + key + "' has malformed URL");
+        }
+
+        Object rawMethod = config.get("method");
+        if (rawMethod != null) {
+            String method = String.valueOf(rawMethod).trim().toUpperCase(Locale.ROOT);
+            if (!ALLOWED_HTTP_METHODS.contains(method)) {
+                throw new IllegalArgumentException(
+                        "HTTP_CALL task '" + key + "' has unsupported method '" + rawMethod + "'. Allowed: " + ALLOWED_HTTP_METHODS
+                );
+            }
+        }
+    }
+
+    public static Set<String> extractSecretReferences(Map<String, Object> config) {
+        if (config == null || config.isEmpty()) {
+            return Set.of();
+        }
+        Set<String> refs = new LinkedHashSet<>();
+        collectSecretRefs(config, refs);
+        return refs;
+    }
+
+    private static void collectSecretRefs(Object value, Set<String> refs) {
+        if (value instanceof String s && s.contains("{{secret:")) {
+            java.util.regex.Matcher m = SECRET_REF_PATTERN.matcher(s);
+            while (m.find()) {
+                refs.add(m.group(1));
+            }
+        } else if (value instanceof Map<?, ?> map) {
+            for (Object v : map.values()) {
+                collectSecretRefs(v, refs);
+            }
+        } else if (value instanceof Collection<?> col) {
+            for (Object item : col) {
+                collectSecretRefs(item, refs);
             }
         }
     }

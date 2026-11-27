@@ -38,4 +38,10 @@ public class WorkflowExecutionRequestEvent {
      */
     private List<String> completedTaskKeys;
 
+    /**
+     * Optional workflow owner userId for runtime SecretResolver scoping in execution-service.
+     * Backward-compatible: legacy events without userId remain valid for non-secret tasks.
+     */
+    private Long userId;
+
 }
