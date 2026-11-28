@@ -56,6 +56,10 @@ public class WorkflowExecutionCoordination {
     @Column(name = "payload_json", columnDefinition = "TEXT")
     private String payloadJson;
 
+    @Column(name = "outbox_sequence", nullable = false)
+    @Builder.Default
+    private Long outboxSequence = 0L;
+
     @Version
     @Column(name = "version")
     private Long version;
