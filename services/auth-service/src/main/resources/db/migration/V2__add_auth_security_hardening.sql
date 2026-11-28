@@ -3,9 +3,10 @@
 -- Purely additive, forward-only migration preserving all existing user rows.
 -- ============================================================================
 
--- 1. Extend users table with account enabled flag and per-user token revocation watermark
+-- 1. Extend users table with account enabled flag, per-user token revocation watermark, and case-insensitive email uniqueness
 ALTER TABLE users ADD COLUMN IF NOT EXISTS enabled BOOLEAN NOT NULL DEFAULT TRUE;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS tokens_valid_after TIMESTAMPTZ;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_users_email_lower ON users (LOWER(email)) WHERE email IS NOT NULL;
 
 -- 2. Distributed login abuse protection (keyed by SHA-256 hash of normalized email or client IP)
 CREATE TABLE IF NOT EXISTS auth_login_attempts (

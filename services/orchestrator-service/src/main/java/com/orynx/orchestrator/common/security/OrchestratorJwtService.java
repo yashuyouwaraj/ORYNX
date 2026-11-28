@@ -7,6 +7,7 @@ import io.jsonwebtoken.IncorrectClaimException;
 import io.jsonwebtoken.Jws;
 import io.jsonwebtoken.JwtException;
 import io.jsonwebtoken.Jwts;
+import io.jsonwebtoken.MissingClaimException;
 import io.jsonwebtoken.SignatureAlgorithm;
 import io.jsonwebtoken.UnsupportedJwtException;
 import io.jsonwebtoken.security.Keys;
@@ -49,6 +50,9 @@ public class OrchestratorJwtService {
             throw new UnsupportedJwtException("Unsupported JWT signing algorithm: " + alg);
         }
         Claims claims = jws.getBody();
+        if (claims.getExpiration() == null) {
+            throw new MissingClaimException(jws.getHeader(), claims, "Missing required JWT expiration claim");
+        }
         if (claims.getIssuer() != null && !"orynx-auth".equals(claims.getIssuer())) {
             throw new IncorrectClaimException(jws.getHeader(), claims, "Invalid JWT issuer");
         }
