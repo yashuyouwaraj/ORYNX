@@ -282,6 +282,45 @@ groups:
           impact: "Task dispatching or execution-service Kafka consumption is stalled."
           runbook_url: "docs/runbooks/TaskFailureRateHigh.md"
 
+      - alert: ExecutionOutboxDeadLetterEventsDetected
+        expr: orynx_outbox_dead_letter_count{service="execution-service"} > 0
+        for: 1m
+        labels:
+          severity: critical
+          category: task
+          service: "execution-service"
+        annotations:
+          summary: "Execution transactional outbox contains DEAD_LETTERED event(s)"
+          description: "execution-service has {{ $value }} DEAD_LETTERED outbox event(s) blocking subsequent outbox events for the affected workflow(s)."
+          impact: "Task/workflow completion events are blocked for the affected workflow(s) until operator inspection and audited replay."
+          runbook_url: "docs/runbooks/OutboxDeadLetterAndLag.md"
+
+      - alert: ExecutionOutboxPendingBacklogHigh
+        expr: orynx_outbox_pending{service="execution-service"} > 100
+        for: 3m
+        labels:
+          severity: warning
+          category: task
+          service: "execution-service"
+        annotations:
+          summary: "Execution transactional outbox pending backlog exceeds 100 events"
+          description: "execution-service has {{ $value }} active (PENDING/CLAIMED/RETRY_WAIT) outbox events for over 3 minutes."
+          impact: "Task and workflow completion updates to orchestrator-service are delayed due to Kafka degradation or relay saturation."
+          runbook_url: "docs/runbooks/OutboxDeadLetterAndLag.md"
+
+      - alert: ExecutionOutboxRelayRetryRateElevated
+        expr: sum(rate(orynx_outbox_retry_total{service="execution-service"}[5m])) > 0.5
+        for: 3m
+        labels:
+          severity: warning
+          category: task
+          service: "execution-service"
+        annotations:
+          summary: "Execution outbox relay experiencing sustained publish retries"
+          description: "execution-service outbox relay retry rate is {{ $value | printf \"%.2f\" }}/s over the last 5 minutes."
+          impact: "Transient Kafka broker or network failures are delaying task/workflow completion delivery to orchestrator-service."
+          runbook_url: "docs/runbooks/OutboxDeadLetterAndLag.md"
+
   # ============================================================================
   # 4. Infrastructure & Backing Store Alerts
   # ============================================================================
