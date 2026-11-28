@@ -52,3 +52,20 @@ Inspect `workflowId`, `executionId`, `workerId`, `attemptNumber`, and `trace_id`
    - **Limitation**: Graceful restart does not guarantee completion of tasks that exceed the `30s` drain timeout (or `45s` container grace period). Any execution interrupted before completion is recovered automatically after its PostgreSQL lease expires (`300s`), with generation fencing rejecting stale writes.
 4. **Manual Retry / Cancel (when `max-recovery-attempts` exhausted)**:
    - Use `PATCH /api/v1/workflows/{id}/retry` or `PATCH /api/v1/workflows/{id}/cancel` via the API Gateway. Never manually edit `workflow_executions` rows in PostgreSQL unless all workers for that workflow are stopped and verified idle.
+
+---
+
+## 4. Multi-Instance Execution Plane Diagnostics (Step 35)
+When running multiple `execution-service` instances (`docker compose -f docker-compose.yml -f docker-compose.multi-execution.yml up -d`):
+
+- **Partition Starvation (`ExecutionNoPartitionsAssigned`)**:
+  - Verify `orynx_execution_kafka_assigned_partitions{topic="workflow-execution"}` per `instance` in Prometheus.
+  - Ensure `workflow-execution` topic partition count (`ORYNX_EXECUTION_KAFKA_TOPICS_EXECUTION_PARTITIONS`, default `6`) is `>=` total active consumer threads across instances (`instances * ORYNX_EXECUTION_KAFKA_CONSUMER_CONCURRENCY`).
+  - Check `orynx_execution_kafka_topology_warnings_total` for `concurrency_exceeds_partitions` or `provisioning_failed`.
+- **Rebalance Storm (`ExecutionConsumerRebalanceStorm`)**:
+  - Query `sum by (instance, event) (rate(orynx_execution_kafka_rebalances_total[5m]))`.
+  - Check container restart loops, GC pauses, or `max.poll.interval.ms` timeouts on slow handlers.
+- **Repeated Fencing (`ExecutionStaleWorkerFencingDetected`)**:
+  - Query `sum by (instance, outcome) (rate(orynx_execution_lease_heartbeats_total[5m]))` and `sum by (instance, outcome) (rate(orynx_execution_recovery_attempts_total[5m]))`.
+  - Confirm `ORYNX_EXECUTION_INSTANCE_ID` is distinct per container (`execution-service-1`, `execution-service-2`).
+  - Reference `docs/MULTI_INSTANCE_EXECUTION.md` for partition keying, rebalance safety, and Compose overlay instructions.

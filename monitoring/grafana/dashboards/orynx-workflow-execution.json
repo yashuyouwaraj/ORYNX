@@ -105,6 +105,49 @@
           "refId": "B"
         }
       ]
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Execution Plane — Assigned Kafka Partitions & Rebalance Rate by Instance",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 12 },
+      "targets": [
+        {
+          "expr": "orynx_execution_kafka_assigned_partitions{topic=\"workflow-execution\"}",
+          "legendFormat": "{{instance}} partitions",
+          "refId": "A"
+        },
+        {
+          "expr": "sum by (instance, event) (rate(orynx_execution_kafka_rebalances_total[5m]))",
+          "legendFormat": "{{instance}} rebalance {{event}}/s",
+          "refId": "B"
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "Execution Plane — Lease Acquisitions, Heartbeats & Fencing by Instance",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 12 },
+      "targets": [
+        {
+          "expr": "sum by (instance, outcome) (rate(orynx_execution_lease_acquisitions_total[5m]))",
+          "legendFormat": "{{instance}} lease {{outcome}}/s",
+          "refId": "A"
+        },
+        {
+          "expr": "sum by (instance, outcome) (rate(orynx_execution_lease_heartbeats_total[5m]))",
+          "legendFormat": "{{instance}} heartbeat {{outcome}}/s",
+          "refId": "B"
+        },
+        {
+          "expr": "sum by (instance) (rate(orynx_execution_fenced_total[5m]))",
+          "legendFormat": "{{instance}} fenced/s",
+          "refId": "C"
+        }
+      ]
     }
   ]
 }

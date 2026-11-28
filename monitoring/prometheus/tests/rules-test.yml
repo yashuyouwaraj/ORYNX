@@ -287,3 +287,39 @@ tests:
               description: "Task failure ratio is 50% over the last 5m with >= 5 executed tasks (threshold: 10%)."
               impact: "DAG task nodes are failing in execution-service, triggering retries or cascading workflow failures."
               runbook_url: "docs/runbooks/TaskFailureRateHigh.md"
+
+  # 6. Step 35: Multi-Instance Execution Plane alerts (partition starvation & stale-worker fencing)
+  - interval: 1m
+    input_series:
+      - series: 'orynx_execution_kafka_assigned_partitions{topic="workflow-execution", instance="execution-service-2:9100"}'
+        values: '0+0x10'
+      - series: 'orynx_execution_fenced_total{instance="execution-service:9100"}'
+        values: '0+1x10'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ExecutionNoPartitionsAssigned
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              category: task
+              service: execution-service
+              topic: workflow-execution
+              instance: execution-service-2:9100
+            exp_annotations:
+              summary: "Execution-service instance execution-service-2:9100 has zero workflow-execution partitions assigned"
+              description: "Instance execution-service-2:9100 has held 0 partitions on topic workflow-execution for more than 3 minutes."
+              impact: "Instance is idle due to insufficient topic partitions, consumer group failure, or rebalance starvation."
+              runbook_url: "docs/runbooks/MultiInstanceExecutionPlane.md"
+      - eval_time: 5m
+        alertname: ExecutionStaleWorkerFencingDetected
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              category: task
+              service: execution-service
+              instance: execution-service:9100
+            exp_annotations:
+              summary: "Repeated stale-worker fencing detected on execution-service:9100"
+              description: "Instance execution-service:9100 recorded 5 stale-worker fencing aborts in the last 5 minutes."
+              impact: "Lease expiration, GC pauses, or network partitions are causing ownership takeovers between execution instances."
+              runbook_url: "docs/runbooks/MultiInstanceExecutionPlane.md"

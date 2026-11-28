@@ -321,6 +321,45 @@ groups:
           impact: "Transient Kafka broker or network failures are delaying task/workflow completion delivery to orchestrator-service."
           runbook_url: "docs/runbooks/OutboxDeadLetterAndLag.md"
 
+      - alert: ExecutionConsumerRebalanceStorm
+        expr: sum by (instance) (rate(orynx_execution_kafka_rebalances_total[5m])) > 0.2
+        for: 3m
+        labels:
+          severity: warning
+          category: task
+          service: "execution-service"
+        annotations:
+          summary: "Execution-service instance {{ $labels.instance }} experiencing frequent Kafka consumer rebalances"
+          description: "Kafka rebalance callback rate on {{ $labels.instance }} is {{ $value | printf \"%.2f\" }}/s over the last 5 minutes."
+          impact: "Repeated partition reassignments stall workflow consumption and increase duplicate delivery/reclaim overhead."
+          runbook_url: "docs/runbooks/MultiInstanceExecutionPlane.md"
+
+      - alert: ExecutionNoPartitionsAssigned
+        expr: orynx_execution_kafka_assigned_partitions{topic="workflow-execution"} == 0
+        for: 3m
+        labels:
+          severity: warning
+          category: task
+          service: "execution-service"
+        annotations:
+          summary: "Execution-service instance {{ $labels.instance }} has zero workflow-execution partitions assigned"
+          description: "Instance {{ $labels.instance }} has held 0 partitions on topic workflow-execution for more than 3 minutes."
+          impact: "Instance is idle due to insufficient topic partitions, consumer group failure, or rebalance starvation."
+          runbook_url: "docs/runbooks/MultiInstanceExecutionPlane.md"
+
+      - alert: ExecutionStaleWorkerFencingDetected
+        expr: sum by (instance) (increase(orynx_execution_fenced_total[5m])) >= 3
+        for: 1m
+        labels:
+          severity: warning
+          category: task
+          service: "execution-service"
+        annotations:
+          summary: "Repeated stale-worker fencing detected on {{ $labels.instance }}"
+          description: "Instance {{ $labels.instance }} recorded {{ $value | printf \"%.0f\" }} stale-worker fencing aborts in the last 5 minutes."
+          impact: "Lease expiration, GC pauses, or network partitions are causing ownership takeovers between execution instances."
+          runbook_url: "docs/runbooks/MultiInstanceExecutionPlane.md"
+
   # ============================================================================
   # 4. Infrastructure & Backing Store Alerts
   # ============================================================================
