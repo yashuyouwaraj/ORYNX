@@ -16,7 +16,6 @@ on:
 
 permissions:
   contents: read
-  security-events: write
 
 concurrency:
   group: orynx-security-${{ github.ref }}
@@ -40,6 +39,9 @@ jobs:
     name: Dependency & IaC Vulnerability Scan (Trivy)
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
+      security-events: write
     steps:
       - uses: actions/checkout@v4
       - name: Scan repository dependencies, lockfiles & Dockerfiles (CRITICAL/HIGH)
@@ -49,6 +51,7 @@ jobs:
           scan-ref: .
           scanners: vuln,misconfig,secret
           severity: CRITICAL,HIGH
+          exit-code: "1"
           format: sarif
           output: trivy-fs-results.sarif
           ignore-unfixed: true
@@ -78,6 +81,9 @@ jobs:
     name: Static Security Analysis (CodeQL - ${{ matrix.language }})
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    permissions:
+      contents: read
+      security-events: write
     strategy:
       fail-fast: false
       matrix:

@@ -23,9 +23,9 @@ docker compose -f docker-compose.yml -f docker-compose.multi-execution.yml confi
 ## 4. Health & Smoke Verification
 1. Check container health: `docker compose ps`
 2. Verify Gateway readiness: `curl -sf http://localhost:8080/actuator/health/readiness`
-3. Run non-destructive smoke suite:
+3. Run non-destructive smoke suite (explicit `-AllowLocalhost` required when targeting a local dev stack):
    ```powershell
-   .\scripts\smoke\smoke-test.ps1 -GatewayUrl http://localhost:8080 -TimeoutSeconds 60
+   .\scripts\smoke\smoke-test.ps1 -GatewayUrl http://localhost:8080 -TimeoutSeconds 60 -AllowLocalhost
    ```
 
 ## 5. Startup Failure Troubleshooting

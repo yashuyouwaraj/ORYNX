@@ -28,8 +28,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Validate .env.example template
-        run: bash scripts/ops/validate-env.sh --file .env.example --template
+      - name: Validate .env.example template and placeholder rejection
+        run: |
+          bash scripts/ops/validate-env.sh --file .env.example --template --profile observability
+          if bash scripts/ops/validate-env.sh --file .env.example >/dev/null 2>&1; then
+            echo "ERROR: non-template mode must reject placeholders" >&2
+            exit 1
+          fi
 
       - name: Validate Docker Compose configurations
         env:

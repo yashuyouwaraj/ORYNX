@@ -1,9 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# OrynX PostgreSQL Backup Retention Utility (Step 37)
-# ==============================================================================
-# Prunes backups older than --max-age-days while always preserving at least
-# --keep-min most recent backups. Supports --dry-run.
+# OrynX PostgreSQL Backup Retention Utility (Step 37 — Hardened)
 # ==============================================================================
 set -euo pipefail
 
@@ -27,13 +24,17 @@ if [[ ! -d "$BACKUP_DIR" ]]; then
   exit 0
 fi
 
-mapfile -t DUMPS < <(ls -1t "${BACKUP_DIR}"/*.dump 2>/dev/null || true)
+CANON_DIR="$(cd "$BACKUP_DIR" && pwd -P)"
+mapfile -t DUMPS < <(ls -1t "${CANON_DIR}"/*.dump 2>/dev/null || true)
 TOTAL="${#DUMPS[@]}"
 NOW_EPOCH="$(date +%s)"
 PRUNED=0
 
 for (( i=0; i<TOTAL; i++ )); do
   dump="${DUMPS[$i]}"
+  if [[ -L "$dump" ]] || [[ "$(dirname "$dump")" != "$CANON_DIR" ]]; then
+    continue
+  fi
   if (( i < KEEP_MIN )); then
     continue
   fi
@@ -44,7 +45,12 @@ for (( i=0; i<TOTAL; i++ )); do
     if [[ "$DRY_RUN" == "true" ]]; then
       echo "[DRY-RUN] Would prune: ${base}.{dump,sha256,manifest.json} (age=${age_days}d)"
     else
-      rm -f "${base}.dump" "${base}.sha256" "${base}.manifest.json"
+      for ext in .dump .sha256 .manifest.json; do
+        target="${base}${ext}"
+        if [[ -f "$target" && ! -L "$target" && "$(dirname "$target")" == "$CANON_DIR" ]]; then
+          rm -f "$target"
+        fi
+      done
       echo "[PRUNED] ${base}.{dump,sha256,manifest.json} (age=${age_days}d)"
     fi
     PRUNED=$((PRUNED + 1))

@@ -1,9 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# OrynX PostgreSQL Backup Integrity Verifier (Step 37)
-# ==============================================================================
-# Verifies SHA-256 checksum, manifest presence, and pg_restore --list TOC
-# without modifying any database.
+# OrynX PostgreSQL Backup Integrity Verifier (Step 37 — Hardened)
 # ==============================================================================
 set -euo pipefail
 
@@ -23,18 +20,17 @@ if [[ -z "$DUMP_FILE" || ! -f "$DUMP_FILE" ]]; then
   exit 1
 fi
 
+if [[ -n "$CONTAINER" && ! "$CONTAINER" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]]; then
+  echo "[ERROR] Invalid container identifier" >&2
+  exit 1
+fi
+
 BASE="${DUMP_FILE%.dump}"
 SHA_FILE="${BASE}.sha256"
 MANIFEST_FILE="${BASE}.manifest.json"
 
-if [[ ! -f "$SHA_FILE" ]]; then
-  echo "[FAIL] Missing checksum file: $SHA_FILE" >&2
-  exit 1
-fi
-if [[ ! -f "$MANIFEST_FILE" ]]; then
-  echo "[FAIL] Missing manifest file: $MANIFEST_FILE" >&2
-  exit 1
-fi
+[[ -f "$SHA_FILE" ]] || { echo "[FAIL] Missing checksum file: $SHA_FILE" >&2; exit 1; }
+[[ -f "$MANIFEST_FILE" ]] || { echo "[FAIL] Missing manifest file: $MANIFEST_FILE" >&2; exit 1; }
 
 EXPECTED_SHA="$(awk '{print $1}' "$SHA_FILE")"
 ACTUAL_SHA="$(sha256sum "$DUMP_FILE" | awk '{print $1}')"
@@ -42,7 +38,20 @@ if [[ "$EXPECTED_SHA" != "$ACTUAL_SHA" ]]; then
   echo "[FAIL] SHA-256 mismatch! expected=$EXPECTED_SHA actual=$ACTUAL_SHA" >&2
   exit 1
 fi
-echo "[PASS] SHA-256 checksum verified"
+
+MANIFEST_SHA="$(sed -n 's/.*"sha256"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$MANIFEST_FILE" | head -n 1)"
+MANIFEST_SIZE="$(sed -n 's/.*"sizeBytes"[[:space:]]*:[[:space:]]*\([0-9]*\).*/\1/p' "$MANIFEST_FILE" | head -n 1)"
+ACTUAL_SIZE="$(wc -c < "$DUMP_FILE" | tr -d ' ')"
+
+if [[ "$MANIFEST_SHA" != "$ACTUAL_SHA" ]]; then
+  echo "[FAIL] Manifest sha256 mismatch! manifest=$MANIFEST_SHA actual=$ACTUAL_SHA" >&2
+  exit 1
+fi
+if [[ "$MANIFEST_SIZE" != "$ACTUAL_SIZE" ]]; then
+  echo "[FAIL] Manifest sizeBytes mismatch! manifest=$MANIFEST_SIZE actual=$ACTUAL_SIZE" >&2
+  exit 1
+fi
+echo "[PASS] SHA-256 checksum and manifest consistency verified"
 
 if [[ -n "$CONTAINER" ]]; then
   TOC_COUNT="$(docker exec -i "$CONTAINER" pg_restore --list < "$DUMP_FILE" | grep -vc '^;' || true)"
