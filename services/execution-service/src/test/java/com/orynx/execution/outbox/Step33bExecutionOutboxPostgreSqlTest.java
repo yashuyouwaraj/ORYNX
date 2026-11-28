@@ -9,11 +9,15 @@ import com.orynx.execution.coordination.ExecutionCoordinationStatus;
 import com.orynx.execution.coordination.StaleWorkerExecutionException;
 import com.orynx.execution.coordination.WorkflowExecutionCoordination;
 import com.orynx.execution.coordination.WorkflowExecutionCoordinationRepository;
+import com.orynx.execution.dag.DagExecutionCoordinator;
 import com.orynx.execution.event.dto.TaskCompletedEvent;
 import com.orynx.execution.event.dto.TaskStartedEvent;
 import com.orynx.execution.event.dto.WorkflowCompletedEvent;
 import com.orynx.execution.event.dto.WorkflowExecutionPausedEvent;
+import com.orynx.execution.kafka.ExecutionRequestConsumer;
 import com.orynx.execution.recovery.ExecutionRecoveryScanner;
+import com.orynx.execution.workflow.event.WorkflowExecutionRequestEvent;
+import com.orynx.execution.workflow.event.dto.TaskExecutionRequest;
 import com.orynx.execution.observability.ExecutionKafkaTracePropagator;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.apache.kafka.clients.producer.ProducerRecord;
@@ -31,6 +35,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
 import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.kafka.support.Acknowledgment;
 import org.springframework.kafka.support.SendResult;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -150,6 +155,15 @@ class Step33bExecutionOutboxPostgreSqlTest {
 
     @Autowired
     private ExecutionRecoveryScanner recoveryScanner;
+
+    @Autowired
+    private DagExecutionCoordinator dagExecutionCoordinator;
+
+    @Autowired
+    private ExecutionRequestConsumer executionRequestConsumer;
+
+    @Autowired
+    private ExecutionOutboxProperties outboxProperties;
 
     @Autowired
     private TransactionTemplate transactionTemplate;
@@ -549,6 +563,190 @@ class Step33bExecutionOutboxPostgreSqlTest {
 
         // Zero direct Kafka sends in both recovery paths!
         verify(kafkaTemplate, never()).send(anyString(), anyString(), any());
+    }
+
+    @Test
+    void remediation_realParallelDagExecutionCommitsMonotonicOutboxSequenceWithZeroDirectKafkaSends() {
+        long wfId = 2000L;
+        seedCoordination(wfId);
+
+        WorkflowExecutionRequestEvent dagEvent = WorkflowExecutionRequestEvent.builder()
+                .workflowId(wfId)
+                .workflowName("diamond-dag-wf")
+                .generation(1L)
+                .executionMode("INITIAL")
+                .eventId("req-2000")
+                .tasks(List.of(
+                        TaskExecutionRequest.builder().taskKey("start").name("Start").taskType("ECHO")
+                                .executionOrder(1).maxRetries(0).config(java.util.Map.of("message", "start")).build(),
+                        TaskExecutionRequest.builder().taskKey("branchA").name("Branch A").taskType("ECHO")
+                                .dependsOn(List.of("start")).executionOrder(2).maxRetries(0)
+                                .config(java.util.Map.of("message", "branchA")).build(),
+                        TaskExecutionRequest.builder().taskKey("branchB").name("Branch B").taskType("ECHO")
+                                .dependsOn(List.of("start")).executionOrder(3).maxRetries(0)
+                                .config(java.util.Map.of("message", "branchB")).build(),
+                        TaskExecutionRequest.builder().taskKey("join").name("Join").taskType("ECHO")
+                                .dependsOn(List.of("branchA", "branchB")).executionOrder(4).maxRetries(0)
+                                .config(java.util.Map.of("message", "join")).build()
+                ))
+                .build();
+
+        dagExecutionCoordinator.executeDag(dagEvent, 1L, "worker-1");
+
+        assertThat(coordinationRepository.findById(wfId).orElseThrow().getStatus())
+                .isEqualTo(ExecutionCoordinationStatus.COMPLETED);
+        assertThat(checkpointRepository.findByWorkflowId(wfId))
+                .hasSize(4)
+                .allSatisfy(cp -> assertThat(cp.getStatus()).isEqualTo(TaskCheckpointStatus.COMPLETED));
+
+        List<ExecutionOutboxEvent> rows = outboxRepository.findByAggregateIdOrderByAggregateSequenceAsc(String.valueOf(wfId));
+        assertThat(rows).hasSize(9); // 4 task-started + 4 task-completed + 1 workflow-completed
+        assertThat(rows).extracting(ExecutionOutboxEvent::getAggregateSequence)
+                .containsExactly(1L, 2L, 3L, 4L, 5L, 6L, 7L, 8L, 9L);
+        assertThat(rows.get(8).getTopic()).isEqualTo("workflow-completed");
+        assertThat(rows.get(8).getPayloadJson()).contains("\"success\":true");
+
+        // Zero direct Kafka publishes — 100% atomic outbox capture
+        verify(kafkaTemplate, never()).send(anyString(), anyString(), any());
+        verify(kafkaTemplate, never()).send(any(ProducerRecord.class));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void remediation_failClosedDrainModeBlocksIntakeRecoveryAndStateMutationsWhileRelayDrains() {
+        long wfDrain = 2001L;
+        long wfBlocked = 2002L;
+        long wfAbandoned = 2003L;
+        seedCoordination(wfDrain);
+        seedCoordination(wfBlocked);
+
+        // Seed 1 pending event to drain on wfDrain, and 1 DEAD_LETTERED + 1 blocked PENDING on wfBlocked
+        transactionTemplate.executeWithoutResult(status -> {
+            outboxWriter.enqueue(ExecutionOutboxSpec.forTaskCompleted(
+                    TaskCompletedEvent.builder().workflowId(wfDrain).taskKey("t1").success(true).eventId("drain-ev-1").build()));
+            ExecutionOutboxEvent dlq = outboxWriter.enqueue(ExecutionOutboxSpec.forTaskCompleted(
+                    TaskCompletedEvent.builder().workflowId(wfBlocked).taskKey("t1").success(true).eventId("blocked-dlq").build()));
+            outboxWriter.enqueue(ExecutionOutboxSpec.forWorkflowCompleted(
+                    WorkflowCompletedEvent.builder().workflowId(wfBlocked).success(true).eventId("blocked-wf-done").build()));
+            jdbcTemplate.update("UPDATE execution_outbox_events SET status = 'DEAD_LETTERED' WHERE id = ?", dlq.getId());
+        });
+
+        Instant expired = Instant.now().minusSeconds(120);
+        coordinationRepository.saveAndFlush(WorkflowExecutionCoordination.builder()
+                .workflowId(wfAbandoned).workflowName("wf-abandoned").status(ExecutionCoordinationStatus.RUNNING)
+                .instanceId("dead-worker").acquiredAt(expired).updatedAt(expired).leaseExpiresAt(expired)
+                .generation(1L).recoveryAttempts(10).build());
+
+        outboxProperties.setWriteEnabled(false);
+        try {
+            // 1. ExecutionRequestConsumer refuses intake without acknowledging offset
+            Acknowledgment ack = mock(Acknowledgment.class);
+            WorkflowExecutionRequestEvent req = WorkflowExecutionRequestEvent.builder()
+                    .workflowId(2099L).workflowName("new-wf").generation(1L).build();
+            assertThatThrownBy(() -> executionRequestConsumer.consume(req, ack))
+                    .isInstanceOf(ExecutionOutboxDisabledException.class);
+            verify(ack, never()).acknowledge();
+
+            // 2. ExecutionRecoveryScanner pauses cleanly in drain mode
+            recoveryScanner.scanAndRecoverAbandonedExecutions();
+            assertThat(coordinationRepository.findById(wfAbandoned).orElseThrow().getStatus())
+                    .isEqualTo(ExecutionCoordinationStatus.RUNNING);
+
+            // 3. TaskCheckpointService fails closed and rolls back checkpoint mutation
+            assertThatThrownBy(() -> taskCheckpointService.markTaskRunning(
+                    wfDrain, "t2", "Task 2", "LOG", 2, null, 1L, "worker-1", 1,
+                    ExecutionOutboxSpec.forTaskStarted(TaskStartedEvent.builder()
+                            .workflowId(wfDrain).taskKey("t2").generation(1L).eventId("drain-fail-t2").build())
+            )).isInstanceOf(ExecutionOutboxDisabledException.class);
+            assertThat(checkpointRepository.findByWorkflowIdAndTaskKey(wfDrain, "t2")).isEmpty();
+
+            // 4. ExecutionCoordinationService fails closed and rolls back coordination mutation
+            assertThatThrownBy(() -> coordinationService.markCompleted(
+                    wfBlocked, 1L, "worker-1", true,
+                    ExecutionOutboxSpec.forWorkflowCompleted(WorkflowCompletedEvent.builder()
+                            .workflowId(wfBlocked).success(true).generation(1L).eventId("bypass-attempt").build())
+            )).isInstanceOf(ExecutionOutboxDisabledException.class);
+            assertThat(coordinationRepository.findById(wfBlocked).orElseThrow().getStatus())
+                    .isEqualTo(ExecutionCoordinationStatus.RUNNING);
+
+            // 5. Zero direct Kafka fallback sends occurred
+            verify(kafkaTemplate, never()).send(anyString(), anyString(), any());
+
+            // 6. Relay STILL drains existing eligible rows while DEAD_LETTERED barrier holds on wfBlocked
+            when(kafkaTemplate.send(any(ProducerRecord.class)))
+                    .thenReturn(CompletableFuture.completedFuture(mock(SendResult.class)));
+            ExecutionOutboxProperties relayProps = new ExecutionOutboxProperties();
+            relayProps.setWriteEnabled(false);
+            relayProps.setRelayEnabled(true);
+            ExecutionOutboxRelay relay = new ExecutionOutboxRelay(
+                    outboxStore, kafkaTemplate, relayProps, objectMapper, null, Clock.systemUTC(), "drain-relay");
+
+            int drained = relay.pollAndDispatch();
+            assertThat(drained).isEqualTo(1);
+            assertThat(outboxRepository.findByEventId("drain-ev-1").orElseThrow().getStatus())
+                    .isEqualTo(ExecutionOutboxStatus.PUBLISHED);
+            assertThat(outboxRepository.findByEventId("blocked-wf-done").orElseThrow().getStatus())
+                    .isEqualTo(ExecutionOutboxStatus.PENDING);
+        } finally {
+            outboxProperties.setWriteEnabled(true);
+        }
+    }
+
+    @Test
+    void remediation_relayGlobalFairnessDoesNotStarveHighSequenceWorkflowBehindNewWorkflows() {
+        long wfLong = 3001L;
+        long wfNew = 3002L;
+        seedCoordination(wfLong);
+        seedCoordination(wfNew);
+
+        // Advance wfLong outbox_sequence to 49 so its next event is seq=50 (inserted FIRST -> lower id)
+        jdbcTemplate.update("UPDATE workflow_execution_coordination SET outbox_sequence = 49 WHERE workflow_id = ?", wfLong);
+
+        ExecutionOutboxEvent highSeqOlder = transactionTemplate.execute(status ->
+                outboxWriter.enqueue(ExecutionOutboxSpec.forTaskCompleted(
+                        TaskCompletedEvent.builder().workflowId(wfLong).taskKey("t50").success(true).eventId("wf3001-seq50").build())));
+        ExecutionOutboxEvent lowSeqNewer = transactionTemplate.execute(status ->
+                outboxWriter.enqueue(ExecutionOutboxSpec.forTaskStarted(
+                        TaskStartedEvent.builder().workflowId(wfNew).taskKey("t1").eventId("wf3002-seq1").build())));
+
+        assertThat(highSeqOlder.getAggregateSequence()).isEqualTo(50L);
+        assertThat(lowSeqNewer.getAggregateSequence()).isEqualTo(1L);
+        assertThat(highSeqOlder.getId()).isLessThan(lowSeqNewer.getId());
+
+        // Claim batchSize=1: fair FIFO by id ASC must claim wfLong (seq=50, lower id) FIRST!
+        List<ExecutionOutboxEvent> first = outboxStore.claimNextBatch("fair-relay:1", 1, 60, Instant.now());
+        assertThat(first).extracting(ExecutionOutboxEvent::getEventId).containsExactly("wf3001-seq50");
+
+        List<ExecutionOutboxEvent> second = outboxStore.claimNextBatch("fair-relay:2", 1, 60, Instant.now());
+        assertThat(second).extracting(ExecutionOutboxEvent::getEventId).containsExactly("wf3002-seq1");
+    }
+
+    @Test
+    void remediation_unfencedMarkCompletedGuardsAllTerminalStatesWithZeroSpuriousOutboxWrites() {
+        List<ExecutionCoordinationStatus> terminals = List.of(
+                ExecutionCoordinationStatus.COMPLETED,
+                ExecutionCoordinationStatus.FAILED,
+                ExecutionCoordinationStatus.CANCELLED
+        );
+        long wfBase = 4000L;
+        for (int i = 0; i < terminals.size(); i++) {
+            long wfId = wfBase + i;
+            ExecutionCoordinationStatus terminal = terminals.get(i);
+            Instant now = Instant.now();
+            coordinationRepository.saveAndFlush(WorkflowExecutionCoordination.builder()
+                    .workflowId(wfId).workflowName("wf-" + wfId).status(terminal)
+                    .instanceId("worker-1").acquiredAt(now).updatedAt(now).generation(1L).recoveryAttempts(0).build());
+
+            coordinationService.markCompleted(
+                    wfId, false,
+                    ExecutionOutboxSpec.forWorkflowCompleted(WorkflowCompletedEvent.builder()
+                            .workflowId(wfId).workflowName("wf-" + wfId).success(false).generation(1L)
+                            .eventId("spurious-" + wfId).build())
+            );
+
+            assertThat(coordinationRepository.findById(wfId).orElseThrow().getStatus()).isEqualTo(terminal);
+            assertThat(outboxRepository.findByAggregateIdOrderByAggregateSequenceAsc(String.valueOf(wfId))).isEmpty();
+        }
     }
 
     private void seedCoordination(long workflowId) {
