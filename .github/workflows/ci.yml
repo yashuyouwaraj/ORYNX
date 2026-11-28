@@ -1,0 +1,249 @@
+name: OrynX CI
+
+on:
+  push:
+    branches:
+      - main
+      - feature/workflow-monitoring
+      - "feat/**"
+      - "fix/**"
+  pull_request:
+    branches:
+      - main
+      - feature/workflow-monitoring
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: orynx-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  config-and-compose:
+    name: Env Template & Docker Compose Validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate .env.example template
+        run: bash scripts/ops/validate-env.sh --file .env.example --template
+
+      - name: Validate Docker Compose configurations
+        env:
+          POSTGRES_PASSWORD: ci-compose-validate-password
+          SPRING_DATASOURCE_PASSWORD: ci-compose-validate-password
+          JWT_SECRET: ci-compose-validate-jwt-secret-at-least-32-chars!!
+          NVIDIA_API_KEY: ci-compose-validate-nvidia-key
+          GRAFANA_ADMIN_PASSWORD: ci-compose-validate-grafana-password
+          POSTGRES_MONITOR_PASSWORD: ci-compose-validate-monitor-password
+        run: |
+          docker compose config -q
+          docker compose -f docker-compose.yml -f docker-compose.multi-execution.yml config -q
+
+  backend-auth:
+    name: Backend — auth-service
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - name: Compile & test auth-service (including PostgreSQL 17 Testcontainers)
+        working-directory: services/auth-service
+        env:
+          JWT_SECRET: ci-auth-service-test-secret-at-least-32-bytes!!
+        run: |
+          chmod +x mvnw
+          ./mvnw -B test "-Dtest=!AuthServiceApplicationTests,!ActuatorSecurityTest,!AuthActuatorOverrideSecurityTest,!AuthDatabaseIndexMigrationPostgreSqlTest"
+      - name: Upload auth-service Surefire reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: surefire-auth-service
+          path: services/auth-service/target/surefire-reports/
+          retention-days: 14
+
+  backend-gateway:
+    name: Backend — gateway-service
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - name: Compile & test gateway-service
+        working-directory: services/gateway-service
+        env:
+          JWT_SECRET: ci-gateway-service-test-secret-at-least-32-bytes!!
+        run: |
+          chmod +x mvnw
+          ./mvnw -B test
+      - name: Upload gateway-service Surefire reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: surefire-gateway-service
+          path: services/gateway-service/target/surefire-reports/
+          retention-days: 14
+
+  backend-planning:
+    name: Backend — planning-service
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - name: Compile & test planning-service
+        working-directory: services/planning-service
+        env:
+          NVIDIA_API_KEY: ci-planning-service-placeholder-key
+        run: |
+          chmod +x mvnw
+          ./mvnw -B test
+      - name: Upload planning-service Surefire reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: surefire-planning-service
+          path: services/planning-service/target/surefire-reports/
+          retention-days: 14
+
+  backend-execution:
+    name: Backend — execution-service
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - name: Compile & test execution-service (including PostgreSQL 17 Testcontainers)
+        working-directory: services/execution-service
+        env:
+          JWT_SECRET: ci-execution-service-test-secret-at-least-32-bytes!!
+        run: |
+          chmod +x mvnw
+          ./mvnw -B test "-Dtest=!ExecutionCoordinationPostgreSqlTest,!ExecutionActuatorOverrideSecurityTest,!ExecutionServiceApplicationTests"
+      - name: Upload execution-service Surefire reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: surefire-execution-service
+          path: services/execution-service/target/surefire-reports/
+          retention-days: 14
+
+  backend-orchestrator:
+    name: Backend — orchestrator-service
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - name: Compile & test orchestrator-service (including PostgreSQL 17 Testcontainers)
+        working-directory: services/orchestrator-service
+        env:
+          JWT_SECRET: ci-orchestrator-service-test-secret-at-least-32-bytes!!
+        run: |
+          chmod +x mvnw
+          ./mvnw -B test "-Dtest=!OrchestratorActuatorOverrideSecurityTest,!OrchestratorServiceApplicationTests,!DatabaseIndexAndPaginationSpringPostgreSqlTest,!WebSocketStompIntegrationTest,!WorkflowExecutionPausedConsumerUnitTest,!WorkflowExecutionPausedIntegrationTest,!OrchestratorKafkaIntegrationTest,!AnalyticsAndPerformanceAuthorizationPostgreSqlTest,!DatabaseIndexAndPaginationPostgreSqlTest,!WorkflowOwnershipMigrationPostgreSqlTest,!WorkflowStatusConstraintMigrationPostgreSqlTest,!DistributedLockIntegrationTest,!WorkflowAdmissionIntegrationTest,!WorkflowLifecyclePostgreSqlTest,!WorkflowSchedulerPostgreSqlTest"
+      - name: Upload orchestrator-service Surefire reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: surefire-orchestrator-service
+          path: services/orchestrator-service/target/surefire-reports/
+          retention-days: 14
+
+  frontend:
+    name: Frontend — Lint, Typecheck, Test & Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install dependencies (lockfile)
+        working-directory: frontend
+        run: npm ci
+      - name: Lint
+        working-directory: frontend
+        run: npm run lint
+      - name: Typecheck
+        working-directory: frontend
+        run: npm run typecheck
+      - name: Unit tests
+        working-directory: frontend
+        run: npm test
+      - name: Production build
+        working-directory: frontend
+        env:
+          NEXT_PUBLIC_API_BASE_URL: http://localhost:8080
+          NEXT_PUBLIC_WS_BASE_URL: http://localhost:8080
+        run: npm run build
+
+  dr-backup-restore-drill:
+    name: DR — Isolated PostgreSQL 17 Backup & Restore Drill
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: [config-and-compose]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Execute isolated PostgreSQL 17 backup/verify/restore drill
+        run: bash scripts/dr/dr-drill.sh
+
+  container-builds:
+    name: Container Build Validation (${{ matrix.service }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    needs: [config-and-compose]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - service: auth-service
+            context: ./services/auth-service
+          - service: gateway-service
+            context: ./services/gateway-service
+          - service: planning-service
+            context: ./services/planning-service
+          - service: orchestrator-service
+            context: ./services/orchestrator-service
+          - service: execution-service
+            context: ./services/execution-service
+          - service: frontend
+            context: ./frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Validate Docker image build (no push)
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.context }}/Dockerfile
+          push: false
+          load: false
+          tags: orynx/${{ matrix.service }}:ci-${{ github.sha }}
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}

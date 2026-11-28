@@ -46,13 +46,11 @@ test("connectWebSocket authenticates, subscribes, deduplicates, reconnects, and 
   const handlers = new Map<string, (msg: IMessage) => void>();
   let activated = false;
   let deactivated = false;
-  let capturedConfig: Parameters<typeof connectWebSocket>[2] extends infer _
-    ? {
-        connectHeaders?: Record<string, string>;
-        onConnect?: (frame: IFrame) => void;
-        onWebSocketClose?: (evt: unknown) => void;
-      }
-    : never;
+  let capturedConfig: {
+    connectHeaders?: Record<string, string>;
+    onConnect?: (frame: IFrame) => void;
+    onWebSocketClose?: (evt: unknown) => void;
+  } | undefined;
 
   const workflowEvents: unknown[] = [];
   const taskEvents: unknown[] = [];
