@@ -2,18 +2,21 @@ package com.orynx.execution.outbox;
 
 import com.orynx.execution.observability.ExecutionObservabilitySanitizer;
 import jakarta.servlet.http.HttpServletRequest;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
 @RestControllerAdvice(assignableTypes = ExecutionOutboxAdminController.class)
+@Slf4j
 public class ExecutionOutboxAdminExceptionHandler {
 
     @ExceptionHandler(ExecutionOutboxAdminExceptions.UnauthorizedException.class)
@@ -40,9 +43,17 @@ public class ExecutionOutboxAdminExceptionHandler {
         return build(HttpStatus.CONFLICT, ex.getMessage(), req);
     }
 
-    @ExceptionHandler({IllegalArgumentException.class, HttpMessageNotReadableException.class})
-    public ResponseEntity<Map<String, Object>> handleBadRequest(Exception ex, HttpServletRequest req) {
+    @ExceptionHandler(IllegalArgumentException.class)
+    public ResponseEntity<Map<String, Object>> handleBadRequest(IllegalArgumentException ex, HttpServletRequest req) {
         return build(HttpStatus.BAD_REQUEST, ExecutionObservabilitySanitizer.safeErrorMessage(ex), req);
+    }
+
+    @ExceptionHandler({HttpMessageNotReadableException.class, MethodArgumentTypeMismatchException.class})
+    public ResponseEntity<Map<String, Object>> handleMalformedRequest(Exception ex, HttpServletRequest req) {
+        String message = ex instanceof MethodArgumentTypeMismatchException mismatch
+                ? "Invalid parameter value for '" + mismatch.getName() + "'"
+                : "Malformed request body";
+        return build(HttpStatus.BAD_REQUEST, message, req);
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
@@ -52,6 +63,13 @@ public class ExecutionOutboxAdminExceptionHandler {
                 .findFirst()
                 .orElse("Invalid request payload");
         return build(HttpStatus.BAD_REQUEST, msg, req);
+    }
+
+    @ExceptionHandler(Exception.class)
+    public ResponseEntity<Map<String, Object>> handleUnexpected(Exception ex, HttpServletRequest req) {
+        log.error("Unexpected error on execution outbox admin endpoint {}: {}",
+                req != null ? req.getRequestURI() : "", ExecutionObservabilitySanitizer.safeErrorMessage(ex));
+        return build(HttpStatus.INTERNAL_SERVER_ERROR, "Internal server error", req);
     }
 
     private ResponseEntity<Map<String, Object>> build(HttpStatus status, String message, HttpServletRequest req) {

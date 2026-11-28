@@ -78,14 +78,15 @@ public class OrchestratorJwtService {
         if (!hasAdminRole(claims)) {
             throw new OutboxAdminForbiddenException("ADMIN role is required to access outbox administration endpoints");
         }
-        String email = claims.getSubject();
-        String operatorId = (email != null && !email.isBlank())
-                ? "admin:" + userId + ":" + email.trim()
+        String rawEmail = claims.getSubject();
+        String safeEmail = rawEmail != null ? rawEmail.replace('\r', ' ').replace('\n', ' ').trim() : null;
+        String operatorId = (safeEmail != null && !safeEmail.isBlank())
+                ? "admin:" + userId + ":" + safeEmail
                 : "admin:" + userId;
         if (operatorId.length() > 128) {
             operatorId = operatorId.substring(0, 128);
         }
-        return new AdminPrincipal(userId, email, operatorId);
+        return new AdminPrincipal(userId, safeEmail, operatorId);
     }
 
     public static boolean hasAdminRole(Claims claims) {
@@ -99,7 +100,7 @@ public class OrchestratorJwtService {
         Object rolesClaim = claims.get("roles");
         if (rolesClaim instanceof Collection<?> col) {
             for (Object item : col) {
-                if (item != null && isAdminRoleToken(item.toString())) {
+                if (item instanceof String s && isAdminRoleToken(s)) {
                     return true;
                 }
             }

@@ -63,9 +63,8 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
 
         Claims claims = outcome.claims();
 
-        // Step 34: Defense-in-depth ADMIN role gate for /api/v1/admin/**
-        String rawPath = GatewayJwtSupport.extractRawPath(request);
-        if (GatewayJwtSupport.isAdminPath(rawPath) && !GatewayJwtSupport.hasAdminRole(claims)) {
+        // Step 34: Defense-in-depth ADMIN role gate for /api/v1/admin/** (raw + decoded path)
+        if (GatewayJwtSupport.isAdminPath(request) && !GatewayJwtSupport.hasAdminRole(claims)) {
             return GatewayJwtSupport.handleForbidden(exchange, "ADMIN role is required");
         }
 
@@ -88,6 +87,9 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
         }
         if (GatewayJwtSupport.isActuatorPath(rawPath)) {
             return GatewayJwtSupport.isPublicActuatorHealthRequest(request);
+        }
+        if (GatewayJwtSupport.hasPathTraversalOrMatrixSegment(rawPath)) {
+            return false;
         }
         if (EXACT_PUBLIC_PATHS.contains(rawPath)) {
             return true;

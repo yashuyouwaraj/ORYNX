@@ -16,6 +16,7 @@ import org.springframework.http.server.reactive.ServerHttpResponse;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
 
+import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.security.Key;
 import java.util.Collection;
@@ -133,17 +134,57 @@ final class GatewayJwtSupport {
         }
     }
 
+    static boolean isAdminPath(ServerHttpRequest request) {
+        if (request == null) {
+            return false;
+        }
+        String rawPath = extractRawPath(request);
+        String decodedPath = request.getPath().pathWithinApplication().value();
+        return isAdminPath(rawPath) || isAdminPath(decodedPath);
+    }
+
     static boolean isAdminPath(String rawPath) {
         if (rawPath == null) {
             return false;
         }
-        String normalized = normalizePath(rawPath);
+        String candidate = rawPath;
+        for (int pass = 0; pass < 3; pass++) {
+            if (matchesAdminPath(candidate)) {
+                return true;
+            }
+            if (candidate.indexOf('%') < 0) {
+                break;
+            }
+            try {
+                String decoded = URLDecoder.decode(candidate, StandardCharsets.UTF_8);
+                if (decoded.equals(candidate)) {
+                    break;
+                }
+                candidate = decoded;
+            } catch (IllegalArgumentException ex) {
+                // Malformed percent-encoding on a path targeting /api/v1/: fail closed as admin path
+                return rawPath.toLowerCase(Locale.ROOT).startsWith("/api/v1/");
+            }
+        }
+        return matchesAdminPath(candidate);
+    }
+
+    private static boolean matchesAdminPath(String path) {
+        String normalized = normalizePath(path);
         String lower = normalized.toLowerCase(Locale.ROOT);
         if (lower.equals("/api/v1/admin") || lower.startsWith("/api/v1/admin/") || lower.startsWith("/api/v1/admin;")) {
             return true;
         }
-        String rawLower = rawPath.toLowerCase(Locale.ROOT);
-        return rawLower.contains("/api/v1/admin") && (rawPath.contains(";") || rawPath.contains(".."));
+        String rawLower = path.toLowerCase(Locale.ROOT);
+        return rawLower.contains("/api/v1/admin") && (path.contains(";") || path.contains(".."));
+    }
+
+    static boolean hasPathTraversalOrMatrixSegment(String rawPath) {
+        if (rawPath == null) {
+            return false;
+        }
+        String lower = rawPath.toLowerCase(Locale.ROOT);
+        return rawPath.contains("..") || rawPath.contains(";") || lower.contains("%2e") || lower.contains("%3b");
     }
 
     static boolean hasAdminRole(Claims claims) {
@@ -157,7 +198,7 @@ final class GatewayJwtSupport {
         Object rolesClaim = claims.get("roles");
         if (rolesClaim instanceof Collection<?> col) {
             for (Object item : col) {
-                if (item != null && isAdminRoleToken(item.toString())) {
+                if (item instanceof String s && isAdminRoleToken(s)) {
                     return true;
                 }
             }

@@ -131,8 +131,8 @@ public class UserContextFilter extends OncePerRequestFilter {
         } catch (ExpiredJwtException ex) {
             log.warn("Expired JWT token on {}: {}", path, ex.getMessage());
             writeUnauthorized(response, "JWT token has expired");
-        } catch (JwtException | IllegalArgumentException ex) {
-            log.warn("Invalid JWT token on {}: {}", path, ex.getMessage());
+        } catch (JwtException | IllegalArgumentException | IllegalStateException ex) {
+            log.warn("Invalid JWT token or configuration on {}: {}", path, ex.getMessage());
             writeUnauthorized(response, "Invalid JWT token signature or format");
         } finally {
             UserContext.clear();
@@ -146,6 +146,10 @@ public class UserContextFilter extends OncePerRequestFilter {
         }
         if (isActuatorRequest(rawPath)) {
             return isAllowedPublicHealthRequest(request.getMethod(), rawPath);
+        }
+        String lower = rawPath.toLowerCase(Locale.ROOT);
+        if (rawPath.contains("..") || rawPath.contains(";") || lower.contains("%2e") || lower.contains("%3b")) {
+            return false;
         }
         for (String prefix : PUBLIC_PATH_PREFIXES) {
             if (rawPath.startsWith(prefix)) {
