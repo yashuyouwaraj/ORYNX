@@ -35,9 +35,16 @@ import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.Base64;
 import java.util.Date;
 import java.util.List;
 import java.util.TimeZone;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -131,6 +138,9 @@ class Step36AuthSecurityPostgreSqlTest {
 
     @Autowired
     private ObjectMapper objectMapper;
+
+    @Autowired
+    private TransactionTemplate transactionTemplate;
 
     @BeforeEach
     void cleanDb() {
@@ -381,5 +391,179 @@ class Step36AuthSecurityPostgreSqlTest {
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.length()").value(1));
+    }
+
+    @Test
+    void auditRemediation_missingExpRejected_revocationWithoutUserIdEnforced_nullEmailRejected_andIdempotentLogout() throws Exception {
+        // S36-AUD-07: null / blank email rejected with 400 Bad Request
+        mockMvc.perform(post("/api/v1/users/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":null,\"password\":\"Valid-Strong-Passphrase-2026!\"}"))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(post("/api/v1/users/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":null,\"password\":\"Valid-Strong-Passphrase-2026!\"}"))
+                .andExpect(status().isBadRequest());
+
+        User user = userRepository.saveAndFlush(User.builder()
+                .email("dave@orynx.local")
+                .password(passwordEncoder.encode("Dave-Strong-Passphrase-2026!"))
+                .role("USER")
+                .enabled(true)
+                .build());
+
+        // S36-AUD-02: Signed JWT without exp claim MUST be rejected with 401
+        String noExpToken = Jwts.builder()
+                .setSubject("dave@orynx.local")
+                .setIssuer("orynx-auth")
+                .setAudience("orynx-platform")
+                .claim("userId", user.getId())
+                .setIssuedAt(new Date())
+                .signWith(Keys.hmacShaKeyFor(SECRET.getBytes(StandardCharsets.UTF_8)), SignatureAlgorithm.HS256)
+                .compact();
+        mockMvc.perform(get("/api/v1/users/profile").header(HttpHeaders.AUTHORIZATION, "Bearer " + noExpToken))
+                .andExpect(status().isUnauthorized());
+
+        // alg=none unsigned JWT MUST be rejected with 401
+        String header = Base64.getUrlEncoder().withoutPadding()
+                .encodeToString("{\"alg\":\"none\",\"typ\":\"JWT\"}".getBytes(StandardCharsets.UTF_8));
+        String payload = Base64.getUrlEncoder().withoutPadding()
+                .encodeToString(("{\"sub\":\"dave@orynx.local\",\"userId\":" + user.getId() + ",\"exp\":4102444800}")
+                        .getBytes(StandardCharsets.UTF_8));
+        String algNoneToken = header + "." + payload + ".";
+        mockMvc.perform(get("/api/v1/users/profile").header(HttpHeaders.AUTHORIZATION, "Bearer " + algNoneToken))
+                .andExpect(status().isUnauthorized());
+
+        // S36-AUD-03: Token without userId claim MUST still enforce tokens_valid_after revocation via email
+        String noUserIdToken = Jwts.builder()
+                .setSubject("dave@orynx.local")
+                .setIssuer("orynx-auth")
+                .setAudience("orynx-platform")
+                .setIssuedAt(new Date(System.currentTimeMillis() - 5_000L))
+                .setExpiration(new Date(System.currentTimeMillis() + 60_000L))
+                .signWith(Keys.hmacShaKeyFor(SECRET.getBytes(StandardCharsets.UTF_8)), SignatureAlgorithm.HS256)
+                .compact();
+        mockMvc.perform(get("/api/v1/users/profile").header(HttpHeaders.AUTHORIZATION, "Bearer " + noUserIdToken))
+                .andExpect(status().isOk());
+
+        // Revoke Dave's tokens via tokens_valid_after -> token lacking userId MUST now be rejected!
+        user.setTokensValidAfter(Instant.now());
+        userRepository.saveAndFlush(user);
+        mockMvc.perform(get("/api/v1/users/profile").header(HttpHeaders.AUTHORIZATION, "Bearer " + noUserIdToken))
+                .andExpect(status().isUnauthorized());
+
+        // S36-AUD-06: Duplicate/repeated logout with same jti is idempotent (no 500)
+        user.setTokensValidAfter(null);
+        userRepository.saveAndFlush(user);
+        String freshToken = jwtService.generateToken(user.getEmail(), user.getId(), user.getRole());
+        mockMvc.perform(post("/api/v1/users/logout").header(HttpHeaders.AUTHORIZATION, "Bearer " + freshToken))
+                .andExpect(status().isOk());
+        mockMvc.perform(post("/api/v1/users/logout").header(HttpHeaders.AUTHORIZATION, "Bearer " + freshToken))
+                .andExpect(status().isUnauthorized()); // Rejected by filter because jti is already revoked
+    }
+
+    @Test
+    void auditRemediation_concurrentLastAdminDemotion_andConcurrentBootstrap_areSerialized() throws Exception {
+        User admin1 = userRepository.saveAndFlush(User.builder()
+                .email("admin1@orynx.local")
+                .password(passwordEncoder.encode("Admin1-Strong-Passphrase-2026!"))
+                .role("ADMIN")
+                .enabled(true)
+                .build());
+        User admin2 = userRepository.saveAndFlush(User.builder()
+                .email("admin2@orynx.local")
+                .password(passwordEncoder.encode("Admin2-Strong-Passphrase-2026!"))
+                .role("ADMIN")
+                .enabled(true)
+                .build());
+
+        String token1 = jwtService.generateToken(admin1.getEmail(), admin1.getId(), "ADMIN");
+        String token2 = jwtService.generateToken(admin2.getEmail(), admin2.getId(), "ADMIN");
+
+        // S36-AUD-01: Two concurrent requests attempting to demote the last 2 ADMINs simultaneously
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            CountDownLatch ready = new CountDownLatch(2);
+            CountDownLatch go = new CountDownLatch(1);
+
+            Future<Integer> f1 = pool.submit(() -> {
+                ready.countDown();
+                go.await(5, TimeUnit.SECONDS);
+                return mockMvc.perform(post("/api/v1/admin/auth/users/" + admin1.getId() + "/role")
+                                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token2)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{\"role\":\"USER\",\"reason\":\"concurrent demote 1\"}"))
+                        .andReturn().getResponse().getStatus();
+            });
+            Future<Integer> f2 = pool.submit(() -> {
+                ready.countDown();
+                go.await(5, TimeUnit.SECONDS);
+                return mockMvc.perform(post("/api/v1/admin/auth/users/" + admin2.getId() + "/role")
+                                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token1)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{\"role\":\"USER\",\"reason\":\"concurrent demote 2\"}"))
+                        .andReturn().getResponse().getStatus();
+            });
+
+            assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
+            go.countDown();
+
+            List<Integer> statuses = List.of(f1.get(15, TimeUnit.SECONDS), f2.get(15, TimeUnit.SECONDS));
+            assertThat(statuses).containsExactlyInAnyOrder(200, 403);
+            assertThat(userRepository.countByRoleIgnoreCase("ADMIN")).isEqualTo(1L);
+
+            // S36-AUD-04: Concurrent multi-instance ADMIN bootstrap is race-safe & idempotent
+            AuthSecurityProperties bootProps = new AuthSecurityProperties();
+            bootProps.getBootstrap().setEnabled(true);
+            bootProps.getBootstrap().setEmail("boot-concurrent@orynx.local");
+            bootProps.getBootstrap().setPassword("Concurrent-Bootstrap-Passphrase-36!");
+            AdminBootstrapService bootSvc = new AdminBootstrapService(
+                    bootProps, userRepository, roleAuditRepository, passwordEncoder, passwordPolicyValidator, null, jdbcTemplate);
+
+            CountDownLatch bReady = new CountDownLatch(2);
+            CountDownLatch bGo = new CountDownLatch(1);
+            Future<Boolean> b1 = pool.submit(() -> {
+                bReady.countDown();
+                bGo.await(5, TimeUnit.SECONDS);
+                return Boolean.TRUE.equals(transactionTemplate.execute(st -> bootSvc.runBootstrapIfEnabled()));
+            });
+            Future<Boolean> b2 = pool.submit(() -> {
+                bReady.countDown();
+                bGo.await(5, TimeUnit.SECONDS);
+                return Boolean.TRUE.equals(transactionTemplate.execute(st -> bootSvc.runBootstrapIfEnabled()));
+            });
+            assertThat(bReady.await(5, TimeUnit.SECONDS)).isTrue();
+            bGo.countDown();
+
+            List<Boolean> bootResults = List.of(b1.get(15, TimeUnit.SECONDS), b2.get(15, TimeUnit.SECONDS));
+            assertThat(bootResults).containsExactlyInAnyOrder(true, false);
+
+            // S36-AUD-05: Concurrent duplicate registration returns 200 and 409 (never 500)
+            CountDownLatch rReady = new CountDownLatch(2);
+            CountDownLatch rGo = new CountDownLatch(1);
+            Future<Integer> r1 = pool.submit(() -> {
+                rReady.countDown();
+                rGo.await(5, TimeUnit.SECONDS);
+                return mockMvc.perform(post("/api/v1/users/register")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{\"email\":\"race@orynx.local\",\"password\":\"Race-Strong-Passphrase-2026!\"}"))
+                        .andReturn().getResponse().getStatus();
+            });
+            Future<Integer> r2 = pool.submit(() -> {
+                rReady.countDown();
+                rGo.await(5, TimeUnit.SECONDS);
+                return mockMvc.perform(post("/api/v1/users/register")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{\"email\":\"race@orynx.local\",\"password\":\"Race-Strong-Passphrase-2026!\"}"))
+                        .andReturn().getResponse().getStatus();
+            });
+            assertThat(rReady.await(5, TimeUnit.SECONDS)).isTrue();
+            rGo.countDown();
+
+            List<Integer> regStatuses = List.of(r1.get(15, TimeUnit.SECONDS), r2.get(15, TimeUnit.SECONDS));
+            assertThat(regStatuses).containsExactlyInAnyOrder(200, 409);
+        } finally {
+            pool.shutdownNow();
+        }
     }
 }
