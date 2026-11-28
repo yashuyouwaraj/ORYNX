@@ -42,7 +42,7 @@ public class ExecutionOutboxStore {
                       AND earlier.aggregate_sequence < o.aggregate_sequence
                       AND earlier.status IN ('PENDING', 'CLAIMED', 'RETRY_WAIT', 'DEAD_LETTERED')
                 )
-                ORDER BY o.aggregate_sequence ASC, o.id ASC
+                ORDER BY o.id ASC
                 LIMIT :batchSize
                 FOR UPDATE OF o SKIP LOCKED
             )
@@ -136,8 +136,7 @@ public class ExecutionOutboxStore {
                 .addValue("batchSize", Math.max(1, batchSize));
 
         List<ExecutionOutboxEvent> claimed = jdbcTemplate.query(CLAIM_SQL, params, ROW_MAPPER);
-        claimed.sort(Comparator.comparingLong(ExecutionOutboxEvent::getAggregateSequence)
-                .thenComparingLong(ExecutionOutboxEvent::getId));
+        claimed.sort(Comparator.comparingLong(ExecutionOutboxEvent::getId));
         return claimed;
     }
 

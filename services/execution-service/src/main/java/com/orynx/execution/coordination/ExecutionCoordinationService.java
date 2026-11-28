@@ -359,7 +359,14 @@ public class ExecutionCoordinationService {
 
     @Transactional
     public void markCompleted(Long workflowId, boolean success, ExecutionOutboxSpec outboxSpec) {
-        repository.findById(workflowId).ifPresent(c -> {
+        repository.findByWorkflowIdForUpdate(workflowId).ifPresent(c -> {
+            if (c.getStatus() == ExecutionCoordinationStatus.COMPLETED
+                    || c.getStatus() == ExecutionCoordinationStatus.FAILED
+                    || c.getStatus() == ExecutionCoordinationStatus.CANCELLED) {
+                log.info("Ignoring unfenced markCompleted(success={}) for workflow {} already in terminal state {}",
+                        success, workflowId, c.getStatus());
+                return;
+            }
             Instant now = Instant.now();
             c.setStatus(success ? ExecutionCoordinationStatus.COMPLETED : ExecutionCoordinationStatus.FAILED);
             c.setUpdatedAt(now);
