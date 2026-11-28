@@ -1,0 +1,156 @@
+package com.orynx.auth.security;
+
+import com.orynx.auth.common.response.ApiResponse;
+import com.orynx.auth.user.User;
+import com.orynx.auth.user.UserRepository;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
+import lombok.AllArgsConstructor;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lombok.RequiredArgsConstructor;
+import lombok.Setter;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.bind.annotation.*;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+/**
+ * Step 36: ADMIN-only identity governance endpoints for audited role assignment
+ * and targeted per-user token revocation.
+ */
+@RestController
+@RequestMapping("/api/v1/admin/auth")
+@RequiredArgsConstructor
+@Slf4j
+public class AdminAuthController {
+
+    private final UserRepository userRepository;
+    private final AuthRoleAuditRepository roleAuditRepository;
+    private final TokenRevocationService tokenRevocationService;
+
+    @Autowired(required = false)
+    private AuthSecurityMetrics metrics;
+
+    @PostMapping("/users/{userId}/role")
+    @PreAuthorize("hasRole('ADMIN')")
+    @Transactional
+    public ApiResponse<AuthRoleAudit> updateUserRole(
+            @PathVariable("userId") Long userId,
+            @Valid @RequestBody RoleUpdateRequest request,
+            Authentication authentication
+    ) {
+        String normalizedRole = request.getRole().trim().toUpperCase(Locale.ROOT);
+        if (!"USER".equals(normalizedRole) && !"ADMIN".equals(normalizedRole)) {
+            throw new IllegalArgumentException("Role must be USER or ADMIN");
+        }
+
+        User target = userRepository.findById(userId)
+                .orElseThrow(() -> new AuthSecurityExceptions.UserNotFoundException("User not found: " + userId));
+
+        String previousRole = target.getRole();
+        if ("ADMIN".equalsIgnoreCase(previousRole) && "USER".equals(normalizedRole)) {
+            long adminCount = userRepository.countByRoleIgnoreCase("ADMIN");
+            if (adminCount <= 1) {
+                throw new AuthSecurityExceptions.ForbiddenOperationException(
+                        "Cannot demote the last remaining ADMIN account"
+                );
+            }
+        }
+
+        String actor = authentication != null && authentication.getName() != null
+                ? "admin:" + authentication.getName()
+                : "admin:unknown";
+
+        target.setRole(normalizedRole);
+        target.setTokensValidAfter(Instant.now());
+        userRepository.saveAndFlush(target);
+
+        AuthRoleAudit audit = roleAuditRepository.saveAndFlush(AuthRoleAudit.builder()
+                .targetUserId(target.getId())
+                .targetEmail(target.getEmail())
+                .previousRole(previousRole)
+                .newRole(normalizedRole)
+                .initiatedBy(actor)
+                .action("ROLE_UPDATED")
+                .reason(request.getReason().trim())
+                .createdAt(Instant.now())
+                .build());
+
+        if (metrics != null) {
+            metrics.recordAdminRoleChange("role_updated");
+        }
+        log.info("ADMIN role update: targetUserId={}, {} -> {}, initiatedBy={}",
+                target.getId(), previousRole, normalizedRole, actor);
+
+        return ApiResponse.<AuthRoleAudit>builder()
+                .success(true)
+                .message("User role updated")
+                .data(audit)
+                .build();
+    }
+
+    @PostMapping("/users/{userId}/revoke")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ApiResponse<Map<String, Object>> revokeUserTokens(
+            @PathVariable("userId") Long userId,
+            @RequestBody(required = false) RevokeRequest request,
+            Authentication authentication
+    ) {
+        String actor = authentication != null && authentication.getName() != null
+                ? "admin:" + authentication.getName()
+                : "admin:unknown";
+        String reason = (request != null && request.getReason() != null && !request.getReason().isBlank())
+                ? request.getReason().trim()
+                : "ADMIN_REVOCATION";
+        Instant revokedAt = tokenRevocationService.revokeAllUserTokens(userId, actor, reason);
+        return ApiResponse.<Map<String, Object>>builder()
+                .success(true)
+                .message("User tokens revoked")
+                .data(Map.of("userId", userId, "tokensValidAfter", revokedAt.toString()))
+                .build();
+    }
+
+    @GetMapping("/users/{userId}/role-audit")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ApiResponse<List<AuthRoleAudit>> getRoleAudit(@PathVariable("userId") Long userId) {
+        if (!userRepository.existsById(userId)) {
+            throw new AuthSecurityExceptions.UserNotFoundException("User not found: " + userId);
+        }
+        return ApiResponse.<List<AuthRoleAudit>>builder()
+                .success(true)
+                .message("Role audit history retrieved")
+                .data(roleAuditRepository.findByTargetUserIdOrderByCreatedAtAsc(userId))
+                .build();
+    }
+
+    @Getter
+    @Setter
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class RoleUpdateRequest {
+        @NotBlank(message = "Role must not be blank")
+        private String role;
+
+        @NotBlank(message = "Reason must not be blank")
+        @Size(max = 512, message = "Reason must not exceed 512 characters")
+        private String reason;
+    }
+
+    @Getter
+    @Setter
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class RevokeRequest {
+        @Size(max = 512, message = "Reason must not exceed 512 characters")
+        private String reason;
+    }
+}

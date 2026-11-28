@@ -1,7 +1,10 @@
 package com.orynx.auth.user;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.*;
 import lombok.*;
+
+import java.time.Instant;
 
 @Entity
 @Table(
@@ -23,7 +26,15 @@ public class User {
 
     private String email;
 
+    @JsonIgnore
     private String password;
 
     private String role;
+
+    @Builder.Default
+    @Column(name = "enabled", nullable = false)
+    private boolean enabled = true;
+
+    @Column(name = "tokens_valid_after")
+    private Instant tokensValidAfter;
 }
