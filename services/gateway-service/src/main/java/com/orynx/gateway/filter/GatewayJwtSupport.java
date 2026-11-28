@@ -18,6 +18,7 @@ import reactor.core.publisher.Mono;
 
 import java.nio.charset.StandardCharsets;
 import java.security.Key;
+import java.util.Collection;
 import java.util.Locale;
 import java.util.Set;
 
@@ -132,12 +133,68 @@ final class GatewayJwtSupport {
         }
     }
 
+    static boolean isAdminPath(String rawPath) {
+        if (rawPath == null) {
+            return false;
+        }
+        String normalized = normalizePath(rawPath);
+        String lower = normalized.toLowerCase(Locale.ROOT);
+        if (lower.equals("/api/v1/admin") || lower.startsWith("/api/v1/admin/") || lower.startsWith("/api/v1/admin;")) {
+            return true;
+        }
+        String rawLower = rawPath.toLowerCase(Locale.ROOT);
+        return rawLower.contains("/api/v1/admin") && (rawPath.contains(";") || rawPath.contains(".."));
+    }
+
+    static boolean hasAdminRole(Claims claims) {
+        if (claims == null) {
+            return false;
+        }
+        Object roleClaim = claims.get("role");
+        if (roleClaim instanceof String s && isAdminRoleToken(s)) {
+            return true;
+        }
+        Object rolesClaim = claims.get("roles");
+        if (rolesClaim instanceof Collection<?> col) {
+            for (Object item : col) {
+                if (item != null && isAdminRoleToken(item.toString())) {
+                    return true;
+                }
+            }
+        } else if (rolesClaim instanceof String s) {
+            for (String part : s.split(",")) {
+                if (isAdminRoleToken(part)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean isAdminRoleToken(String raw) {
+        if (raw == null) {
+            return false;
+        }
+        String normalized = raw.trim().toUpperCase(Locale.ROOT);
+        return "ADMIN".equals(normalized) || "ROLE_ADMIN".equals(normalized);
+    }
+
     static Mono<Void> handleUnauthorized(ServerWebExchange exchange, String message) {
         ServerHttpResponse response = exchange.getResponse();
         response.setStatusCode(HttpStatus.UNAUTHORIZED);
         response.getHeaders().setContentType(MediaType.APPLICATION_JSON);
 
         String body = String.format("{\"status\":401,\"error\":\"Unauthorized\",\"message\":\"%s\"}", message);
+        DataBuffer buffer = response.bufferFactory().wrap(body.getBytes(StandardCharsets.UTF_8));
+        return response.writeWith(Mono.just(buffer));
+    }
+
+    static Mono<Void> handleForbidden(ServerWebExchange exchange, String message) {
+        ServerHttpResponse response = exchange.getResponse();
+        response.setStatusCode(HttpStatus.FORBIDDEN);
+        response.getHeaders().setContentType(MediaType.APPLICATION_JSON);
+
+        String body = String.format("{\"status\":403,\"error\":\"Forbidden\",\"message\":\"%s\"}", message);
         DataBuffer buffer = response.bufferFactory().wrap(body.getBytes(StandardCharsets.UTF_8));
         return response.writeWith(Mono.just(buffer));
     }

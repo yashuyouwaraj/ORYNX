@@ -56,9 +56,29 @@ sum by (topic) (rate(orynx_outbox_published_total{service="orchestrator-service"
 3. Non-retryable payload/schema defect or oversized record (`RecordTooLargeException`).
 
 ## 8. Safe Recovery Actions
-### A. Dead-Lettered Event Replay
-1. Verify the target workflow's current `workflows.status` and `workflow_executions.execution_generation` before replaying.
-2. Replay valid `DEAD_LETTERED` rows atomically through `OutboxReplayService.replayDeadLetteredEvent(eventId, initiatedBy, reason)` so `replay_count` increments and `orchestrator_outbox_replay_audit` records immutable provenance.
+### A. Dead-Lettered Event Inspection & Audited Replay (Step 34 Admin Control Plane)
+All outbox admin endpoints require a valid `ADMIN` Bearer JWT (`Authorization: Bearer <ADMIN_JWT>`). Unauthenticated requests return `401`; `USER` tokens return `403`. Never place secrets in replay reasons or shell history.
+
+```bash
+# 1. Inspect outbox summary (orchestrator or execution)
+curl -sS -H "Authorization: Bearer <ADMIN_JWT>" \
+  "http://localhost:8080/api/v1/admin/outbox/execution/summary"
+
+# 2. List DEAD_LETTERED events (bounded max size=100; raw payloads omitted)
+curl -sS -H "Authorization: Bearer <ADMIN_JWT>" \
+  "http://localhost:8080/api/v1/admin/outbox/execution/events?status=DEAD_LETTERED&page=0&size=20"
+
+# 3. Inspect immutable replay audit history for an event
+curl -sS -H "Authorization: Bearer <ADMIN_JWT>" \
+  "http://localhost:8080/api/v1/admin/outbox/execution/events/<eventId>/replay-audit"
+
+# 4. Trigger atomic single-event replay (initiatedBy is derived from verified ADMIN JWT)
+#    HTTP 200 = replayed to PENDING | 400 = invalid reason | 404 = unknown event | 409 = not DEAD_LETTERED
+curl -sS -X POST -H "Authorization: Bearer <ADMIN_JWT>" -H "Content-Type: application/json" \
+  -d '{"reason":"Kafka broker recovered; verified downstream idempotency"}' \
+  "http://localhost:8080/api/v1/admin/outbox/execution/events/<eventId>/replay"
+```
+Replace `/execution/` with `/orchestrator/` for orchestrator outbox events. Remember that in `execution-service`, replaying a `DEAD_LETTERED` event transitions it to `PENDING`; subsequent `aggregate_sequence` events for that workflow remain blocked until the replayed event reaches `PUBLISHED`.
 
 ### B. Safe Operational Rollback
 - **Step 33A (`orchestrator-service`) -> Step 32:** Set `ORYNX_OUTBOX_WRITE_ENABLED=false` while keeping `ORYNX_OUTBOX_RELAY_ENABLED=true`, wait until `SELECT COUNT(*) FROM orchestrator_outbox_events WHERE status IN ('PENDING', 'CLAIMED', 'RETRY_WAIT')` equals `0`, then deploy Step 32 (`2f89794`), retaining the outbox tables. If `execution-service` remains on Step 33A/33B, temporarily set `ORYNX_EXECUTION_CONTROL_EVENTS_ALLOW_UNVERSIONED_LEGACY=true`.
