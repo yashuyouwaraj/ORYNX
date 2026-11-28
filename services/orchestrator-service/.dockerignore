@@ -1,10 +1,7 @@
 target/
-.mvn/
-!.mvn/wrapper/
+.idea/
+.git/
+*.iml
 *.log
 .env
 .env.*
-*.env
-.idea/
-.vscode/
-.git/
