@@ -49,6 +49,10 @@ public class JwtService {
     }
 
     public String generateToken(String email, Long userId) {
+        return generateToken(email, userId, null);
+    }
+
+    public String generateToken(String email, Long userId, String role) {
         Key key = getSigningKey();
 
         JwtBuilder builder = Jwts.builder()
@@ -58,6 +62,9 @@ public class JwtService {
 
         if (userId != null) {
             builder.claim("userId", userId);
+        }
+        if (role != null && !role.isBlank()) {
+            builder.claim("role", role.trim());
         }
 
         return builder.signWith(key, SignatureAlgorithm.HS256).compact();
