@@ -6,6 +6,7 @@ import com.orynx.execution.coordination.WorkflowExecutionCoordination;
 import com.orynx.execution.event.dto.WorkflowCompletedEvent;
 import com.orynx.execution.execution.WorkflowExecutionDispatcher;
 import com.orynx.execution.kafka.ExecutionEventProducer;
+import com.orynx.execution.outbox.ExecutionOutboxSpec;
 import com.orynx.execution.worker.ExecutionWorkerProperties;
 import com.orynx.execution.worker.WorkerQueueFullException;
 import com.orynx.execution.workflow.event.WorkflowExecutionRequestEvent;
@@ -67,16 +68,18 @@ public class ExecutionRecoveryScanner {
         if (result.outcome() == ExecutionCoordinationService.RecoveryOutcome.FAILED_EXCEEDED_ATTEMPTS) {
             log.error("Workflow {} (id={}) exceeded maximum recovery attempts. Emitting workflow failure event.",
                     workflowName, workflowId);
-            Long gen = result.coordination() != null ? result.coordination().getGeneration() : c.getGeneration();
-            executionEventProducer.publishWorkflowCompleted(
-                    WorkflowCompletedEvent.builder()
-                            .workflowId(workflowId)
-                            .workflowName(workflowName)
-                            .success(false)
-                            .generation(gen)
-                            .eventId("wf:" + workflowId + ":gen:" + gen + ":workflow-completed")
-                            .build()
-            );
+            if (!coordinationService.isOutboxWriteEnabled()) {
+                Long gen = result.coordination() != null ? result.coordination().getGeneration() : c.getGeneration();
+                executionEventProducer.publishWorkflowCompleted(
+                        WorkflowCompletedEvent.builder()
+                                .workflowId(workflowId)
+                                .workflowName(workflowName)
+                                .success(false)
+                                .generation(gen)
+                                .eventId("wf:" + workflowId + ":gen:" + gen + ":workflow-completed")
+                                .build()
+                );
+            }
         } else if (result.outcome() == ExecutionCoordinationService.RecoveryOutcome.RECLAIMED) {
             WorkflowExecutionCoordination reclaimed = result.coordination();
             if (reclaimed.getPayloadJson() != null) {
@@ -99,17 +102,24 @@ public class ExecutionRecoveryScanner {
             } else {
                 log.warn("Abandoned workflow {} (id={}) has no stored payload; cannot auto-redispatch. Marking FAILED.",
                         workflowName, workflowId);
-                coordinationService.markCompleted(workflowId, false);
                 Long gen = reclaimed.getGeneration();
-                executionEventProducer.publishWorkflowCompleted(
-                        WorkflowCompletedEvent.builder()
-                                .workflowId(workflowId)
-                                .workflowName(workflowName)
-                                .success(false)
-                                .generation(gen)
-                                .eventId("wf:" + workflowId + ":gen:" + gen + ":workflow-completed")
-                                .build()
-                );
+                WorkflowCompletedEvent completedEvent = WorkflowCompletedEvent.builder()
+                        .workflowId(workflowId)
+                        .workflowName(workflowName)
+                        .success(false)
+                        .generation(gen)
+                        .eventId("wf:" + workflowId + ":gen:" + gen + ":workflow-completed")
+                        .build();
+                if (coordinationService.isOutboxWriteEnabled()) {
+                    coordinationService.markCompleted(
+                            workflowId,
+                            false,
+                            ExecutionOutboxSpec.forWorkflowCompleted(completedEvent)
+                    );
+                } else {
+                    coordinationService.markCompleted(workflowId, false);
+                    executionEventProducer.publishWorkflowCompleted(completedEvent);
+                }
             }
         }
     }

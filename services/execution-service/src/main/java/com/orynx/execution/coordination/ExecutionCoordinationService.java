@@ -1,5 +1,8 @@
 package com.orynx.execution.coordination;
 
+import com.orynx.execution.event.dto.WorkflowCompletedEvent;
+import com.orynx.execution.outbox.ExecutionOutboxSpec;
+import com.orynx.execution.outbox.ExecutionOutboxWriter;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -26,6 +29,13 @@ public class ExecutionCoordinationService {
 
     @Autowired(required = false)
     private PlatformTransactionManager transactionManager;
+
+    @Autowired(required = false)
+    private ExecutionOutboxWriter outboxWriter;
+
+    public boolean isOutboxWriteEnabled() {
+        return outboxWriter != null && outboxWriter.isWriteEnabled();
+    }
 
     public enum RecoveryOutcome {
         RECLAIMED,
@@ -298,6 +308,17 @@ public class ExecutionCoordinationService {
 
     @Transactional
     public void markCompleted(Long workflowId, Long generation, String instanceId, boolean success) {
+        markCompleted(workflowId, generation, instanceId, success, null);
+    }
+
+    @Transactional
+    public void markCompleted(
+            Long workflowId,
+            Long generation,
+            String instanceId,
+            boolean success,
+            ExecutionOutboxSpec outboxSpec
+    ) {
         ExecutionCoordinationStatus targetStatus = success
                 ? ExecutionCoordinationStatus.COMPLETED
                 : ExecutionCoordinationStatus.FAILED;
@@ -317,22 +338,44 @@ public class ExecutionCoordinationService {
                     "Fenced worker cannot mark completion for workflow " + workflowId
             );
         }
+        if (outboxSpec != null && isOutboxWriteEnabled()) {
+            outboxWriter.enqueue(outboxSpec);
+        }
         log.info("Marked workflow {} as {} (gen={}) in coordination record", workflowId, targetStatus, generation);
     }
 
     @Transactional
     public void markCompleted(Long workflowId, boolean success) {
+        markCompleted(workflowId, success, null);
+    }
+
+    @Transactional
+    public void markCompleted(Long workflowId, boolean success, ExecutionOutboxSpec outboxSpec) {
         repository.findById(workflowId).ifPresent(c -> {
             Instant now = Instant.now();
             c.setStatus(success ? ExecutionCoordinationStatus.COMPLETED : ExecutionCoordinationStatus.FAILED);
             c.setUpdatedAt(now);
             c.setLeaseExpiresAt(null);
             repository.save(c);
+            if (outboxSpec != null && isOutboxWriteEnabled()) {
+                outboxWriter.enqueue(outboxSpec);
+            }
         });
     }
 
     @Transactional
     public void markPaused(Long workflowId, Long generation, String instanceId, Integer lastCompletedOrder) {
+        markPaused(workflowId, generation, instanceId, lastCompletedOrder, null);
+    }
+
+    @Transactional
+    public void markPaused(
+            Long workflowId,
+            Long generation,
+            String instanceId,
+            Integer lastCompletedOrder,
+            ExecutionOutboxSpec outboxSpec
+    ) {
         int updated = repository.markPausedFenced(
                 workflowId,
                 generation,
@@ -347,6 +390,9 @@ public class ExecutionCoordinationService {
             throw new StaleWorkerExecutionException(
                     "Fenced worker cannot mark pause for workflow " + workflowId
             );
+        }
+        if (outboxSpec != null && isOutboxWriteEnabled()) {
+            outboxWriter.enqueue(outboxSpec);
         }
         log.info("Marked workflow {} as PAUSED (checkpoint={}, gen={}) in coordination record",
                 workflowId, lastCompletedOrder, generation);
@@ -540,6 +586,11 @@ public class ExecutionCoordinationService {
 
     @Transactional
     public void markPaused(Long workflowId, Integer lastCompletedOrder) {
+        markPaused(workflowId, lastCompletedOrder, null);
+    }
+
+    @Transactional
+    public void markPaused(Long workflowId, Integer lastCompletedOrder, ExecutionOutboxSpec outboxSpec) {
         repository.findByWorkflowIdForUpdate(workflowId).ifPresent(coordination -> {
             if (coordination.getStatus() == ExecutionCoordinationStatus.CANCELLED
                     || coordination.getStatus() == ExecutionCoordinationStatus.COMPLETED
@@ -556,6 +607,9 @@ public class ExecutionCoordinationService {
             coordination.setUpdatedAt(now);
             coordination.setLeaseExpiresAt(null);
             repository.save(coordination);
+            if (outboxSpec != null && isOutboxWriteEnabled()) {
+                outboxWriter.enqueue(outboxSpec);
+            }
             log.info("Marked workflow {} as PAUSED (checkpoint={}) in coordination record",
                     workflowId, lastCompletedOrder);
         });
@@ -666,6 +720,18 @@ public class ExecutionCoordinationService {
             c.setUpdatedAt(now);
             c.setLeaseExpiresAt(null);
             WorkflowExecutionCoordination saved = repository.save(c);
+            if (isOutboxWriteEnabled()) {
+                Long gen = saved.getGeneration();
+                outboxWriter.enqueue(ExecutionOutboxSpec.forWorkflowCompleted(
+                        WorkflowCompletedEvent.builder()
+                                .workflowId(workflowId)
+                                .workflowName(saved.getWorkflowName())
+                                .success(false)
+                                .generation(gen)
+                                .eventId("wf:" + workflowId + ":gen:" + gen + ":workflow-completed")
+                                .build()
+                ));
+            }
             return new RecoveryResult(RecoveryOutcome.FAILED_EXCEEDED_ATTEMPTS, saved);
         }
 

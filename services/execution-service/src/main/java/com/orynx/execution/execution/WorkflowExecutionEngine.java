@@ -11,6 +11,7 @@ import com.orynx.execution.kafka.ExecutionEventProducer;
 import com.orynx.execution.observability.ExecutionKafkaTracePropagator;
 import com.orynx.execution.observability.ExecutionMetrics;
 import com.orynx.execution.observability.ExecutionObservabilitySanitizer;
+import com.orynx.execution.outbox.ExecutionOutboxSpec;
 import com.orynx.execution.workflow.event.WorkflowExecutionRequestEvent;
 import com.orynx.execution.workflow.event.dto.TaskExecutionRequest;
 import io.opentelemetry.api.GlobalOpenTelemetry;
@@ -212,12 +213,30 @@ public class WorkflowExecutionEngine {
                     );
 
                     if (!checkFenced(workflowId, generation, instanceId)) {
+                        WorkflowCompletedEvent failCompletedEvent = WorkflowCompletedEvent.builder()
+                                .workflowId(workflowId)
+                                .workflowName(workflowName)
+                                .success(false)
+                                .generation(generation)
+                                .eventId("wf:" + workflowId + ":gen:" + generation + ":workflow-completed")
+                                .build();
+                        boolean enqueuedViaOutbox = false;
                         try {
                             if (coordinationService != null) {
-                                if (generation != null && instanceId != null) {
-                                    coordinationService.markCompleted(workflowId, generation, instanceId, false);
+                                if (coordinationService.isOutboxWriteEnabled()) {
+                                    ExecutionOutboxSpec spec = ExecutionOutboxSpec.forWorkflowCompleted(failCompletedEvent);
+                                    if (generation != null && instanceId != null) {
+                                        coordinationService.markCompleted(workflowId, generation, instanceId, false, spec);
+                                    } else {
+                                        coordinationService.markCompleted(workflowId, false, spec);
+                                    }
+                                    enqueuedViaOutbox = true;
                                 } else {
-                                    coordinationService.markCompleted(workflowId, false);
+                                    if (generation != null && instanceId != null) {
+                                        coordinationService.markCompleted(workflowId, generation, instanceId, false);
+                                    } else {
+                                        coordinationService.markCompleted(workflowId, false);
+                                    }
                                 }
                             }
                         } catch (StaleWorkerExecutionException e) {
@@ -225,15 +244,9 @@ public class WorkflowExecutionEngine {
                             return;
                         }
 
-                        executionEventProducer.publishWorkflowCompleted(
-                                WorkflowCompletedEvent.builder()
-                                        .workflowId(workflowId)
-                                        .workflowName(workflowName)
-                                        .success(false)
-                                        .generation(generation)
-                                        .eventId("wf:" + workflowId + ":gen:" + generation + ":workflow-completed")
-                                        .build()
-                        );
+                        if (!enqueuedViaOutbox) {
+                            executionEventProducer.publishWorkflowCompleted(failCompletedEvent);
+                        }
                         if (executionMetrics != null) {
                             executionMetrics.recordExecutionDuration(false, System.currentTimeMillis() - startMs);
                         }
@@ -261,12 +274,30 @@ public class WorkflowExecutionEngine {
             return;
         }
 
+        WorkflowCompletedEvent successCompletedEvent = WorkflowCompletedEvent.builder()
+                .workflowId(workflowId)
+                .workflowName(workflowName)
+                .success(true)
+                .generation(generation)
+                .eventId("wf:" + workflowId + ":gen:" + generation + ":workflow-completed")
+                .build();
+        boolean successEnqueuedViaOutbox = false;
         try {
             if (coordinationService != null) {
-                if (generation != null && instanceId != null) {
-                    coordinationService.markCompleted(workflowId, generation, instanceId, true);
+                if (coordinationService.isOutboxWriteEnabled()) {
+                    ExecutionOutboxSpec spec = ExecutionOutboxSpec.forWorkflowCompleted(successCompletedEvent);
+                    if (generation != null && instanceId != null) {
+                        coordinationService.markCompleted(workflowId, generation, instanceId, true, spec);
+                    } else {
+                        coordinationService.markCompleted(workflowId, true, spec);
+                    }
+                    successEnqueuedViaOutbox = true;
                 } else {
-                    coordinationService.markCompleted(workflowId, true);
+                    if (generation != null && instanceId != null) {
+                        coordinationService.markCompleted(workflowId, generation, instanceId, true);
+                    } else {
+                        coordinationService.markCompleted(workflowId, true);
+                    }
                 }
             }
         } catch (StaleWorkerExecutionException e) {
@@ -274,15 +305,9 @@ public class WorkflowExecutionEngine {
             return;
         }
 
-        executionEventProducer.publishWorkflowCompleted(
-                WorkflowCompletedEvent.builder()
-                        .workflowId(workflowId)
-                        .workflowName(workflowName)
-                        .success(true)
-                        .generation(generation)
-                        .eventId("wf:" + workflowId + ":gen:" + generation + ":workflow-completed")
-                        .build()
-        );
+        if (!successEnqueuedViaOutbox) {
+            executionEventProducer.publishWorkflowCompleted(successCompletedEvent);
+        }
 
         if (executionMetrics != null) {
             executionMetrics.recordExecutionDuration(true, System.currentTimeMillis() - startMs);
@@ -345,12 +370,31 @@ public class WorkflowExecutionEngine {
     private void handlePause(WorkflowExecutionRequestEvent event, Integer lastCompletedExecutionOrder, Long generation, String instanceId) {
         Long workflowId = event.getWorkflowId();
         log.warn("Workflow {} is paused. Stopping execution.", event.getWorkflowName());
+        WorkflowExecutionPausedEvent pausedEvent = WorkflowExecutionPausedEvent.builder()
+                .workflowId(workflowId)
+                .workflowName(event.getWorkflowName())
+                .lastCompletedExecutionOrder(lastCompletedExecutionOrder)
+                .generation(generation)
+                .eventId("wf:" + workflowId + ":gen:" + generation + ":workflow-paused:" +
+                        (lastCompletedExecutionOrder != null ? lastCompletedExecutionOrder : 0))
+                .build();
+        boolean enqueuedViaOutbox = false;
         if (coordinationService != null) {
             try {
-                if (generation != null && instanceId != null) {
-                    coordinationService.markPaused(workflowId, generation, instanceId, lastCompletedExecutionOrder);
+                if (coordinationService.isOutboxWriteEnabled()) {
+                    ExecutionOutboxSpec spec = ExecutionOutboxSpec.forWorkflowExecutionPaused(pausedEvent);
+                    if (generation != null && instanceId != null) {
+                        coordinationService.markPaused(workflowId, generation, instanceId, lastCompletedExecutionOrder, spec);
+                    } else {
+                        coordinationService.markPaused(workflowId, lastCompletedExecutionOrder, spec);
+                    }
+                    enqueuedViaOutbox = true;
                 } else {
-                    coordinationService.markPaused(workflowId, lastCompletedExecutionOrder);
+                    if (generation != null && instanceId != null) {
+                        coordinationService.markPaused(workflowId, generation, instanceId, lastCompletedExecutionOrder);
+                    } else {
+                        coordinationService.markPaused(workflowId, lastCompletedExecutionOrder);
+                    }
                 }
             } catch (StaleWorkerExecutionException e) {
                 log.warn("Fenced worker attempted to record pause for workflow {}: {}", workflowId, e.getMessage());
@@ -361,15 +405,8 @@ public class WorkflowExecutionEngine {
         if (activeExecutionTracker != null) {
             activeExecutionTracker.clearPause(workflowId);
         }
-        executionEventProducer.publishWorkflowExecutionPaused(
-                WorkflowExecutionPausedEvent.builder()
-                        .workflowId(workflowId)
-                        .workflowName(event.getWorkflowName())
-                        .lastCompletedExecutionOrder(lastCompletedExecutionOrder)
-                        .generation(generation)
-                        .eventId("wf:" + workflowId + ":gen:" + generation + ":workflow-paused:" +
-                                (lastCompletedExecutionOrder != null ? lastCompletedExecutionOrder : 0))
-                        .build()
-        );
+        if (!enqueuedViaOutbox) {
+            executionEventProducer.publishWorkflowExecutionPaused(pausedEvent);
+        }
     }
 }

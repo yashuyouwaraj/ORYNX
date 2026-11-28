@@ -1,12 +1,19 @@
 package com.orynx.execution.outbox;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.orynx.execution.checkpoint.TaskCheckpointService;
+import com.orynx.execution.checkpoint.TaskCheckpointStatus;
+import com.orynx.execution.checkpoint.WorkflowTaskCheckpointRepository;
+import com.orynx.execution.coordination.ExecutionCoordinationService;
 import com.orynx.execution.coordination.ExecutionCoordinationStatus;
+import com.orynx.execution.coordination.StaleWorkerExecutionException;
 import com.orynx.execution.coordination.WorkflowExecutionCoordination;
 import com.orynx.execution.coordination.WorkflowExecutionCoordinationRepository;
 import com.orynx.execution.event.dto.TaskCompletedEvent;
 import com.orynx.execution.event.dto.TaskStartedEvent;
 import com.orynx.execution.event.dto.WorkflowCompletedEvent;
+import com.orynx.execution.event.dto.WorkflowExecutionPausedEvent;
+import com.orynx.execution.recovery.ExecutionRecoveryScanner;
 import com.orynx.execution.observability.ExecutionKafkaTracePropagator;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.apache.kafka.clients.producer.ProducerRecord;
@@ -131,6 +138,18 @@ class Step33bExecutionOutboxPostgreSqlTest {
 
     @Autowired
     private WorkflowExecutionCoordinationRepository coordinationRepository;
+
+    @Autowired
+    private TaskCheckpointService taskCheckpointService;
+
+    @Autowired
+    private WorkflowTaskCheckpointRepository checkpointRepository;
+
+    @Autowired
+    private ExecutionCoordinationService coordinationService;
+
+    @Autowired
+    private ExecutionRecoveryScanner recoveryScanner;
 
     @Autowired
     private TransactionTemplate transactionTemplate;
@@ -397,6 +416,139 @@ class Step33bExecutionOutboxPostgreSqlTest {
                 .isEqualTo("exec-900");
         assertThat(ExecutionKafkaTracePropagator.getHeader(captor.getValue().headers(), ExecutionKafkaTracePropagator.HEADER_EVENT_ID))
                 .isEqualTo("ev-pg-900");
+    }
+
+    @Test
+    void p3_checkpointServiceCoCommitsTaskEventsAndSuppressesNoOpRegressionOutboxWrites() {
+        long wfId = 1001L;
+        seedCoordination(wfId);
+
+        boolean started = taskCheckpointService.markTaskRunning(
+                wfId, "t1", "Task 1", "HTTP", 1, null, 1L, "worker-1", 1,
+                ExecutionOutboxSpec.forTaskStarted(TaskStartedEvent.builder()
+                        .workflowId(wfId).workflowName("wf-1001").taskKey("t1").taskName("Task 1")
+                        .generation(1L).eventId("wf:1001:gen:1:task-started:t1").build())
+        );
+        assertThat(started).isTrue();
+
+        boolean completed = taskCheckpointService.markTaskTerminal(
+                wfId, "t1", "Task 1", "HTTP", 1, null,
+                TaskCheckpointStatus.COMPLETED, 1L, "worker-1", 1, "{\"ok\":true}", null, null,
+                ExecutionOutboxSpec.forTaskCompleted(TaskCompletedEvent.builder()
+                        .workflowId(wfId).workflowName("wf-1001").taskKey("t1").taskName("Task 1")
+                        .success(true).generation(1L).eventId("wf:1001:gen:1:task-completed:t1").build())
+        );
+        assertThat(completed).isTrue();
+
+        // Suppressed regression (COMPLETED -> FAILED) must return false and enqueue ZERO outbox rows
+        boolean regressed = taskCheckpointService.markTaskTerminal(
+                wfId, "t1", "Task 1", "HTTP", 1, null,
+                TaskCheckpointStatus.FAILED, 1L, "worker-1", 2, null, "late timeout", null,
+                ExecutionOutboxSpec.forTaskCompleted(TaskCompletedEvent.builder()
+                        .workflowId(wfId).workflowName("wf-1001").taskKey("t1").taskName("Task 1")
+                        .success(false).generation(1L).eventId("wf:1001:gen:1:task-failed-noop:t1").build())
+        );
+        assertThat(regressed).isFalse();
+
+        // Duplicate start on already COMPLETED task must return false and enqueue ZERO outbox rows
+        boolean dupStart = taskCheckpointService.markTaskRunning(
+                wfId, "t1", "Task 1", "HTTP", 1, null, 1L, "worker-1", 2,
+                ExecutionOutboxSpec.forTaskStarted(TaskStartedEvent.builder()
+                        .workflowId(wfId).taskKey("t1").generation(1L).eventId("wf:1001:gen:1:task-started-dup:t1").build())
+        );
+        assertThat(dupStart).isFalse();
+
+        List<ExecutionOutboxEvent> rows = outboxRepository.findByAggregateIdOrderByAggregateSequenceAsc("1001");
+        assertThat(rows).hasSize(2);
+        assertThat(rows).extracting(ExecutionOutboxEvent::getTopic).containsExactly("task-started", "task-completed");
+        assertThat(rows).extracting(ExecutionOutboxEvent::getAggregateSequence).containsExactly(1L, 2L);
+        assertThat(checkpointRepository.findByWorkflowIdAndTaskKey(wfId, "t1").orElseThrow().getStatus())
+                .isEqualTo(TaskCheckpointStatus.COMPLETED);
+        verify(kafkaTemplate, never()).send(any(ProducerRecord.class));
+        verify(kafkaTemplate, never()).send(anyString(), anyString(), any());
+    }
+
+    @Test
+    void p3_coordinationServiceCoCommitsCompletionAndPauseWhileFencedWorkerWritesNothing() {
+        long wfId = 1002L;
+        seedCoordination(wfId);
+
+        // Stale/fenced worker cannot markCompleted and must NOT enqueue any outbox row
+        assertThatThrownBy(() -> coordinationService.markCompleted(
+                wfId, 1L, "wrong-worker", true,
+                ExecutionOutboxSpec.forWorkflowCompleted(WorkflowCompletedEvent.builder()
+                        .workflowId(wfId).workflowName("wf-1002").success(true).generation(1L)
+                        .eventId("wf:1002:gen:1:fenced").build())
+        )).isInstanceOf(StaleWorkerExecutionException.class);
+        assertThat(outboxRepository.findByAggregateIdOrderByAggregateSequenceAsc("1002")).isEmpty();
+
+        // Authorized worker marks PAUSED atomically with outbox event
+        coordinationService.markPaused(
+                wfId, 1L, "worker-1", 2,
+                ExecutionOutboxSpec.forWorkflowExecutionPaused(WorkflowExecutionPausedEvent.builder()
+                        .workflowId(wfId).workflowName("wf-1002").lastCompletedExecutionOrder(2)
+                        .generation(1L).eventId("wf:1002:gen:1:workflow-paused").build())
+        );
+
+        assertThat(coordinationRepository.findById(wfId).orElseThrow().getStatus())
+                .isEqualTo(ExecutionCoordinationStatus.PAUSED);
+        List<ExecutionOutboxEvent> rows = outboxRepository.findByAggregateIdOrderByAggregateSequenceAsc("1002");
+        assertThat(rows).hasSize(1);
+        assertThat(rows.get(0).getTopic()).isEqualTo("workflow-execution-paused");
+    }
+
+    @Test
+    void p3_recoveryScannerAtomicallyEnqueuesFailureForExceededAttemptsAndMissingPayload() {
+        // Case 1: Exceeded max recovery attempts
+        long wfExceeded = 1003L;
+        Instant expired = Instant.now().minusSeconds(120);
+        WorkflowExecutionCoordination c1 = coordinationRepository.saveAndFlush(WorkflowExecutionCoordination.builder()
+                .workflowId(wfExceeded)
+                .workflowName("wf-exceeded")
+                .status(ExecutionCoordinationStatus.RUNNING)
+                .instanceId("dead-worker")
+                .acquiredAt(expired)
+                .updatedAt(expired)
+                .leaseExpiresAt(expired)
+                .generation(2L)
+                .recoveryAttempts(10)
+                .build());
+
+        recoveryScanner.recoverExecution(c1);
+
+        assertThat(coordinationRepository.findById(wfExceeded).orElseThrow().getStatus())
+                .isEqualTo(ExecutionCoordinationStatus.FAILED);
+        List<ExecutionOutboxEvent> exceededRows = outboxRepository.findByAggregateIdOrderByAggregateSequenceAsc("1003");
+        assertThat(exceededRows).hasSize(1);
+        assertThat(exceededRows.get(0).getTopic()).isEqualTo("workflow-completed");
+        assertThat(exceededRows.get(0).getPayloadJson()).contains("\"success\":false");
+
+        // Case 2: Reclaimed with missing payload -> atomic markCompleted(false, spec)
+        long wfNoPayload = 1004L;
+        WorkflowExecutionCoordination c2 = coordinationRepository.saveAndFlush(WorkflowExecutionCoordination.builder()
+                .workflowId(wfNoPayload)
+                .workflowName("wf-nopayload")
+                .status(ExecutionCoordinationStatus.RUNNING)
+                .instanceId("dead-worker")
+                .acquiredAt(expired)
+                .updatedAt(expired)
+                .leaseExpiresAt(expired)
+                .generation(1L)
+                .recoveryAttempts(0)
+                .payloadJson(null)
+                .build());
+
+        recoveryScanner.recoverExecution(c2);
+
+        assertThat(coordinationRepository.findById(wfNoPayload).orElseThrow().getStatus())
+                .isEqualTo(ExecutionCoordinationStatus.FAILED);
+        List<ExecutionOutboxEvent> noPayloadRows = outboxRepository.findByAggregateIdOrderByAggregateSequenceAsc("1004");
+        assertThat(noPayloadRows).hasSize(1);
+        assertThat(noPayloadRows.get(0).getTopic()).isEqualTo("workflow-completed");
+        assertThat(noPayloadRows.get(0).getPayloadJson()).contains("\"success\":false");
+
+        // Zero direct Kafka sends in both recovery paths!
+        verify(kafkaTemplate, never()).send(anyString(), anyString(), any());
     }
 
     private void seedCoordination(long workflowId) {
