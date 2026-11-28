@@ -7,11 +7,11 @@ import org.apache.kafka.clients.admin.AdminClient;
 import org.apache.kafka.clients.admin.AdminClientConfig;
 import org.apache.kafka.clients.admin.NewTopic;
 import org.apache.kafka.clients.admin.TopicDescription;
+import org.springframework.beans.BeansException;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.SmartInitializingSingleton;
+import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -21,6 +21,7 @@ import org.springframework.kafka.core.KafkaAdmin;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -58,32 +59,39 @@ public class ExecutionKafkaTopologyConfig {
             TOPIC_WORKFLOW_RESUMED
     );
 
+    /**
+     * Configures KafkaAdmin timeouts/fail-fast AND attaches ExecutionConsumerRebalanceListener
+     * to ConcurrentKafkaListenerContainerFactory during bean initialization — guaranteed to run
+     * BEFORE KafkaAdmin.afterSingletonsInstantiated() and KafkaListenerAnnotationBeanPostProcessor
+     * create listener containers (AUD35-001).
+     */
     @Bean
-    public SmartInitializingSingleton executionRebalanceListenerRegistrar(
-            ObjectProvider<ConcurrentKafkaListenerContainerFactory<?, ?>> factoryProvider,
-            ExecutionConsumerRebalanceListener rebalanceListener
+    public static BeanPostProcessor executionKafkaTopologyBeanPostProcessor(
+            ObjectProvider<ExecutionKafkaTopicProperties> propsProvider,
+            ObjectProvider<ExecutionConsumerRebalanceListener> rebalanceListenerProvider
     ) {
-        return () -> {
-            ConcurrentKafkaListenerContainerFactory<?, ?> factory = factoryProvider.getIfAvailable();
-            if (factory != null && factory.getContainerProperties().getConsumerRebalanceListener() == null) {
-                factory.getContainerProperties().setConsumerRebalanceListener(rebalanceListener);
-                log.info("Registered ExecutionConsumerRebalanceListener on Kafka listener container factory");
-            }
-        };
-    }
-
-    @Bean
-    public SmartInitializingSingleton executionKafkaAdminConfigurer(
-            ObjectProvider<KafkaAdmin> kafkaAdminProvider,
-            ExecutionKafkaTopicProperties props
-    ) {
-        return () -> {
-            KafkaAdmin admin = kafkaAdminProvider.getIfAvailable();
-            if (admin != null) {
-                int timeoutSec = (int) Math.max(1L, props.getTopics().getVerifyTimeoutMs() / 1000L);
-                admin.setOperationTimeout(timeoutSec);
-                admin.setCloseTimeout(timeoutSec);
-                admin.setFatalIfBrokerNotAvailable(props.getTopics().isFailFast());
+        return new BeanPostProcessor() {
+            @Override
+            public Object postProcessAfterInitialization(Object bean, String beanName) throws BeansException {
+                if (bean instanceof KafkaAdmin admin) {
+                    ExecutionKafkaTopicProperties props = propsProvider.getIfAvailable();
+                    if (props != null) {
+                        int timeoutSec = (int) Math.max(1L, props.getTopics().getVerifyTimeoutMs() / 1000L);
+                        admin.setOperationTimeout(timeoutSec);
+                        admin.setCloseTimeout(timeoutSec);
+                        admin.setFatalIfBrokerNotAvailable(props.getTopics().isFailFast());
+                        log.info("Configured KafkaAdmin (operationTimeout={}s, failFast={})",
+                                timeoutSec, props.getTopics().isFailFast());
+                    }
+                } else if (bean instanceof ConcurrentKafkaListenerContainerFactory<?, ?> factory) {
+                    ExecutionConsumerRebalanceListener rebalanceListener = rebalanceListenerProvider.getIfAvailable();
+                    if (rebalanceListener != null
+                            && factory.getContainerProperties().getConsumerRebalanceListener() == null) {
+                        factory.getContainerProperties().setConsumerRebalanceListener(rebalanceListener);
+                        log.info("Registered ExecutionConsumerRebalanceListener on Kafka listener container factory '{}'", beanName);
+                    }
+                }
+                return bean;
             }
         };
     }
@@ -149,30 +157,43 @@ public class ExecutionKafkaTopologyConfig {
         adminProps.put(AdminClientConfig.REQUEST_TIMEOUT_MS_CONFIG, (int) timeoutMs);
         adminProps.put(AdminClientConfig.DEFAULT_API_TIMEOUT_MS_CONFIG, (int) timeoutMs);
         adminProps.put(AdminClientConfig.RETRIES_CONFIG, 0);
+        Set<String> requiredTopics = new LinkedHashSet<>(EXECUTION_TOPICS);
+        requiredTopics.addAll(CONTROL_TOPICS);
         try (AdminClient admin = AdminClient.create(adminProps)) {
             Map<String, TopicDescription> descriptions = admin
-                    .describeTopics(Set.of(TOPIC_WORKFLOW_EXECUTION))
+                    .describeTopics(requiredTopics)
                     .allTopicNames()
                     .get(timeoutMs, TimeUnit.MILLISECONDS);
-            TopicDescription execTopic = descriptions.get(TOPIC_WORKFLOW_EXECUTION);
-            if (execTopic == null) {
-                handleFailure("Required Kafka topic '" + TOPIC_WORKFLOW_EXECUTION + "' was not found after provisioning",
-                        props, metrics, null);
-                return;
+            for (String required : requiredTopics) {
+                if (descriptions.get(required) == null) {
+                    handleFailure("Required Kafka topic '" + required + "' was not found after provisioning",
+                            props, metrics, null);
+                    return;
+                }
             }
-            int actualPartitions = execTopic.partitions().size();
+            int execPartitions = descriptions.get(TOPIC_WORKFLOW_EXECUTION).partitions().size();
             int configuredConcurrency = props.getConsumer().getConcurrency();
-            if (actualPartitions < configuredConcurrency) {
+            if (execPartitions < configuredConcurrency) {
                 log.warn("Kafka topic '{}' has {} partition(s), which is less than configured listener concurrency ({}). "
                                 + "Excess consumer threads will remain idle until partitions are increased.",
-                        TOPIC_WORKFLOW_EXECUTION, actualPartitions, configuredConcurrency);
+                        TOPIC_WORKFLOW_EXECUTION, execPartitions, configuredConcurrency);
                 if (metrics != null) {
                     metrics.recordKafkaTopologyWarning("concurrency_exceeds_partitions");
                 }
-            } else {
-                log.info("Verified Kafka execution topology: topic='{}', partitions={}, listenerConcurrency={}, groupId='{}'",
-                        TOPIC_WORKFLOW_EXECUTION, actualPartitions, configuredConcurrency, props.getConsumer().getGroupId());
             }
+            int controlConcurrency = props.getConsumer().getControlConcurrency();
+            for (String ctrlTopic : CONTROL_TOPICS) {
+                int ctrlPartitions = descriptions.get(ctrlTopic).partitions().size();
+                if (ctrlPartitions < controlConcurrency) {
+                    log.warn("Kafka control topic '{}' has {} partition(s), which is less than configured control concurrency ({}).",
+                            ctrlTopic, ctrlPartitions, controlConcurrency);
+                    if (metrics != null) {
+                        metrics.recordKafkaTopologyWarning("concurrency_exceeds_partitions");
+                    }
+                }
+            }
+            log.info("Verified Kafka execution topology: verifiedTopics={}, workflowExecutionPartitions={}, listenerConcurrency={}, controlConcurrency={}, groupId='{}'",
+                    requiredTopics.size(), execPartitions, configuredConcurrency, controlConcurrency, props.getConsumer().getGroupId());
         } catch (InterruptedException ie) {
             Thread.currentThread().interrupt();
             handleFailure("Interrupted while verifying Kafka execution topology", props, metrics, ie);

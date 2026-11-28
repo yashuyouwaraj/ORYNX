@@ -39,6 +39,14 @@ public class ExecutionConsumerRebalanceListener implements ConsumerAwareRebalanc
     ) {
         this.instanceIdentity = instanceIdentity;
         this.executionMetrics = executionMetrics;
+        // AUD35-002: Pre-register consumed topic gauges at 0 so ExecutionNoPartitionsAssigned fires
+        // even when a newly started instance is starved and receives an empty assignment.
+        if (executionMetrics != null) {
+            executionMetrics.updateAssignedPartitions(ExecutionKafkaTopologyConfig.TOPIC_WORKFLOW_EXECUTION, 0);
+            for (String ctrlTopic : ExecutionKafkaTopologyConfig.CONTROL_TOPICS) {
+                executionMetrics.updateAssignedPartitions(ctrlTopic, 0);
+            }
+        }
     }
 
     @Override
