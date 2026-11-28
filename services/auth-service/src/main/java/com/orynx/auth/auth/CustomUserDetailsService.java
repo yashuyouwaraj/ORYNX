@@ -20,11 +20,16 @@ public class CustomUserDetailsService implements UserDetailsService {
     public UserDetails loadUserByUsername(String email) throws UsernameNotFoundException {
         User user = userRepository.findByEmail(email).orElseThrow(()->new UsernameNotFoundException("User Not found"));
 
+        String role = (user.getRole() != null && !user.getRole().isBlank()) ? user.getRole().trim() : "USER";
         return new org.springframework.security.core.userdetails.User(
                 user.getEmail(),
                 user.getPassword(),
+                user.isEnabled(),
+                true,
+                true,
+                true,
                 List.of(
-                        new SimpleGrantedAuthority("ROLE_"+user.getRole())
+                        new SimpleGrantedAuthority("ROLE_" + role)
                 )
         );
     }
