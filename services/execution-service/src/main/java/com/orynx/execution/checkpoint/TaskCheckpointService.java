@@ -3,6 +3,8 @@ package com.orynx.execution.checkpoint;
 import com.orynx.execution.coordination.StaleWorkerExecutionException;
 import com.orynx.execution.observability.ExecutionMetrics;
 import com.orynx.execution.observability.ExecutionObservabilitySanitizer;
+import com.orynx.execution.outbox.ExecutionOutboxSpec;
+import com.orynx.execution.outbox.ExecutionOutboxWriter;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -45,6 +47,13 @@ public class TaskCheckpointService {
 
     @Autowired(required = false)
     private ExecutionMetrics executionMetrics;
+
+    @Autowired(required = false)
+    private ExecutionOutboxWriter outboxWriter;
+
+    public boolean isOutboxWriteEnabled() {
+        return outboxWriter != null && outboxWriter.isWriteEnabled();
+    }
 
     @Transactional(readOnly = true)
     public Map<String, WorkflowTaskCheckpoint> loadCheckpointsByTaskKey(Long workflowId) {
@@ -94,11 +103,32 @@ public class TaskCheckpointService {
             String workerId,
             int attempt
     ) {
+        return markTaskRunning(workflowId, taskKey, taskName, taskType, executionOrder,
+                dependsOnJson, generation, workerId, attempt, null);
+    }
+
+    public boolean markTaskRunning(
+            Long workflowId,
+            String taskKey,
+            String taskName,
+            String taskType,
+            Integer executionOrder,
+            String dependsOnJson,
+            Long generation,
+            String workerId,
+            int attempt,
+            ExecutionOutboxSpec outboxSpec
+    ) {
         long startNs = System.nanoTime();
         try {
-            return executeWithInsertRaceRetry(workflowId, taskKey, () ->
-                    doMarkTaskRunning(workflowId, taskKey, taskName, taskType, executionOrder,
-                            dependsOnJson, generation, workerId, attempt));
+            return executeWithInsertRaceRetry(workflowId, taskKey, () -> {
+                boolean transitioned = doMarkTaskRunning(workflowId, taskKey, taskName, taskType, executionOrder,
+                        dependsOnJson, generation, workerId, attempt);
+                if (transitioned && outboxSpec != null && isOutboxWriteEnabled()) {
+                    outboxWriter.enqueue(outboxSpec);
+                }
+                return transitioned;
+            });
         } finally {
             recordLatency(startNs);
         }
@@ -212,24 +242,47 @@ public class TaskCheckpointService {
             String errorMessage,
             TaskSkipReason skipReason
     ) {
+        markTaskTerminal(workflowId, taskKey, taskName, taskType, executionOrder, dependsOnJson,
+                terminalStatus, generation, workerId, attempts, outputJson, errorMessage, skipReason, null);
+    }
+
+    public boolean markTaskTerminal(
+            Long workflowId,
+            String taskKey,
+            String taskName,
+            String taskType,
+            Integer executionOrder,
+            String dependsOnJson,
+            TaskCheckpointStatus terminalStatus,
+            Long generation,
+            String workerId,
+            int attempts,
+            String outputJson,
+            String errorMessage,
+            TaskSkipReason skipReason,
+            ExecutionOutboxSpec outboxSpec
+    ) {
         long startNs = System.nanoTime();
         try {
             String boundedOutput = enforceOutputBound(outputJson);
             TaskSkipReason effectiveSkipReason = (terminalStatus == TaskCheckpointStatus.SKIPPED)
                     ? (skipReason != null ? skipReason : TaskSkipReason.DEPENDENCY_FAILED)
                     : null;
-            executeWithInsertRaceRetry(workflowId, taskKey, () -> {
-                doMarkTaskTerminal(workflowId, taskKey, taskName, taskType, executionOrder,
+            return Boolean.TRUE.equals(executeWithInsertRaceRetry(workflowId, taskKey, () -> {
+                boolean mutated = doMarkTaskTerminal(workflowId, taskKey, taskName, taskType, executionOrder,
                         dependsOnJson, terminalStatus, generation, workerId, attempts, boundedOutput,
                         errorMessage, effectiveSkipReason);
-                return Boolean.TRUE;
-            });
+                if (mutated && outboxSpec != null && isOutboxWriteEnabled()) {
+                    outboxWriter.enqueue(outboxSpec);
+                }
+                return mutated;
+            }));
         } finally {
             recordLatency(startNs);
         }
     }
 
-    private void doMarkTaskTerminal(
+    private boolean doMarkTaskTerminal(
             Long workflowId,
             String taskKey,
             String taskName,
@@ -262,13 +315,13 @@ public class TaskCheckpointService {
                     && terminalStatus != TaskCheckpointStatus.COMPLETED) {
                 log.warn("Suppressing regression of COMPLETED checkpoint {}/{} to {}",
                         workflowId, taskKey, terminalStatus);
-                return;
+                return false;
             }
             if (existing.getStatus() == TaskCheckpointStatus.SKIPPED
                     && terminalStatus != TaskCheckpointStatus.SKIPPED) {
                 log.warn("Suppressing regression of SKIPPED checkpoint {}/{} to {}",
                         workflowId, taskKey, terminalStatus);
-                return;
+                return false;
             }
             existing.setExecutionGeneration(effectiveGen);
             existing.setWorkerId(workerId);
@@ -287,7 +340,7 @@ public class TaskCheckpointService {
             existing.setCompletedAt(now);
             existing.setUpdatedAt(now);
             repository.save(existing);
-            return;
+            return true;
         }
 
         WorkflowTaskCheckpoint created = WorkflowTaskCheckpoint.builder()
@@ -309,6 +362,7 @@ public class TaskCheckpointService {
                 .updatedAt(now)
                 .build();
         repository.saveAndFlush(created);
+        return true;
     }
 
     /**
