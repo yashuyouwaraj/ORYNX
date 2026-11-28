@@ -122,3 +122,17 @@ Step 33B extends the transactional outbox guarantee symmetrically to `execution-
   1. Deploy Step 33B `orchestrator-service` first (backward-compatible with Step 33A `execution-service`), then Step 33B `execution-service` (Flyway V2 is purely additive).
   2. **Fail-Closed Drain Mode (`ORYNX_EXECUTION_OUTBOX_WRITE_ENABLED=false` + `ORYNX_EXECUTION_OUTBOX_RELAY_ENABLED=true`):** Disabling outbox writes NEVER falls back to direct asynchronous Kafka publishing. Instead, `execution-service` enters fail-closed drain mode: `ExecutionRequestConsumer` does not auto-start (`autoStartup=${orynx.execution.outbox.write-enabled:true}`) and rejects intake without acknowledging offsets, `ExecutionRecoveryScanner` pauses abandoned-execution recovery, and `ExecutionOutboxWriter.enqueue()` throws `ExecutionOutboxDisabledException` inside any attempted state transaction (rolling back both DB state and outbox atomically). This eliminates dual-write event loss and guarantees zero bypass of unresolved/dead-lettered per-workflow outbox barriers while `ExecutionOutboxRelay` drains existing rows to `0`.
   3. To safely roll back Step 33B `execution-service` to Step 33A: switch `execution-service` to fail-closed drain mode (`WRITE_ENABLED=false`, `RELAY_ENABLED=true`), wait until `SELECT COUNT(*) FROM execution_outbox_events WHERE status IN ('PENDING', 'CLAIMED', 'RETRY_WAIT')` reaches `0`, reconcile any `DEAD_LETTERED` rows via `ExecutionOutboxReplayService`, stop Step 33B instances, and deploy Step 33A binaries while retaining the V2 tables.
+
+---
+
+## 10. Admin-Secured Outbox Operations & Audited Replay Control Plane (Step 34)
+
+Both transactional outboxes expose an `ADMIN`-only operational control plane through `gateway-service` (with defense-in-depth JWT signature, expiration, and `ADMIN` role verification at **both** Gateway and downstream services):
+
+| Service | Base Route | Endpoints |
+|---|---|---|
+| `orchestrator-service` | `/api/v1/admin/outbox/orchestrator` | `GET /summary`, `GET /events`, `GET /events/{eventId}/replay-audit`, `POST /events/{eventId}/replay` |
+| `execution-service` | `/api/v1/admin/outbox/execution` | `GET /summary`, `GET /events`, `GET /events/{eventId}/replay-audit`, `POST /events/{eventId}/replay` |
+
+- **Security & Redaction:** Missing/invalid/expired JWTs return `401 Unauthorized`; valid non-`ADMIN` (`USER`) JWTs return `403 Forbidden`. Unverified identity headers (`X-User-Id`, `X-Role`) and caller-supplied `initiatedBy` fields are never trusted; `initiatedBy` is derived exclusively from the cryptographically verified `ADMIN` JWT principal. Raw `payload_json` and `headers_json` are never returned by inspection DTOs, and `lastError` is redacted.
+- **Bounded Inspection & Single-Event Replay:** `GET /events` enforces bounded pagination (`max size = 100`) and optional filters (`status`, `topic`, `aggregateId`, `eventType`). `POST /events/{eventId}/replay` accepts `{ "reason": "..." }` (non-blank, max 512 chars) and delegates atomically to `OutboxReplayService` / `ExecutionOutboxReplayService` (`200 OK`, `400 Bad Request`, `404 Not Found`, `409 Conflict` when event is not `DEAD_LETTERED`). Bulk replay and arbitrary payload/status mutation are intentionally prohibited.

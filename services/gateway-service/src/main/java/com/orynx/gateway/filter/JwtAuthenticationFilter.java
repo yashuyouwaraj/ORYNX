@@ -17,6 +17,7 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
 
     public static final String HEADER_USER_ID = "X-User-Id";
     public static final String HEADER_USER_EMAIL = "X-User-Email";
+    public static final String HEADER_USER_ROLE = "X-Role";
 
     private static final List<String> PUBLIC_PATH_PREFIXES = List.of(
             "/api/v1/auth",
@@ -47,6 +48,7 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
                 .headers(httpHeaders -> {
                     httpHeaders.remove(HEADER_USER_ID);
                     httpHeaders.remove(HEADER_USER_EMAIL);
+                    httpHeaders.remove(HEADER_USER_ROLE);
                 });
 
         // Whitelist public endpoints
@@ -60,6 +62,13 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
         }
 
         Claims claims = outcome.claims();
+
+        // Step 34: Defense-in-depth ADMIN role gate for /api/v1/admin/**
+        String rawPath = GatewayJwtSupport.extractRawPath(request);
+        if (GatewayJwtSupport.isAdminPath(rawPath) && !GatewayJwtSupport.hasAdminRole(claims)) {
+            return GatewayJwtSupport.handleForbidden(exchange, "ADMIN role is required");
+        }
+
         String userId = claims.get("userId").toString();
         String email = claims.getSubject();
 
