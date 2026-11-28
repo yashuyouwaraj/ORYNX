@@ -2,8 +2,10 @@ package com.orynx.gateway.filter;
 
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.ExpiredJwtException;
+import io.jsonwebtoken.Jws;
 import io.jsonwebtoken.JwtException;
 import io.jsonwebtoken.Jwts;
+import io.jsonwebtoken.SignatureAlgorithm;
 import io.jsonwebtoken.security.Keys;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.io.buffer.DataBuffer;
@@ -113,11 +115,28 @@ final class GatewayJwtSupport {
 
         try {
             Key signingKey = Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
-            Claims claims = Jwts.parserBuilder()
+            Jws<Claims> jws = Jwts.parserBuilder()
                     .setSigningKey(signingKey)
                     .build()
-                    .parseClaimsJws(token)
-                    .getBody();
+                    .parseClaimsJws(token);
+
+            String alg = jws.getHeader() != null ? jws.getHeader().getAlgorithm() : null;
+            if (!SignatureAlgorithm.HS256.getValue().equals(alg)) {
+                log.warn("Rejected JWT with unsupported algorithm '{}' on {}", alg, path);
+                return ValidationOutcome.unauthorized("Invalid JWT token signature or format");
+            }
+
+            Claims claims = jws.getBody();
+            String iss = claims.getIssuer();
+            if (iss != null && !"orynx-auth".equals(iss)) {
+                log.warn("Rejected JWT with invalid issuer on {}", path);
+                return ValidationOutcome.unauthorized("Invalid JWT issuer");
+            }
+            String aud = claims.getAudience();
+            if (aud != null && !"orynx-platform".equals(aud)) {
+                log.warn("Rejected JWT with invalid audience on {}", path);
+                return ValidationOutcome.unauthorized("Invalid JWT audience");
+            }
 
             if (claims.get("userId") == null) {
                 log.warn("JWT token missing userId claim for request to {}", path);

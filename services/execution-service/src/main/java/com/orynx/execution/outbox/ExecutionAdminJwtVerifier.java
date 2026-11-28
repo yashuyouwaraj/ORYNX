@@ -1,8 +1,12 @@
 package com.orynx.execution.outbox;
 
 import io.jsonwebtoken.Claims;
+import io.jsonwebtoken.IncorrectClaimException;
+import io.jsonwebtoken.Jws;
 import io.jsonwebtoken.JwtException;
 import io.jsonwebtoken.Jwts;
+import io.jsonwebtoken.SignatureAlgorithm;
+import io.jsonwebtoken.UnsupportedJwtException;
 import io.jsonwebtoken.security.Keys;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -49,11 +53,21 @@ public class ExecutionAdminJwtVerifier {
         Claims claims;
         try {
             Key key = Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
-            claims = Jwts.parserBuilder()
+            Jws<Claims> jws = Jwts.parserBuilder()
                     .setSigningKey(key)
                     .build()
-                    .parseClaimsJws(token)
-                    .getBody();
+                    .parseClaimsJws(token);
+            String alg = jws.getHeader() != null ? jws.getHeader().getAlgorithm() : null;
+            if (!SignatureAlgorithm.HS256.getValue().equals(alg)) {
+                throw new UnsupportedJwtException("Unsupported JWT signing algorithm: " + alg);
+            }
+            claims = jws.getBody();
+            if (claims.getIssuer() != null && !"orynx-auth".equals(claims.getIssuer())) {
+                throw new IncorrectClaimException(jws.getHeader(), claims, "Invalid JWT issuer");
+            }
+            if (claims.getAudience() != null && !"orynx-platform".equals(claims.getAudience())) {
+                throw new IncorrectClaimException(jws.getHeader(), claims, "Invalid JWT audience");
+            }
         } catch (JwtException | IllegalArgumentException ex) {
             throw new ExecutionOutboxAdminExceptions.UnauthorizedException("Invalid or expired JWT token");
         }

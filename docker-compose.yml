@@ -39,7 +39,7 @@ services:
     networks:
       - orynx-backend
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-orynx} && (tr -d '\\r' < /usr/local/bin/ensure-monitoring-user.sh | sh)"]
+      test: [ "CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-orynx} && (tr -d '\\r' < /usr/local/bin/ensure-monitoring-user.sh | sh)" ]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -50,7 +50,7 @@ services:
     restart: unless-stopped
     mem_limit: ${REDIS_MEM_LIMIT:-256m}
     cpus: ${REDIS_CPU_LIMIT:-0.5}
-    command: ["redis-server", "--appendonly", "yes"]
+    command: [ "redis-server", "--appendonly", "yes" ]
     volumes:
       - orynx_redis_data:/data
     expose:
@@ -58,7 +58,7 @@ services:
     networks:
       - orynx-backend
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: [ "CMD", "redis-cli", "ping" ]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -91,7 +91,7 @@ services:
     networks:
       - orynx-backend
     healthcheck:
-      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1"]
+      test: [ "CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1" ]
       interval: 15s
       timeout: 10s
       retries: 8
@@ -123,6 +123,17 @@ services:
       SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
       JWT_EXPIRATION: ${JWT_EXPIRATION:-3600000}
+      ORYNX_AUTH_BOOTSTRAP_ENABLED: ${ORYNX_AUTH_BOOTSTRAP_ENABLED:-false}
+      ORYNX_AUTH_BOOTSTRAP_EMAIL: ${ORYNX_AUTH_BOOTSTRAP_EMAIL:-}
+      ORYNX_AUTH_BOOTSTRAP_PASSWORD: ${ORYNX_AUTH_BOOTSTRAP_PASSWORD:-}
+      ORYNX_AUTH_ABUSE_ENABLED: ${ORYNX_AUTH_ABUSE_ENABLED:-true}
+      ORYNX_AUTH_ABUSE_MAX_FAILED_ATTEMPTS: ${ORYNX_AUTH_ABUSE_MAX_FAILED_ATTEMPTS:-5}
+      ORYNX_AUTH_ABUSE_BASE_LOCKOUT_SECONDS: ${ORYNX_AUTH_ABUSE_BASE_LOCKOUT_SECONDS:-60}
+      ORYNX_AUTH_ABUSE_MAX_LOCKOUT_SECONDS: ${ORYNX_AUTH_ABUSE_MAX_LOCKOUT_SECONDS:-900}
+      ORYNX_AUTH_PASSWORD_MIN_LENGTH: ${ORYNX_AUTH_PASSWORD_MIN_LENGTH:-12}
+      ORYNX_AUTH_JWT_ISSUER: ${ORYNX_AUTH_JWT_ISSUER:-orynx-auth}
+      ORYNX_AUTH_JWT_AUDIENCE: ${ORYNX_AUTH_JWT_AUDIENCE:-orynx-platform}
+      ORYNX_AUTH_JWT_REQUIRE_ISSUER_AUDIENCE: ${ORYNX_AUTH_JWT_REQUIRE_ISSUER_AUDIENCE:-false}
       SPRING_PROFILES_ACTIVE: docker
       ORYNX_OBSERVABILITY_METRICS_ENABLED: "true"
       ORYNX_OBSERVABILITY_METRICS_PORT: "9100"
@@ -155,7 +166,7 @@ services:
       - orynx-backend
       - orynx-monitoring
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/actuator/health/readiness"]
+      test: [ "CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/actuator/health/readiness" ]
       interval: 20s
       timeout: 5s
       retries: 5
@@ -200,7 +211,7 @@ services:
       - orynx-backend
       - orynx-monitoring
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8083/actuator/health/readiness"]
+      test: [ "CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8083/actuator/health/readiness" ]
       interval: 20s
       timeout: 5s
       retries: 5
@@ -287,7 +298,7 @@ services:
       - orynx-backend
       - orynx-monitoring
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8082/actuator/health/readiness"]
+      test: [ "CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8082/actuator/health/readiness" ]
       interval: 20s
       timeout: 5s
       retries: 5
@@ -386,7 +397,7 @@ services:
       - orynx-backend
       - orynx-monitoring
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8084/actuator/health/readiness"]
+      test: [ "CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8084/actuator/health/readiness" ]
       interval: 20s
       timeout: 5s
       retries: 5
@@ -446,7 +457,7 @@ services:
       - orynx-backend
       - orynx-monitoring
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/actuator/health/readiness"]
+      test: [ "CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/actuator/health/readiness" ]
       interval: 20s
       timeout: 5s
       retries: 5
@@ -471,7 +482,7 @@ services:
     networks:
       - orynx-edge
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/"]
+      test: [ "CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/" ]
       interval: 20s
       timeout: 5s
       retries: 5
@@ -479,11 +490,11 @@ services:
 
   tempo:
     image: grafana/tempo:2.6.1
-    profiles: ["observability"]
+    profiles: [ "observability" ]
     restart: unless-stopped
     mem_limit: ${TEMPO_MEM_LIMIT:-512m}
     cpus: ${TEMPO_CPU_LIMIT:-1.0}
-    command: ["-config.file=/etc/tempo.yaml"]
+    command: [ "-config.file=/etc/tempo.yaml" ]
     volumes:
       - ./monitoring/tempo/tempo.yaml:/etc/tempo.yaml:ro
       - orynx_tempo_data:/var/tempo
@@ -496,7 +507,7 @@ services:
     networks:
       - orynx-monitoring
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3200/ready"]
+      test: [ "CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3200/ready" ]
       interval: 15s
       timeout: 5s
       retries: 5
@@ -504,11 +515,11 @@ services:
 
   loki:
     image: grafana/loki:3.2.1
-    profiles: ["observability"]
+    profiles: [ "observability" ]
     restart: unless-stopped
     mem_limit: ${LOKI_MEM_LIMIT:-384m}
     cpus: ${LOKI_CPU_LIMIT:-0.5}
-    command: ["-config.file=/etc/loki/local-config.yaml"]
+    command: [ "-config.file=/etc/loki/local-config.yaml" ]
     volumes:
       - ./monitoring/loki/loki-config.yaml:/etc/loki/local-config.yaml:ro
       - orynx_loki_data:/loki
@@ -519,7 +530,7 @@ services:
     networks:
       - orynx-monitoring
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3100/ready"]
+      test: [ "CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3100/ready" ]
       interval: 15s
       timeout: 5s
       retries: 5
@@ -530,11 +541,11 @@ services:
       context: ./monitoring/otel
       dockerfile: Dockerfile
     image: orynx-otel-collector:0.114.0
-    profiles: ["observability"]
+    profiles: [ "observability" ]
     restart: unless-stopped
     mem_limit: ${OTEL_COLLECTOR_MEM_LIMIT:-384m}
     cpus: ${OTEL_COLLECTOR_CPU_LIMIT:-0.5}
-    command: ["--config=/etc/otelcol-contrib/config.yaml"]
+    command: [ "--config=/etc/otelcol-contrib/config.yaml" ]
     depends_on:
       tempo:
         condition: service_healthy
@@ -550,7 +561,7 @@ services:
     networks:
       - orynx-monitoring
     healthcheck:
-      test: ["CMD", "/bin/busybox", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:13133/"]
+      test: [ "CMD", "/bin/busybox", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:13133/" ]
       interval: 15s
       timeout: 5s
       retries: 5
@@ -558,7 +569,7 @@ services:
 
   postgres-exporter:
     image: prometheuscommunity/postgres-exporter:v0.16.0
-    profiles: ["observability"]
+    profiles: [ "observability" ]
     restart: on-failure:2
     mem_limit: ${EXPORTER_MEM_LIMIT:-128m}
     cpus: ${EXPORTER_CPU_LIMIT:-0.25}
@@ -585,7 +596,7 @@ services:
       - orynx-backend
       - orynx-monitoring
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9187/metrics"]
+      test: [ "CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9187/metrics" ]
       interval: 15s
       timeout: 5s
       retries: 5
@@ -593,7 +604,7 @@ services:
 
   redis-exporter:
     image: oliver006/redis_exporter:v1.66.0-alpine
-    profiles: ["observability"]
+    profiles: [ "observability" ]
     restart: unless-stopped
     mem_limit: ${EXPORTER_MEM_LIMIT:-128m}
     cpus: ${EXPORTER_CPU_LIMIT:-0.25}
@@ -608,7 +619,7 @@ services:
       - orynx-backend
       - orynx-monitoring
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9121/health"]
+      test: [ "CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9121/health" ]
       interval: 15s
       timeout: 5s
       retries: 5
@@ -616,21 +627,21 @@ services:
 
   kafka-exporter:
     image: danielqsj/kafka-exporter:v1.8.0
-    profiles: ["observability"]
+    profiles: [ "observability" ]
     restart: unless-stopped
     mem_limit: ${EXPORTER_MEM_LIMIT:-128m}
     cpus: ${EXPORTER_CPU_LIMIT:-0.25}
     depends_on:
       kafka:
         condition: service_healthy
-    command: ["--kafka.server=kafka:9092"]
+    command: [ "--kafka.server=kafka:9092" ]
     expose:
       - "9308"
     networks:
       - orynx-backend
       - orynx-monitoring
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9308/metrics"]
+      test: [ "CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9308/metrics" ]
       interval: 15s
       timeout: 5s
       retries: 5
@@ -638,7 +649,7 @@ services:
 
   alertmanager:
     image: prom/alertmanager:v0.27.0
-    profiles: ["observability"]
+    profiles: [ "observability" ]
     restart: unless-stopped
     mem_limit: ${ALERTMANAGER_MEM_LIMIT:-128m}
     cpus: ${ALERTMANAGER_CPU_LIMIT:-0.25}
@@ -659,7 +670,7 @@ services:
     networks:
       - orynx-monitoring
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9093/-/healthy"]
+      test: [ "CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9093/-/healthy" ]
       interval: 15s
       timeout: 5s
       retries: 5
@@ -667,7 +678,7 @@ services:
 
   prometheus:
     image: prom/prometheus:v2.55.1
-    profiles: ["observability"]
+    profiles: [ "observability" ]
     restart: unless-stopped
     mem_limit: ${PROMETHEUS_MEM_LIMIT:-512m}
     cpus: ${PROMETHEUS_CPU_LIMIT:-1.0}
@@ -688,7 +699,7 @@ services:
     networks:
       - orynx-monitoring
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9090/-/healthy"]
+      test: [ "CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9090/-/healthy" ]
       interval: 15s
       timeout: 5s
       retries: 5
@@ -696,7 +707,7 @@ services:
 
   grafana:
     image: grafana/grafana:11.3.1
-    profiles: ["observability"]
+    profiles: [ "observability" ]
     restart: on-failure:2
     mem_limit: ${GRAFANA_MEM_LIMIT:-256m}
     cpus: ${GRAFANA_CPU_LIMIT:-0.5}
@@ -733,7 +744,7 @@ services:
     networks:
       - orynx-monitoring
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/api/health"]
+      test: [ "CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/api/health" ]
       interval: 15s
       timeout: 5s
       retries: 5
