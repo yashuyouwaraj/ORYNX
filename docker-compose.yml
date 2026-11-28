@@ -397,6 +397,8 @@ services:
         condition: service_healthy
       planning-service:
         condition: service_healthy
+      execution-service:
+        condition: service_healthy
     environment:
       AUTH_SERVICE_URL: http://auth-service:8081
       ORCHESTRATOR_SERVICE_URL: http://orchestrator-service:8082
