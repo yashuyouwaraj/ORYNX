@@ -1,0 +1,110 @@
+﻿<#
+.SYNOPSIS
+    OrynX Environment Configuration Validator (Step 37).
+.DESCRIPTION
+    Validates .env or .env.example without ever printing secret values or modifying the file.
+.EXAMPLE
+    .\scripts\ops\validate-env.ps1 -File .env.example -Template
+#>
+param(
+    [string]$File = ".env",
+    [switch]$Template,
+    [switch]$ObservabilityProfile
+)
+
+$ErrorActionPreference = "Stop"
+
+if (-not (Test-Path -LiteralPath $File)) {
+    Write-Error "[ERROR] Environment file not found: $File"
+    exit 1
+}
+
+$vars = @{}
+foreach ($rawLine in Get-Content -LiteralPath $File) {
+    $line = $rawLine.TrimEnd("`r")
+    if ([string]::IsNullOrWhiteSpace($line) -or $line.TrimStart().StartsWith("#")) { continue }
+    $idx = $line.IndexOf("=")
+    if ($idx -gt 0) {
+        $k = $line.Substring(0, $idx).Trim()
+        $v = $line.Substring($idx + 1)
+        $vars[$k] = $v
+    }
+}
+
+$errors = 0
+$warnings = 0
+
+function Fail([string]$msg) { Write-Output "[FAIL] $msg"; $script:errors++ }
+function Warn([string]$msg) { Write-Output "[WARN] $msg"; $script:warnings++ }
+function Pass([string]$msg) { Write-Output "[PASS] $msg" }
+
+$required = @(
+    "POSTGRES_DB",
+    "POSTGRES_USER",
+    "POSTGRES_PASSWORD",
+    "SPRING_DATASOURCE_USERNAME",
+    "SPRING_DATASOURCE_PASSWORD",
+    "JWT_SECRET",
+    "NVIDIA_API_KEY"
+)
+
+foreach ($k in $required) {
+    $val = if ($vars.ContainsKey($k)) { $vars[$k] } else { "" }
+    if ([string]::IsNullOrWhiteSpace($val)) {
+        Fail "Missing required variable: $k"
+    } elseif ((-not $Template) -and $val.StartsWith("replace_with_")) {
+        Fail "Placeholder value still set for $k (must be replaced before runtime)"
+    } else {
+        Pass "Required variable present: $k"
+    }
+}
+
+$jwt = if ($vars.ContainsKey("JWT_SECRET")) { $vars["JWT_SECRET"] } else { "" }
+if (-not [string]::IsNullOrEmpty($jwt)) {
+    $jwtBytes = [System.Text.Encoding]::UTF8.GetByteCount($jwt)
+    if ($jwtBytes -lt 32) {
+        Fail "JWT_SECRET must be at least 32 UTF-8 bytes for HS256 (current: $jwtBytes bytes)"
+    } else {
+        Pass "JWT_SECRET satisfies >= 32-byte minimum length"
+    }
+}
+
+if ($vars.ContainsKey("POSTGRES_PASSWORD") -and $vars.ContainsKey("SPRING_DATASOURCE_PASSWORD")) {
+    if ($vars["POSTGRES_PASSWORD"] -ne $vars["SPRING_DATASOURCE_PASSWORD"]) {
+        Warn "POSTGRES_PASSWORD and SPRING_DATASOURCE_PASSWORD differ (verify intentional separate DB roles)"
+    } else {
+        Pass "POSTGRES_PASSWORD and SPRING_DATASOURCE_PASSWORD are consistent"
+    }
+}
+
+$bootEnabled = if ($vars.ContainsKey("ORYNX_AUTH_BOOTSTRAP_ENABLED")) { $vars["ORYNX_AUTH_BOOTSTRAP_ENABLED"].Trim().ToLowerInvariant() } else { "false" }
+if ($bootEnabled -eq "true") {
+    Warn "ORYNX_AUTH_BOOTSTRAP_ENABLED=true — disable after initial ADMIN provisioning"
+    $bootEmail = if ($vars.ContainsKey("ORYNX_AUTH_BOOTSTRAP_EMAIL")) { $vars["ORYNX_AUTH_BOOTSTRAP_EMAIL"].Trim() } else { "" }
+    $bootPass = if ($vars.ContainsKey("ORYNX_AUTH_BOOTSTRAP_PASSWORD")) { $vars["ORYNX_AUTH_BOOTSTRAP_PASSWORD"] } else { "" }
+    if ([string]::IsNullOrWhiteSpace($bootEmail) -or ($bootEmail -notmatch "^[^@\s]+@[^@\s]+\.[^@\s]+$")) {
+        Fail "ORYNX_AUTH_BOOTSTRAP_ENABLED=true requires a valid ORYNX_AUTH_BOOTSTRAP_EMAIL"
+    }
+    if ([string]::IsNullOrEmpty($bootPass) -or $bootPass.Length -lt 12) {
+        Fail "ORYNX_AUTH_BOOTSTRAP_ENABLED=true requires ORYNX_AUTH_BOOTSTRAP_PASSWORD >= 12 characters"
+    }
+} else {
+    Pass "ORYNX_AUTH_BOOTSTRAP_ENABLED is safely disabled"
+}
+
+if ($ObservabilityProfile) {
+    foreach ($k in @("GRAFANA_ADMIN_PASSWORD", "POSTGRES_MONITOR_PASSWORD")) {
+        $val = if ($vars.ContainsKey($k)) { $vars[$k] } else { "" }
+        if ([string]::IsNullOrWhiteSpace($val)) {
+            Fail "Observability profile requires $k"
+        } elseif ((-not $Template) -and $val.StartsWith("replace_with_")) {
+            Fail "Placeholder value still set for observability variable $k"
+        } else {
+            Pass "Observability variable present: $k"
+        }
+    }
+}
+
+Write-Output "=== Validation Summary ($File): errors=$errors warnings=$warnings ==="
+if ($errors -gt 0) { exit 1 }
+exit 0
