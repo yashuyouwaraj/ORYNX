@@ -127,6 +127,10 @@ final class GatewayJwtSupport {
             }
 
             Claims claims = jws.getBody();
+            if (claims.getExpiration() == null) {
+                log.warn("Rejected JWT missing required expiration claim on {}", path);
+                return ValidationOutcome.unauthorized("Token missing required expiration claim");
+            }
             String iss = claims.getIssuer();
             if (iss != null && !"orynx-auth".equals(iss)) {
                 log.warn("Rejected JWT with invalid issuer on {}", path);

@@ -11,6 +11,7 @@ import com.orynx.auth.user.dto.RegisterRequest;
 import com.orynx.auth.user.event.UserRegisteredEvent;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
@@ -88,7 +89,15 @@ public class UserService {
                 .enabled(true)
                 .build();
 
-        User savedUser = userRepository.save(user);
+        User savedUser;
+        try {
+            savedUser = userRepository.saveAndFlush(user);
+        } catch (DataIntegrityViolationException ex) {
+            if (metrics != null) {
+                metrics.recordRegistration("duplicate");
+            }
+            throw new AuthSecurityExceptions.DuplicateEmailException();
+        }
 
         UserRegisteredEvent event = UserRegisteredEvent.builder()
                 .userId(savedUser.getId())

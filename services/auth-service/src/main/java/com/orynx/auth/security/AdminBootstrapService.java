@@ -6,6 +6,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -32,6 +33,7 @@ import java.util.regex.Pattern;
 public class AdminBootstrapService implements ApplicationRunner {
 
     private static final Pattern BASIC_EMAIL = Pattern.compile("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$");
+    private static final long ADMIN_ROLE_ADVISORY_LOCK_KEY = 360001L;
 
     private final AuthSecurityProperties properties;
     private final UserRepository userRepository;
@@ -39,6 +41,18 @@ public class AdminBootstrapService implements ApplicationRunner {
     private final PasswordEncoder passwordEncoder;
     private final PasswordPolicyValidator passwordPolicyValidator;
     private final AuthSecurityMetrics metrics;
+    private final JdbcTemplate jdbcTemplate;
+
+    public AdminBootstrapService(
+            AuthSecurityProperties properties,
+            UserRepository userRepository,
+            AuthRoleAuditRepository roleAuditRepository,
+            PasswordEncoder passwordEncoder,
+            PasswordPolicyValidator passwordPolicyValidator,
+            AuthSecurityMetrics metrics
+    ) {
+        this(properties, userRepository, roleAuditRepository, passwordEncoder, passwordPolicyValidator, metrics, null);
+    }
 
     @Autowired
     public AdminBootstrapService(
@@ -47,7 +61,8 @@ public class AdminBootstrapService implements ApplicationRunner {
             AuthRoleAuditRepository roleAuditRepository,
             PasswordEncoder passwordEncoder,
             PasswordPolicyValidator passwordPolicyValidator,
-            @Autowired(required = false) AuthSecurityMetrics metrics
+            @Autowired(required = false) AuthSecurityMetrics metrics,
+            @Autowired(required = false) JdbcTemplate jdbcTemplate
     ) {
         this.properties = properties;
         this.userRepository = userRepository;
@@ -55,6 +70,7 @@ public class AdminBootstrapService implements ApplicationRunner {
         this.passwordEncoder = passwordEncoder;
         this.passwordPolicyValidator = passwordPolicyValidator;
         this.metrics = metrics;
+        this.jdbcTemplate = jdbcTemplate;
     }
 
     @Override
@@ -85,6 +101,11 @@ public class AdminBootstrapService implements ApplicationRunner {
                     "ADMIN bootstrap enabled but 'orynx.auth.bootstrap.password' violates password policy: " + ex.getMessage(),
                     ex
             );
+        }
+
+        // Serialize concurrent multi-instance startup bootstrap so second replica observes committed ADMIN idempotently
+        if (jdbcTemplate != null) {
+            jdbcTemplate.queryForObject("SELECT pg_advisory_xact_lock(?)", Object.class, ADMIN_ROLE_ADVISORY_LOCK_KEY);
         }
 
         Optional<User> existingOpt = userRepository.findByEmail(normalizedEmail);

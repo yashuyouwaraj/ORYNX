@@ -2,7 +2,9 @@ package com.orynx.auth.common.exception;
 
 import com.orynx.auth.common.response.ApiResponse;
 import com.orynx.auth.security.AuthSecurityExceptions;
+import com.orynx.auth.security.AuthSecurityMetrics;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -14,6 +16,9 @@ import org.springframework.web.servlet.resource.NoResourceFoundException;
 @RestControllerAdvice
 @Slf4j
 public class GlobalExceptionHandler {
+
+    @Autowired(required = false)
+    private AuthSecurityMetrics metrics;
 
     @ExceptionHandler(AuthSecurityExceptions.InvalidCredentialsException.class)
     @ResponseStatus(HttpStatus.UNAUTHORIZED)
@@ -66,6 +71,9 @@ public class GlobalExceptionHandler {
     @ExceptionHandler({AuthSecurityExceptions.ForbiddenOperationException.class, AccessDeniedException.class})
     @ResponseStatus(HttpStatus.FORBIDDEN)
     public ApiResponse<String> handleForbidden(Exception ex) {
+        if (metrics != null) {
+            metrics.recordAuthorizationFailure("forbidden");
+        }
         String message = ex instanceof AccessDeniedException ? "Access denied" : ex.getMessage();
         return ApiResponse.<String>builder()
                 .success(false)

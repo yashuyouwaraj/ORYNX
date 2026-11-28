@@ -121,6 +121,9 @@ public class JwtService {
         }
 
         Claims claims = jws.getBody();
+        if (claims.getExpiration() == null) {
+            throw new MissingClaimException(jws.getHeader(), claims, "Missing required JWT expiration claim");
+        }
         String expectedIss = jwtCfg.getIssuer();
         String actualIss = claims.getIssuer();
         if (expectedIss != null && !expectedIss.isBlank()) {

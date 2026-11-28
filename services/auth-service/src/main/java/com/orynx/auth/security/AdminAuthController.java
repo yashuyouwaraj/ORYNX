@@ -13,6 +13,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.transaction.annotation.Transactional;
@@ -33,9 +34,14 @@ import java.util.Map;
 @Slf4j
 public class AdminAuthController {
 
+    private static final long ADMIN_ROLE_ADVISORY_LOCK_KEY = 360001L;
+
     private final UserRepository userRepository;
     private final AuthRoleAuditRepository roleAuditRepository;
     private final TokenRevocationService tokenRevocationService;
+
+    @Autowired(required = false)
+    private JdbcTemplate jdbcTemplate;
 
     @Autowired(required = false)
     private AuthSecurityMetrics metrics;
@@ -51,6 +57,11 @@ public class AdminAuthController {
         String normalizedRole = request.getRole().trim().toUpperCase(Locale.ROOT);
         if (!"USER".equals(normalizedRole) && !"ADMIN".equals(normalizedRole)) {
             throw new IllegalArgumentException("Role must be USER or ADMIN");
+        }
+
+        // Serialize concurrent ADMIN role transitions across instances to prevent last-ADMIN race
+        if (jdbcTemplate != null) {
+            jdbcTemplate.queryForObject("SELECT pg_advisory_xact_lock(?)", Object.class, ADMIN_ROLE_ADVISORY_LOCK_KEY);
         }
 
         User target = userRepository.findById(userId)

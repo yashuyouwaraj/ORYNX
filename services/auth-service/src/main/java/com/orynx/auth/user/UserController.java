@@ -61,16 +61,21 @@ public class UserController {
     public ApiResponse<String> logout(
             @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorizationHeader
     ) {
-        if (authorizationHeader != null && authorizationHeader.startsWith("Bearer ")) {
-            String token = authorizationHeader.substring(7).trim();
-            Claims claims = jwtService.parseAndValidateClaims(token);
-            String jti = claims.getId();
-            Long userId = JwtService.extractUserIdFromClaims(claims);
-            Date exp = claims.getExpiration();
-            Instant expiresAt = exp != null ? exp.toInstant() : Instant.now().plusSeconds(3600);
-            if (jti != null && !jti.isBlank()) {
-                tokenRevocationService.revokeSingleToken(jti, userId, expiresAt, "USER_LOGOUT");
-            }
+        if (authorizationHeader == null || !authorizationHeader.startsWith("Bearer ")) {
+            throw new IllegalArgumentException("Missing Bearer token for logout");
+        }
+        String token = authorizationHeader.substring(7).trim();
+        Claims claims = jwtService.parseAndValidateClaims(token);
+        String jti = claims.getId();
+        Long userId = JwtService.extractUserIdFromClaims(claims);
+        Date exp = claims.getExpiration();
+        Instant expiresAt = exp != null ? exp.toInstant() : Instant.now().plusSeconds(3600);
+        if (jti != null && !jti.isBlank()) {
+            tokenRevocationService.revokeSingleToken(jti, userId, expiresAt, "USER_LOGOUT");
+        } else if (userId != null) {
+            tokenRevocationService.revokeAllUserTokens(userId, "user:" + userId, "USER_LOGOUT_NO_JTI");
+        } else {
+            throw new IllegalArgumentException("Token missing jti and userId cannot be revoked");
         }
         return ApiResponse.<String>builder()
                 .success(true)

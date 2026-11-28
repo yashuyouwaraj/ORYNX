@@ -74,7 +74,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             Date iatDate = claims.getIssuedAt();
             Instant issuedAt = iatDate != null ? iatDate.toInstant() : null;
 
-            if (tokenRevocationService != null && tokenRevocationService.isTokenRevoked(jti, userId, issuedAt)) {
+            if (tokenRevocationService != null && tokenRevocationService.isTokenRevoked(jti, userId, email, issuedAt)) {
                 if (metrics != null) {
                     metrics.recordAuthorizationFailure("revoked_token");
                 }
