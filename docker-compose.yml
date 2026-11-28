@@ -367,7 +367,7 @@ services:
       OTEL_METRICS_EXPORTER: none
       OTEL_LOGS_EXPORTER: ${OTEL_LOGS_EXPORTER:-otlp}
       OTEL_INSTRUMENTATION_LOGBACK_APPENDER_EXPERIMENTAL_CAPTURE_MDC_ATTRIBUTES: correlationId,requestId,workflowId,executionId,eventId,workerId,attemptNumber,errorCategory
-      OTEL_RESOURCE_ATTRIBUTES: deployment.environment=${ORYNX_ENVIRONMENT:-docker}
+      OTEL_RESOURCE_ATTRIBUTES: deployment.environment=${ORYNX_ENVIRONMENT:-docker},service.instance.id=${ORYNX_EXECUTION_INSTANCE_ID:-execution-service-1}
       OTEL_BSP_SCHEDULE_DELAY: ${OTEL_BSP_SCHEDULE_DELAY:-2000}
       OTEL_BSP_MAX_QUEUE_SIZE: ${OTEL_BSP_MAX_QUEUE_SIZE:-2048}
       OTEL_BSP_EXPORT_TIMEOUT: ${OTEL_BSP_EXPORT_TIMEOUT:-5000}
