@@ -41,12 +41,15 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.kafka.config.ConcurrentKafkaListenerContainerFactory;
+import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
 import org.springframework.kafka.core.DefaultKafkaConsumerFactory;
 import org.springframework.kafka.core.KafkaAdmin;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.listener.AcknowledgingMessageListener;
 import org.springframework.kafka.listener.ConcurrentMessageListenerContainer;
 import org.springframework.kafka.listener.ContainerProperties;
+import org.springframework.kafka.listener.MessageListenerContainer;
 import org.springframework.kafka.support.Acknowledgment;
 import org.springframework.kafka.support.serializer.JsonDeserializer;
 import org.springframework.kafka.test.EmbeddedKafkaBroker;
@@ -186,6 +189,18 @@ class Step35MultiInstanceExecutionKafkaPostgreSqlTest {
     private ExecutionOutboxRepository outboxRepository;
 
     @Autowired
+    private ExecutionOutboxStore outboxStore;
+
+    @Autowired
+    private ConcurrentKafkaListenerContainerFactory<?, ?> productionContainerFactory;
+
+    @Autowired
+    private KafkaListenerEndpointRegistry listenerEndpointRegistry;
+
+    @Autowired
+    private ExecutionConsumerRebalanceListener productionRebalanceListener;
+
+    @Autowired
     private WorkflowExecutionEngine workflowExecutionEngine;
 
     @Autowired
@@ -207,7 +222,20 @@ class Step35MultiInstanceExecutionKafkaPostgreSqlTest {
 
     @Test
     void multiInstance_partitionDistribution_distributedExecution_duplicateSafety_rebalance_and_recovery() throws Exception {
-        // Verify declarative topology verifier succeeds against EmbeddedKafka
+        // AUD35-001: Verify production BeanPostProcessor wired ExecutionConsumerRebalanceListener onto
+        // Spring Boot's ConcurrentKafkaListenerContainerFactory AND real @KafkaListener containers!
+        assertThat(productionContainerFactory.getContainerProperties().getConsumerRebalanceListener())
+                .isSameAs(productionRebalanceListener);
+        assertThat(listenerEndpointRegistry.getListenerContainers()).isNotEmpty();
+        for (MessageListenerContainer mlc : listenerEndpointRegistry.getListenerContainers()) {
+            assertThat(mlc.getContainerProperties().getConsumerRebalanceListener())
+                    .as("Production @KafkaListener container %s must have ExecutionConsumerRebalanceListener", mlc.getListenerId())
+                    .isSameAs(productionRebalanceListener);
+            // Stop default single-context listener so only the two explicit test instances (instA & instB) compete
+            mlc.stop();
+        }
+
+        // Verify declarative topology verifier checks all 8 core topics against EmbeddedKafka (AUD35-003)
         SimpleMeterRegistry verifierRegistry = new SimpleMeterRegistry();
         ExecutionMetrics verifierMetrics = new ExecutionMetrics(verifierRegistry);
         ExecutionKafkaTopologyConfig.verifyTopology(kafkaAdmin, topicProperties, verifierMetrics);
@@ -371,6 +399,46 @@ class Step35MultiInstanceExecutionKafkaPostgreSqlTest {
                     ExecutionCoordinationService.RecoveryOutcome.RECLAIMED,
                     ExecutionCoordinationService.RecoveryOutcome.INELIGIBLE
             );
+
+            // G. AUD35-004: Multi-instance concurrent ExecutionOutboxRelay competition on PostgreSQL SKIP LOCKED
+            //    publishing to real EmbeddedKafka with distinct instance relay IDs
+            ExecutionOutboxProperties relayProps = new ExecutionOutboxProperties();
+            relayProps.setRelayEnabled(true);
+            ExecutionOutboxRelay relayA = new ExecutionOutboxRelay(
+                    outboxStore, kafkaTemplate, relayProps, objectMapper, null,
+                    java.time.Clock.systemUTC(), "relay:exec-instance-A");
+            ExecutionOutboxRelay relayB = new ExecutionOutboxRelay(
+                    outboxStore, kafkaTemplate, relayProps, objectMapper, null,
+                    java.time.Clock.systemUTC(), "relay:exec-instance-B");
+
+            ExecutorService relayPool = Executors.newFixedThreadPool(2);
+            CountDownLatch relayGate = new CountDownLatch(1);
+            Callable<Integer> drainA = () -> {
+                relayGate.await(5, TimeUnit.SECONDS);
+                int total = 0;
+                for (int i = 0; i < 10; i++) {
+                    total += relayA.pollAndDispatch();
+                }
+                return total;
+            };
+            Callable<Integer> drainB = () -> {
+                relayGate.await(5, TimeUnit.SECONDS);
+                int total = 0;
+                for (int i = 0; i < 10; i++) {
+                    total += relayB.pollAndDispatch();
+                }
+                return total;
+            };
+            Future<Integer> ra = relayPool.submit(drainA);
+            Future<Integer> rb = relayPool.submit(drainB);
+            relayGate.countDown();
+            int publishedByBoth = ra.get(15, TimeUnit.SECONDS) + rb.get(15, TimeUnit.SECONDS);
+            relayPool.shutdownNow();
+
+            long totalOutboxRows = outboxRepository.count();
+            long publishedOutboxRows = outboxRepository.countByStatus(ExecutionOutboxStatus.PUBLISHED);
+            assertThat(publishedByBoth).isGreaterThan(0);
+            assertThat(publishedOutboxRows).isEqualTo(totalOutboxRows);
         } finally {
             instA.shutdown();
             instB.shutdown();
