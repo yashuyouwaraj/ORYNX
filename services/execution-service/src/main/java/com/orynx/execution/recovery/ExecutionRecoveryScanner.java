@@ -6,12 +6,14 @@ import com.orynx.execution.coordination.WorkflowExecutionCoordination;
 import com.orynx.execution.event.dto.WorkflowCompletedEvent;
 import com.orynx.execution.execution.WorkflowExecutionDispatcher;
 import com.orynx.execution.kafka.ExecutionEventProducer;
+import com.orynx.execution.observability.ExecutionMetrics;
 import com.orynx.execution.outbox.ExecutionOutboxSpec;
 import com.orynx.execution.worker.ExecutionWorkerProperties;
 import com.orynx.execution.worker.WorkerQueueFullException;
 import com.orynx.execution.workflow.event.WorkflowExecutionRequestEvent;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -30,6 +32,9 @@ public class ExecutionRecoveryScanner {
     private final ExecutionEventProducer executionEventProducer;
     private final ExecutionWorkerProperties properties;
     private final ObjectMapper objectMapper;
+
+    @Autowired(required = false)
+    private ExecutionMetrics executionMetrics;
 
     @Scheduled(
             fixedDelayString = "${orynx.execution.worker.recovery-interval-seconds:60}000",
@@ -70,6 +75,9 @@ public class ExecutionRecoveryScanner {
         );
 
         if (result.outcome() == ExecutionCoordinationService.RecoveryOutcome.FAILED_EXCEEDED_ATTEMPTS) {
+            if (executionMetrics != null) {
+                executionMetrics.recordRecoveryAttempt("failed_max_attempts");
+            }
             log.error("Workflow {} (id={}) exceeded maximum recovery attempts. Emitting workflow failure event.",
                     workflowName, workflowId);
             if (!coordinationService.isOutboxConfigured()) {
@@ -85,6 +93,9 @@ public class ExecutionRecoveryScanner {
                 );
             }
         } else if (result.outcome() == ExecutionCoordinationService.RecoveryOutcome.RECLAIMED) {
+            if (executionMetrics != null) {
+                executionMetrics.recordRecoveryAttempt("reclaimed");
+            }
             WorkflowExecutionCoordination reclaimed = result.coordination();
             if (reclaimed.getPayloadJson() != null) {
                 try {
@@ -125,6 +136,8 @@ public class ExecutionRecoveryScanner {
                     executionEventProducer.publishWorkflowCompleted(completedEvent);
                 }
             }
+        } else if (executionMetrics != null) {
+            executionMetrics.recordRecoveryAttempt("skipped");
         }
     }
 }

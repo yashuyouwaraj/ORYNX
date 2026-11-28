@@ -2,6 +2,7 @@ package com.orynx.execution.outbox;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.orynx.execution.config.ExecutionInstanceIdentity;
 import com.orynx.execution.event.dto.TaskCompletedEvent;
 import com.orynx.execution.event.dto.TaskStartedEvent;
 import com.orynx.execution.event.dto.WorkflowCompletedEvent;
@@ -61,16 +62,31 @@ public class ExecutionOutboxRelay {
         return t;
     });
 
+    public ExecutionOutboxRelay(
+            ExecutionOutboxStore outboxStore,
+            KafkaTemplate<String, Object> kafkaTemplate,
+            ExecutionOutboxProperties properties,
+            ObjectMapper objectMapper,
+            ExecutionOutboxMetrics outboxMetrics
+    ) {
+        this(outboxStore, kafkaTemplate, properties, objectMapper, outboxMetrics,
+                Clock.systemUTC(), "execution-relay-" + UUID.randomUUID().toString().substring(0, 8));
+    }
+
     @Autowired
     public ExecutionOutboxRelay(
             ExecutionOutboxStore outboxStore,
             KafkaTemplate<String, Object> kafkaTemplate,
             ExecutionOutboxProperties properties,
             ObjectMapper objectMapper,
-            @Autowired(required = false) ExecutionOutboxMetrics outboxMetrics
+            @Autowired(required = false) ExecutionOutboxMetrics outboxMetrics,
+            @Autowired(required = false) ExecutionInstanceIdentity instanceIdentity
     ) {
         this(outboxStore, kafkaTemplate, properties, objectMapper, outboxMetrics,
-                Clock.systemUTC(), "execution-relay-" + UUID.randomUUID().toString().substring(0, 8));
+                Clock.systemUTC(),
+                instanceIdentity != null
+                        ? "relay:" + instanceIdentity.getInstanceId()
+                        : "execution-relay-" + UUID.randomUUID().toString().substring(0, 8));
     }
 
     public ExecutionOutboxRelay(

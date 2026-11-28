@@ -34,7 +34,8 @@ public class WorkflowCancellationConsumer {
 
     @KafkaListener(
             topics = "workflow-cancelled",
-            groupId = "execution-service"
+            groupId = "${orynx.execution.kafka.consumer.group-id:execution-service}",
+            concurrency = "${orynx.execution.kafka.consumer.control-concurrency:1}"
     )
     public void consume(WorkflowCancelledEvent event, Acknowledgment acknowledgment) {
         if (event != null && event.getWorkflowId() != null) {

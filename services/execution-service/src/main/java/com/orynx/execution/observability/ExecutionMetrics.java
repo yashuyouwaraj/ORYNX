@@ -7,6 +7,8 @@ import io.micrometer.core.instrument.Timer;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -30,9 +32,21 @@ public class ExecutionMetrics {
     private final Timer executionFailureDuration;
     private final Timer checkpointDuration;
     private final MeterRegistry registry;
+    private static final Set<String> KNOWN_KAFKA_TOPICS = Set.of(
+            "workflow-execution",
+            "workflow-cancelled",
+            "workflow-paused",
+            "workflow-resumed",
+            "task-started",
+            "task-completed",
+            "workflow-completed",
+            "workflow-execution-paused"
+    );
+
     private final AtomicInteger activeWorkers = new AtomicInteger(0);
     private final AtomicInteger queuedExecutions = new AtomicInteger(0);
     private final AtomicInteger activeDagTasks = new AtomicInteger(0);
+    private final ConcurrentHashMap<String, AtomicInteger> assignedPartitionsByTopic = new ConcurrentHashMap<>();
 
     public ExecutionMetrics(MeterRegistry registry) {
         this.registry = registry;
@@ -224,5 +238,86 @@ public class ExecutionMetrics {
     public void updatePoolStats(int active, int queued) {
         activeWorkers.set(Math.max(0, active));
         queuedExecutions.set(Math.max(0, queued));
+    }
+
+    public void updateAssignedPartitions(String topic, int count) {
+        String boundedTopic = normalizeKafkaTopicTag(topic);
+        AtomicInteger holder = assignedPartitionsByTopic.computeIfAbsent(boundedTopic, t -> {
+            AtomicInteger gaugeVal = new AtomicInteger(0);
+            Gauge.builder("orynx.execution.kafka.assigned.partitions", gaugeVal, AtomicInteger::get)
+                    .tag("topic", t)
+                    .description("Number of Kafka partitions currently assigned to this execution-service instance")
+                    .register(registry);
+            return gaugeVal;
+        });
+        holder.set(Math.max(0, count));
+    }
+
+    public void recordKafkaRebalance(String event) {
+        String safeEvent = switch (event == null ? "" : event.trim().toLowerCase()) {
+            case "assigned", "revoked", "lost" -> event.trim().toLowerCase();
+            default -> "other";
+        };
+        Counter.builder("orynx.execution.kafka.rebalances")
+                .tag("event", safeEvent)
+                .description("Total Kafka consumer group rebalance callbacks observed by this execution-service instance")
+                .register(registry)
+                .increment();
+    }
+
+    public void recordKafkaTopologyWarning(String reason) {
+        String safeReason = switch (reason == null ? "" : reason.trim().toLowerCase()) {
+            case "concurrency_exceeds_partitions", "provisioning_failed" -> reason.trim().toLowerCase();
+            default -> "other";
+        };
+        Counter.builder("orynx.execution.kafka.topology.warnings")
+                .tag("reason", safeReason)
+                .description("Total Kafka execution topology verification warnings or provisioning failures")
+                .register(registry)
+                .increment();
+    }
+
+    public void recordLeaseAcquisition(String outcome) {
+        String safeOutcome = switch (outcome == null ? "" : outcome.trim().toLowerCase()) {
+            case "acquired", "reclaimed", "rejected" -> outcome.trim().toLowerCase();
+            default -> "other";
+        };
+        Counter.builder("orynx.execution.lease.acquisitions")
+                .tag("outcome", safeOutcome)
+                .description("Total execution lease acquisition attempts by bounded outcome")
+                .register(registry)
+                .increment();
+    }
+
+    public void recordLeaseHeartbeat(String outcome) {
+        String safeOutcome = switch (outcome == null ? "" : outcome.trim().toLowerCase()) {
+            case "succeeded", "fenced" -> outcome.trim().toLowerCase();
+            default -> "other";
+        };
+        Counter.builder("orynx.execution.lease.heartbeats")
+                .tag("outcome", safeOutcome)
+                .description("Total execution lease heartbeat attempts by bounded outcome")
+                .register(registry)
+                .increment();
+    }
+
+    public void recordRecoveryAttempt(String outcome) {
+        String safeOutcome = switch (outcome == null ? "" : outcome.trim().toLowerCase()) {
+            case "reclaimed", "failed_max_attempts", "skipped" -> outcome.trim().toLowerCase();
+            default -> "other";
+        };
+        Counter.builder("orynx.execution.recovery.attempts")
+                .tag("outcome", safeOutcome)
+                .description("Total abandoned workflow recovery attempts by bounded outcome")
+                .register(registry)
+                .increment();
+    }
+
+    private String normalizeKafkaTopicTag(String topic) {
+        if (topic == null || topic.isBlank()) {
+            return "other";
+        }
+        String trimmed = topic.trim();
+        return KNOWN_KAFKA_TOPICS.contains(trimmed) ? trimmed : "other";
     }
 }
