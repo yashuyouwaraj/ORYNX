@@ -4,6 +4,8 @@ import com.orynx.orchestrator.workflow.event.WorkflowExecutionEvent;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.util.UUID;
 
@@ -37,23 +39,39 @@ public class WorkflowEventPublisher {
             event.setEventId(UUID.randomUUID().toString());
         }
 
-        messagingTemplate.convertAndSend(
-                "/topic/workflows/" + event.getWorkflowId(),
-                event
-        );
-
         Long ownerUserId = event.getUserId();
         if (ownerUserId == null && workflowRepository != null) {
             ownerUserId = workflowRepository.findById(event.getWorkflowId())
                     .map(Workflow::getUserId)
                     .orElse(null);
         }
-        if (ownerUserId != null) {
-            messagingTemplate.convertAndSendToUser(
-                    String.valueOf(ownerUserId),
-                    "/queue/workflows",
+        final Long resolvedOwnerUserId = ownerUserId;
+        Runnable sendTask = () -> {
+            messagingTemplate.convertAndSend(
+                    "/topic/workflows/" + event.getWorkflowId(),
                     event
             );
+            if (resolvedOwnerUserId != null) {
+                messagingTemplate.convertAndSendToUser(
+                        String.valueOf(resolvedOwnerUserId),
+                        "/queue/workflows",
+                        event
+                );
+            }
+        };
+
+        // Step 33A: Defer ephemeral STOMP notifications until after DB commit so clients
+        // never observe rolled-back workflow states.
+        if (TransactionSynchronizationManager.isSynchronizationActive()
+                && TransactionSynchronizationManager.isActualTransactionActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    sendTask.run();
+                }
+            });
+        } else {
+            sendTask.run();
         }
     }
 }

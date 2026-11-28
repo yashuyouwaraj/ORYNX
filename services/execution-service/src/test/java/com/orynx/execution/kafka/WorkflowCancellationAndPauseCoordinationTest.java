@@ -16,6 +16,7 @@ import org.springframework.kafka.support.Acknowledgment;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class WorkflowCancellationAndPauseCoordinationTest {
@@ -58,14 +59,16 @@ class WorkflowCancellationAndPauseCoordinationTest {
     @Test
     void shouldCoordinateCancellationAcrossStoreTrackerAndRegistryAndAcknowledge() {
         Long workflowId = 20L;
+        when(coordinationService.markCancelledFenced(workflowId, "Pipeline X", 1L)).thenReturn(true);
         WorkflowCancelledEvent event = WorkflowCancelledEvent.builder()
                 .workflowId(workflowId)
                 .workflowName("Pipeline X")
+                .generation(1L)
                 .build();
 
         cancellationConsumer.consume(event, acknowledgment);
 
-        verify(coordinationService).markCancelled(workflowId);
+        verify(coordinationService).markCancelledFenced(workflowId, "Pipeline X", 1L);
         assertThat(cancellationRegistry.isCancelled(workflowId)).isTrue();
         verify(acknowledgment).acknowledge();
     }
@@ -73,14 +76,16 @@ class WorkflowCancellationAndPauseCoordinationTest {
     @Test
     void shouldCoordinatePauseAcrossStoreTrackerAndRegistryAndAcknowledge() {
         Long workflowId = 21L;
+        when(coordinationService.markPausedFenced(workflowId, "Pipeline Y", 1L, null)).thenReturn(true);
         WorkflowPausedEvent event = WorkflowPausedEvent.builder()
                 .workflowId(workflowId)
                 .workflowName("Pipeline Y")
+                .generation(1L)
                 .build();
 
         pauseConsumer.consume(event, acknowledgment);
 
-        verify(coordinationService).markPaused(workflowId, null);
+        verify(coordinationService).markPausedFenced(workflowId, "Pipeline Y", 1L, null);
         assertThat(pauseRegistry.isPaused(workflowId)).isTrue();
         verify(acknowledgment).acknowledge();
     }
@@ -94,6 +99,7 @@ class WorkflowCancellationAndPauseCoordinationTest {
         WorkflowResumedEvent event = WorkflowResumedEvent.builder()
                 .workflowId(workflowId)
                 .workflowName("Pipeline Z")
+                .generation(2L)
                 .build();
 
         resumeConsumer.consumeWorkflowResumed(event, acknowledgment);

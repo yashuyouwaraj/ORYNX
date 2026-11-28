@@ -18,4 +18,6 @@ public class WorkflowResumedEvent {
     private String workflowName;
 
     private String eventId;
+
+    private Long generation;
 }

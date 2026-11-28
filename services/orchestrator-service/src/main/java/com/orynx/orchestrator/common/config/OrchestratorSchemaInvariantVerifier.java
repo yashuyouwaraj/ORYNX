@@ -44,7 +44,8 @@ public class OrchestratorSchemaInvariantVerifier implements ApplicationRunner {
 
         // 1. Identity / default PKs
         for (String table : List.of("workflows", "workflow_tasks", "workflow_task_dependencies",
-                "workflow_executions", "execution_events", "user_secrets")) {
+                "workflow_executions", "execution_events", "user_secrets",
+                "orchestrator_outbox_events", "orchestrator_outbox_replay_audit")) {
             verifyIdentityOrDefault(table, "id", violations);
         }
 
@@ -52,17 +53,30 @@ public class OrchestratorSchemaInvariantVerifier implements ApplicationRunner {
         verifyUniqueConstraint("user_secrets", "uk_user_secrets_user_key", List.of("user_id", "secret_key"), violations);
         verifyUniqueConstraint("workflow_task_dependencies", "uk_wf_task_dep",
                 List.of("workflow_id", "task_key", "depends_on_task_key"), violations);
+        verifyUniqueConstraint("orchestrator_outbox_events", "uk_orch_outbox_event_id",
+                List.of("event_id"), violations);
 
         // 3. Check constraints (token-normalized via pg_get_constraintdef)
         verifyCheckConstraintTokens("workflows", "workflows_status_check",
                 List.of("CREATED", "RUNNING", "PAUSED", "COMPLETED", "FAILED", "CANCELLED"), violations);
         verifyCheckConstraintTokens("workflow_tasks", "workflow_tasks_status_check",
                 List.of("PENDING", "RUNNING", "RETRYING", "COMPLETED", "FAILED", "SKIPPED", "CANCELLED"), violations);
+        verifyCheckConstraintTokens("orchestrator_outbox_events", "chk_orch_outbox_status",
+                List.of("PENDING", "CLAIMED", "RETRY_WAIT", "PUBLISHED", "DEAD_LETTERED"), violations);
+        verifyCheckConstraintExists("orchestrator_outbox_events", "chk_orch_outbox_attempts", violations);
+        verifyCheckConstraintExists("orchestrator_outbox_events", "chk_orch_outbox_replay_count", violations);
+        verifyCheckConstraintExists("orchestrator_outbox_replay_audit", "chk_orch_outbox_replay_seq", violations);
+        verifyCheckConstraintTokens("orchestrator_outbox_replay_audit", "chk_orch_outbox_replay_prev_status",
+                List.of("DEAD_LETTERED"), violations);
+        verifyCheckConstraintTokens("orchestrator_outbox_replay_audit", "chk_orch_outbox_replay_res_status",
+                List.of("PENDING"), violations);
 
         // 4. Foreign keys
         verifyForeignKey("workflows", "depends_on_workflow_id", "workflows", violations);
         verifyForeignKey("workflow_tasks", "workflow_id", "workflows", violations);
         verifyForeignKey("workflow_executions", "workflow_id", "workflows", violations);
+        verifyForeignKeyWithDeleteRule("orchestrator_outbox_replay_audit", "outbox_event_id",
+                "orchestrator_outbox_events", "n", violations);
 
         // 5. Required NOT NULL columns
         for (String col : List.of("user_id", "secret_key", "encrypted_value", "iv", "key_version", "created_at", "updated_at")) {
@@ -70,6 +84,15 @@ public class OrchestratorSchemaInvariantVerifier implements ApplicationRunner {
         }
         for (String col : List.of("workflow_id", "task_key", "depends_on_task_key")) {
             verifyNotNull("workflow_task_dependencies", col, violations);
+        }
+        for (String col : List.of("event_id", "aggregate_type", "aggregate_id", "event_type", "topic",
+                "partition_key", "payload_json", "status", "attempt_count", "max_attempts",
+                "next_attempt_at", "replay_count", "created_at", "updated_at")) {
+            verifyNotNull("orchestrator_outbox_events", col, violations);
+        }
+        for (String col : List.of("event_id", "replay_sequence", "replayed_at",
+                "initiated_by", "reason", "previous_status", "resulting_status")) {
+            verifyNotNull("orchestrator_outbox_replay_audit", col, violations);
         }
 
         // 6. Query-critical indexes (column-normalized via pg_index + pg_attribute)
@@ -81,6 +104,16 @@ public class OrchestratorSchemaInvariantVerifier implements ApplicationRunner {
         verifyIndexColumns("workflow_executions", "idx_workflow_executions_wf_started", List.of("workflow_id", "started_at", "id"), violations);
         verifyIndexColumns("execution_events", "idx_execution_events_wf_ts", List.of("workflow_id", "timestamp", "id"), violations);
         verifyIndexColumns("user_secrets", "idx_user_secrets_user", List.of("user_id"), violations);
+        verifyPartialIndexColumns("orchestrator_outbox_events", "idx_orch_outbox_active_poll",
+                List.of("status", "next_attempt_at", "id"), violations);
+        verifyPartialIndexColumns("orchestrator_outbox_events", "idx_orch_outbox_aggregate_active",
+                List.of("aggregate_id", "id"), violations);
+        verifyPartialIndexColumns("orchestrator_outbox_events", "idx_orch_outbox_published_cleanup",
+                List.of("published_at", "id"), violations);
+        verifyIndexColumns("orchestrator_outbox_replay_audit", "idx_orch_outbox_replay_audit_event",
+                List.of("event_id", "replay_sequence"), violations);
+        verifyIndexColumns("orchestrator_outbox_replay_audit", "idx_orch_outbox_replay_audit_outbox_id",
+                List.of("outbox_event_id"), violations);
 
         if (!violations.isEmpty()) {
             String message = "orchestrator-service PostgreSQL schema invariant verification failed: "
@@ -210,6 +243,72 @@ public class OrchestratorSchemaInvariantVerifier implements ApplicationRunner {
         );
         if (count == null || count == 0) {
             violations.add("Missing foreign key on " + table + "." + column + " -> " + targetTable);
+        }
+    }
+
+    private void verifyCheckConstraintExists(String table, String constraintName, List<String> violations) {
+        Integer count = jdbcTemplate.queryForObject(
+                """
+                SELECT COUNT(*)
+                FROM pg_constraint c
+                JOIN pg_class t ON c.conrelid = t.oid
+                JOIN pg_namespace n ON n.oid = t.relnamespace
+                WHERE n.nspname = 'public'
+                  AND t.relname = ?
+                  AND c.conname = ?
+                  AND c.contype = 'c'
+                """,
+                Integer.class,
+                table, constraintName
+        );
+        if (count == null || count == 0) {
+            violations.add("Missing CHECK constraint " + constraintName + " on " + table);
+        }
+    }
+
+    private void verifyForeignKeyWithDeleteRule(String table, String column, String targetTable,
+                                                String expectedConfDelType, List<String> violations) {
+        List<String> delTypes = jdbcTemplate.query(
+                """
+                SELECT c.confdeltype::text
+                FROM pg_constraint c
+                JOIN pg_class t ON c.conrelid = t.oid
+                JOIN pg_class rt ON c.confrelid = rt.oid
+                JOIN pg_namespace n ON n.oid = t.relnamespace
+                JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = ANY(c.conkey)
+                WHERE n.nspname = 'public'
+                  AND c.contype = 'f'
+                  AND t.relname = ?
+                  AND a.attname = ?
+                  AND rt.relname = ?
+                """,
+                (rs, rowNum) -> rs.getString(1),
+                table, column, targetTable
+        );
+        if (delTypes.isEmpty() || !expectedConfDelType.equals(delTypes.get(0))) {
+            violations.add("Foreign key on " + table + "." + column + " -> " + targetTable
+                    + " expected confdeltype='" + expectedConfDelType + "' but found " + delTypes);
+        }
+    }
+
+    private void verifyPartialIndexColumns(String table, String indexName, List<String> expectedCols, List<String> violations) {
+        verifyIndexColumns(table, indexName, expectedCols, violations);
+        List<String> predicates = jdbcTemplate.query(
+                """
+                SELECT pg_get_expr(ix.indpred, ix.indrelid)
+                FROM pg_class t
+                JOIN pg_namespace n ON n.oid = t.relnamespace
+                JOIN pg_index ix ON t.oid = ix.indrelid
+                JOIN pg_class i ON i.oid = ix.indexrelid
+                WHERE n.nspname = 'public'
+                  AND t.relname = ?
+                  AND i.relname = ?
+                """,
+                (rs, rowNum) -> rs.getString(1),
+                table, indexName
+        );
+        if (predicates.isEmpty() || predicates.get(0) == null || predicates.get(0).isBlank()) {
+            violations.add("Index " + indexName + " on " + table + " must be a partial index with a WHERE predicate");
         }
     }
 

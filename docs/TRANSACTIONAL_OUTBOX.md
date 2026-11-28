@@ -1,0 +1,107 @@
+# OrynX Transactional Outbox & Execution Control-Event Fencing (Step 33A)
+
+## 1. Architecture Overview
+
+Step 33A eliminates uncoordinated PostgreSQL-to-Kafka dual-writes for critical workflow lifecycle commands in `orchestrator-service` and hardens `execution-service` control-event consumers against cross-topic races and duplicate deliveries.
+
+### Outbox-Backed Commands (`orchestrator-service`)
+- `workflow-execution` (`WorkflowExecutionRequestEvent`) — `startWorkflow`, `resumeWorkflow`, `retryWorkflow`
+- `workflow-cancelled` (`WorkflowCancelledEvent`) — `cancelWorkflow`
+- `workflow-paused` (`WorkflowPausedEvent`) — `pauseWorkflow`
+- `workflow-resumed` (`WorkflowResumedEvent`) — `resumeWorkflow`
+
+Ephemeral STOMP WebSocket updates (`WorkflowEventPublisher`) and informational `workflow-created` events are deferred via `TransactionSynchronizationManager.afterCommit()` so clients never observe rolled-back transactions.
+
+---
+
+## 2. Delivery Guarantees
+
+- **PostgreSQL -> Kafka:** **At-least-once delivery** via atomic business-state + outbox-row commit (`orchestrator_outbox_events`) and synchronous broker-confirmed relay publishing (`acks=all`, `send().get(timeout)`).
+- **End-to-End State Transitions:** **Effectively-once domain state transitions** achieved by combining at-least-once delivery with generation-fenced consumers in `execution-service`.
+- **Not claimed:** Distributed two-phase commit / exactly-once across PostgreSQL and Kafka.
+
+---
+
+## 3. Database Schema (Flyway `V2`)
+
+Migration: `services/orchestrator-service/src/main/resources/db/migration/V2__add_orchestrator_outbox_events.sql`
+
+- **`orchestrator_outbox_events`**: Exclusively owned by `orchestrator-service`, with `uk_orch_outbox_event_id (event_id)`, `chk_orch_outbox_status`, `chk_orch_outbox_attempts`, `chk_orch_outbox_replay_count`, and three PostgreSQL partial indexes:
+  - `idx_orch_outbox_active_poll (status, next_attempt_at, id) WHERE status IN ('PENDING', 'RETRY_WAIT', 'CLAIMED')`
+  - `idx_orch_outbox_aggregate_active (aggregate_id, id) WHERE status IN ('PENDING', 'CLAIMED', 'RETRY_WAIT')`
+  - `idx_orch_outbox_published_cleanup (published_at, id) WHERE status = 'PUBLISHED'`
+- **`orchestrator_outbox_replay_audit`**: Append-only immutable audit log with `outbox_event_id REFERENCES orchestrator_outbox_events(id) ON DELETE SET NULL`, preserving replay provenance (`event_id`, `replay_sequence`, `replayed_at`, `initiated_by`, `reason`, `previous_status`, `resulting_status`) even after `PUBLISHED` retention cleanup.
+
+All constraints, partial indexes, and `ON DELETE SET NULL` foreign keys are verified at startup by `OrchestratorSchemaInvariantVerifier`.
+
+---
+
+## 4. Outbox State Machine
+
+- `PENDING -> CLAIMED`: Head-of-line claim (`FOR UPDATE OF o SKIP LOCKED` + per-aggregate `NOT EXISTS` guard).
+- `CLAIMED -> PUBLISHED`: Synchronous Kafka broker acknowledgement + fenced finalize (`WHERE id = ? AND status = 'CLAIMED' AND locked_by = ?`).
+- `CLAIMED -> RETRY_WAIT`: Retryable publish failure (`attempt_count < max_attempts`) with bounded jittered exponential backoff (`1s -> 60s`).
+- `CLAIMED -> DEAD_LETTERED`: Attempts exhausted (`attempt_count >= max_attempts`) or non-retryable error (`JsonProcessingException`, `IllegalArgumentException`, `SerializationException`, `RecordTooLargeException`).
+- `CLAIMED -> CLAIMED`: Expired-lease reclaim (`locked_until <= now`) after a relay crash.
+- `DEAD_LETTERED -> PENDING`: Explicit atomic operator replay via `OutboxReplayService.replayDeadLetteredEvent(...)` with append-only audit entry.
+
+---
+
+## 5. Event Ordering & Relay Concurrency
+
+- **Per-Workflow Head-of-Line Ordering:** The claim query enforces `NOT EXISTS (earlier row for same aggregate_id in ('PENDING', 'CLAIMED', 'RETRY_WAIT'))`. At most one row per `workflowId` is in-flight across all concurrent relays; retrying a row for workflow A never blocks workflow B; `DEAD_LETTERED` unblocks subsequent commands (e.g., cancellation).
+- **Decoupled Short Transactions:** `Short Claim TX -> Lock-Free Sync Kafka Publish -> Fenced Finalize TX`. No PostgreSQL locks are held during Kafka network I/O.
+- **Lease Budget Invariant:** `leaseDurationSeconds (60s) >= 2 × (batchSize (10) × sendTimeoutMs (3s))`.
+- **Fail-Fast Batch Release:** On broker timeout/outage, remaining unprocessed rows in the claimed batch are immediately released back to `PENDING` without incrementing `attempt_count`.
+- **Pre-Send Lease Guard:** Rows within `leaseSafetyMarginSeconds (5s)` of `locked_until` are skipped before send.
+
+### Approved Configuration Defaults
+| Property | Env Var | Default |
+| :--- | :--- | :--- |
+| `orynx.outbox.write-enabled` | `ORYNX_OUTBOX_WRITE_ENABLED` | `true` |
+| `orynx.outbox.relay-enabled` | `ORYNX_OUTBOX_RELAY_ENABLED` | `true` |
+| `orynx.outbox.relay.batch-size` | `ORYNX_OUTBOX_RELAY_BATCH_SIZE` | `10` |
+| `orynx.outbox.relay.send-timeout-ms` | `ORYNX_OUTBOX_RELAY_SEND_TIMEOUT_MS` | `3000` |
+| `orynx.outbox.relay.lease-duration-seconds` | `ORYNX_OUTBOX_RELAY_LEASE_DURATION_SECONDS` | `60` |
+| `orynx.outbox.relay.lease-safety-margin-seconds` | `ORYNX_OUTBOX_RELAY_LEASE_SAFETY_MARGIN_SECONDS` | `5` |
+| `orynx.outbox.relay.poll-interval-ms` | `ORYNX_OUTBOX_RELAY_POLL_INTERVAL_MS` | `1000` |
+| `orynx.outbox.relay.max-batches-per-tick` | `ORYNX_OUTBOX_RELAY_MAX_BATCHES_PER_TICK` | `5` |
+| `orynx.outbox.relay.max-attempts` | `ORYNX_OUTBOX_RELAY_MAX_ATTEMPTS` | `10` |
+| `orynx.execution.control-events.allow-unversioned-legacy` | `ORYNX_EXECUTION_CONTROL_EVENTS_ALLOW_UNVERSIONED_LEGACY` | `false` |
+
+---
+
+## 6. Execution Control-Event Generation Fencing
+
+- `WorkflowPausedEvent`, `WorkflowResumedEvent`, and `WorkflowCancelledEvent` carry mandatory positive `generation`.
+- `ExecutionCoordinationService` enforces:
+  - **Upsert-on-early-control** (`markPausedFenced` / `markCancelledFenced`): inserts a durable `PAUSED`/`CANCELLED` tombstone if a control event arrives before `workflow-execution`.
+  - **Higher-generation lease preemption** (`doAcquireLease`): an authoritative `requestedGeneration > currentGeneration` preempts a stale active lease instead of being discarded as `DUPLICATE_ACTIVE`.
+  - **Strict asymmetric fencing:** `markPausedFenced`/`markCancelledFenced` accept `gen >= currentGen`; `markResumedFenced` accepts ONLY `status == PAUSED && gen > currentGen`, rejecting stale same-generation resumes arriving after a subsequent pause.
+- In-memory registries and `ActiveExecutionTracker` are mutated **only** when the durable coordination mutation applies (`applied == true`).
+- Unversioned control events (`generation == null || <= 0`) are **fail-closed rejected** by default (`allow-unversioned-legacy=false`).
+
+---
+
+## 7. Metrics, Alerts & Retention
+
+- **Micrometer Metrics:** `orynx.outbox.pending`, `orynx.outbox.dead_letter.count`, `orynx.outbox.published.total`, `orynx.outbox.retry.total`, `orynx.outbox.dead_letter.total`, `orynx.outbox.fenced_finalize.total`, `orynx.outbox.batch_released.total`, `orynx.outbox.replay.total`, `orynx.outbox.dispatch.latency`, plus `orynx.execution.control_events.rejected.unversioned` and `orynx.execution.control_events.fenced`.
+- **Prometheus Alerts:** `OutboxDeadLetterEventsDetected`, `OutboxPendingBacklogHigh`, `OutboxRelayRetryRateElevated` in `monitoring/prometheus/rules/alert-rules.yml`.
+- **Retention Cleanup:** `OutboxCleanupScheduler` deletes only `PUBLISHED` rows older than `7 days` in batches of `500`. `PENDING`, `CLAIMED`, `RETRY_WAIT`, and `DEAD_LETTERED` rows are never deleted automatically.
+
+---
+
+## 8. Operational Rollback (Step 33A -> Step 32)
+
+Schema compatibility (`V2` is strictly additive) is **not** sufficient for safe rollback; follow the drain-first procedure in `docs/runbooks/OutboxDeadLetterAndLag.md`:
+1. Set `ORYNX_OUTBOX_WRITE_ENABLED=false` while keeping `ORYNX_OUTBOX_RELAY_ENABLED=true` on Step 33A instances.
+2. Drain active backlog (`PENDING`, `CLAIMED`, `RETRY_WAIT`) to `0`.
+3. Stop Step 33A `orchestrator-service` gracefully and deploy Step 32 binaries (preserve outbox tables). If `execution-service` remains on Step 33A during Step 32 rollback, set `ORYNX_EXECUTION_CONTROL_EVENTS_ALLOW_UNVERSIONED_LEGACY=true` temporarily.
+4. Before returning to Step 33A, reconcile any `DEAD_LETTERED` rows against current `workflows.status` and `workflow_executions.execution_generation`, re-enable `WRITE_ENABLED=true` + `RELAY_ENABLED=true`, and reset `ALLOW_UNVERSIONED_LEGACY=false`.
+
+---
+
+## 9. Known Limitations & Explicitly Deferred to Step 33B
+
+- **Execution-Service Transactional Outbox (`Step 33B`):** Outbound `task-started`, `task-completed`, `workflow-completed`, and `workflow-execution-paused` events from `execution-service` are not yet backed by an execution-side outbox; Step 33B will co-commit `execution_outbox_events` inside `TaskCheckpointService` (`REQUIRES_NEW`) and `ExecutionCoordinationService` (`@Transactional`).
+- **Cross-Topic `task-completed` vs `workflow-completed` Ordering (`Step 33B`):** `ExecutionEventConsumer.consumeTaskCompleted()` currently suppresses late `task-completed` events if `workflow-completed` is processed first; resolving this is an explicit Step 33B requirement.
