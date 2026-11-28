@@ -253,6 +253,20 @@ class Step34ExecutionOutboxAdminPostgreSqlTest {
                         .content("{\"reason\":\"   \"}"))
                 .andExpect(status().isBadRequest());
 
+        // Malformed JSON and non-numeric query parameter -> 400 (AUD-003)
+        mockMvc.perform(post("/api/v1/admin/outbox/execution/events/exec-dlq-1/replay")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminTok)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{malformed-json"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("Malformed request body"));
+
+        mockMvc.perform(get("/api/v1/admin/outbox/execution/events")
+                        .param("page", "not-a-number")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminTok))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("Invalid parameter value for 'page'"));
+
         // 4. Concurrent replay: 2 threads race on exec-dlq-1 -> exactly 1 succeeds (200), 1 gets Conflict (409)!
         ExecutorService pool = Executors.newFixedThreadPool(2);
         CountDownLatch gate = new CountDownLatch(1);

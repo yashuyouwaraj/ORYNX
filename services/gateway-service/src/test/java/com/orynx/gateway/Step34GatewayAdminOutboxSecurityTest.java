@@ -87,6 +87,49 @@ class Step34GatewayAdminOutboxSecurityTest {
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + userTok));
         filter.filter(userWfReq, chain).block();
         assertThat(passed.get()).isNotNull();
+
+        // 5. Percent-encoded, double-encoded, uppercase, and matrix-segment admin paths cannot bypass ADMIN gate (AUD-001)
+        for (String bypassPath : List.of(
+                "/api/v1/%61dmin/outbox/execution/summary",
+                "/api/v1/%2561dmin/outbox/execution/summary",
+                "/api/v1/ADMIN/outbox/execution/summary",
+                "/api/v1/admin;v=1/outbox/execution/summary"
+        )) {
+            passed.set(null);
+            MockServerWebExchange bypassReq = MockServerWebExchange.from(
+                    MockServerHttpRequest.method(org.springframework.http.HttpMethod.GET, java.net.URI.create(bypassPath))
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + userTok));
+            filter.filter(bypassReq, chain).block();
+            assertThat(bypassReq.getResponse().getStatusCode())
+                    .as("Expected 403 for USER on %s", bypassPath)
+                    .isEqualTo(HttpStatus.FORBIDDEN);
+            assertThat(passed.get()).isNull();
+        }
+
+        // 6. Public-prefix path traversal cannot bypass Gateway auth (AUD-001)
+        passed.set(null);
+        MockServerWebExchange traversalNoAuth = MockServerWebExchange.from(
+                MockServerHttpRequest.get("/api/v1/platform/../admin/outbox/orchestrator/summary"));
+        filter.filter(traversalNoAuth, chain).block();
+        assertThat(traversalNoAuth.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(passed.get()).isNull();
+
+        // 7. Non-String roles claim element cannot escalate privilege (AUD-005)
+        String weirdRolesTok = Jwts.builder()
+                .setSubject("u@orynx.local")
+                .claim("userId", 5L)
+                .claim("roles", List.of(java.util.Map.of("role", "ADMIN")))
+                .setIssuedAt(new Date())
+                .setExpiration(new Date(System.currentTimeMillis() + 60_000L))
+                .signWith(Keys.hmacShaKeyFor(SECRET.getBytes(StandardCharsets.UTF_8)), SignatureAlgorithm.HS256)
+                .compact();
+        passed.set(null);
+        MockServerWebExchange weirdRolesReq = MockServerWebExchange.from(
+                MockServerHttpRequest.get("/api/v1/admin/outbox/execution/summary")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + weirdRolesTok));
+        filter.filter(weirdRolesReq, chain).block();
+        assertThat(weirdRolesReq.getResponse().getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(passed.get()).isNull();
     }
 
     private String signToken(Long userId, String email, String role, long ttlMs) {
