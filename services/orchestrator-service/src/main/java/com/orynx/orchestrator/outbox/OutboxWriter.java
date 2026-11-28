@@ -11,6 +11,7 @@ import org.slf4j.MDC;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -52,7 +53,7 @@ public class OutboxWriter {
         return properties.isWriteEnabled();
     }
 
-    @Transactional
+    @Transactional(propagation = Propagation.MANDATORY)
     public OrchestratorOutboxEvent enqueue(
             String eventId,
             Long workflowId,

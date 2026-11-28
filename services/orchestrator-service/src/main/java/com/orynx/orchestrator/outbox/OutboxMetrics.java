@@ -7,6 +7,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
+import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
@@ -43,6 +45,16 @@ public class OutboxMetrics {
                             repo -> safeCount(repo, List.of(OutboxEventStatus.DEAD_LETTERED)))
                     .tag("service", SERVICE_TAG)
                     .description("Current count of DEAD_LETTERED outbox events awaiting operator replay")
+                    .register(meterRegistry);
+
+            Gauge.builder("orynx.outbox.oldest_pending.age.seconds", outboxRepository,
+                            repo -> safeOldestAgeSeconds(repo, List.of(
+                                    OutboxEventStatus.PENDING,
+                                    OutboxEventStatus.CLAIMED,
+                                    OutboxEventStatus.RETRY_WAIT
+                            )))
+                    .tag("service", SERVICE_TAG)
+                    .description("Age in seconds of the oldest active (PENDING, CLAIMED, RETRY_WAIT) outbox event; 0 when empty")
                     .register(meterRegistry);
         }
     }
@@ -106,6 +118,19 @@ public class OutboxMetrics {
             return repo.countByStatusIn(statuses);
         } catch (Exception e) {
             log.debug("Failed to sample outbox gauge: {}", e.getMessage());
+            return 0.0;
+        }
+    }
+
+    private double safeOldestAgeSeconds(OrchestratorOutboxRepository repo, List<OutboxEventStatus> statuses) {
+        try {
+            Instant oldest = repo.findOldestCreatedAtByStatusIn(statuses);
+            if (oldest == null) {
+                return 0.0;
+            }
+            return Math.max(0.0, Duration.between(oldest, Instant.now()).toMillis() / 1000.0);
+        } catch (Exception e) {
+            log.debug("Failed to sample oldest outbox age gauge: {}", e.getMessage());
             return 0.0;
         }
     }
