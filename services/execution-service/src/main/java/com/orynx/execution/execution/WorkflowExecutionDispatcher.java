@@ -1,5 +1,6 @@
 package com.orynx.execution.execution;
 
+import com.orynx.execution.config.ExecutionInstanceIdentity;
 import com.orynx.execution.coordination.ExecutionCoordinationService;
 import com.orynx.execution.coordination.StaleWorkerExecutionException;
 import com.orynx.execution.observability.ExecutionKafkaTracePropagator;
@@ -58,12 +59,24 @@ public class WorkflowExecutionDispatcher {
             ActiveExecutionTracker activeExecutionTracker,
             ExecutionWorkerProperties properties
     ) {
+        this(executor, engine, coordinationService, activeExecutionTracker, properties, null);
+    }
+
+    @Autowired
+    public WorkflowExecutionDispatcher(
+            @Qualifier("workflowExecutionExecutor") ThreadPoolTaskExecutor executor,
+            WorkflowExecutionEngine engine,
+            ExecutionCoordinationService coordinationService,
+            ActiveExecutionTracker activeExecutionTracker,
+            ExecutionWorkerProperties properties,
+            ExecutionInstanceIdentity instanceIdentity
+    ) {
         this.executor = executor;
         this.engine = engine;
         this.coordinationService = coordinationService;
         this.activeExecutionTracker = activeExecutionTracker;
         this.properties = properties;
-        this.instanceId = resolveInstanceId();
+        this.instanceId = instanceIdentity != null ? instanceIdentity.getInstanceId() : ExecutionInstanceIdentity.resolve(null);
         this.heartbeatScheduler = Executors.newSingleThreadScheduledExecutor(r -> {
             Thread t = new Thread(r, "workflow-heartbeat-ticker");
             t.setDaemon(true);
@@ -107,7 +120,14 @@ public class WorkflowExecutionDispatcher {
                         instanceId,
                         properties.getLeaseDurationSeconds()
                 );
-                if (!ok) {
+                if (ok) {
+                    if (executionMetrics != null) {
+                        executionMetrics.recordLeaseHeartbeat("succeeded");
+                    }
+                } else {
+                    if (executionMetrics != null) {
+                        executionMetrics.recordLeaseHeartbeat("fenced");
+                    }
                     log.warn("Heartbeat rejected for workflow {} (gen={}) on instance {}. Fencing worker thread.",
                             workflowId, generation, instanceId);
                     handle.fence();

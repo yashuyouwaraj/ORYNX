@@ -47,7 +47,8 @@ public class WorkflowResumeConsumer {
 
     @KafkaListener(
             topics = "workflow-resumed",
-            groupId = "execution-service",
+            groupId = "${orynx.execution.kafka.consumer.group-id:execution-service}",
+            concurrency = "${orynx.execution.kafka.consumer.control-concurrency:1}",
             properties = {
                     "spring.json.value.default.type=com.orynx.execution.event.dto.WorkflowResumedEvent",
                     "spring.json.use.type.headers=false"

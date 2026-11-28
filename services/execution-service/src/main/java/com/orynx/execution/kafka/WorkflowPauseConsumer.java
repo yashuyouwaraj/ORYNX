@@ -34,7 +34,8 @@ public class WorkflowPauseConsumer {
 
     @KafkaListener(
             topics = "workflow-paused",
-            groupId = "execution-service"
+            groupId = "${orynx.execution.kafka.consumer.group-id:execution-service}",
+            concurrency = "${orynx.execution.kafka.consumer.control-concurrency:1}"
     )
     public void consume(WorkflowPausedEvent event, Acknowledgment acknowledgment) {
         if (event != null && event.getWorkflowId() != null) {

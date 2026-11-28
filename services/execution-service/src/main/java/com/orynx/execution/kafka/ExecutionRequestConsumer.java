@@ -8,6 +8,7 @@ import com.orynx.execution.execution.ExecutionService;
 import com.orynx.execution.execution.WorkflowExecutionDispatcher;
 import com.orynx.execution.execution.WorkflowPauseRegistry;
 import com.orynx.execution.observability.ExecutionKafkaTracePropagator;
+import com.orynx.execution.observability.ExecutionMetrics;
 import com.orynx.execution.observability.ExecutionObservabilitySanitizer;
 import com.orynx.execution.outbox.ExecutionOutboxDisabledException;
 import com.orynx.execution.worker.ExecutionWorkerProperties;
@@ -31,6 +32,9 @@ public class ExecutionRequestConsumer {
     private final ObjectMapper objectMapper;
     private final WorkflowPauseRegistry pauseRegistry;
     private final ActiveExecutionTracker activeExecutionTracker;
+
+    @Autowired(required = false)
+    private ExecutionMetrics executionMetrics;
 
     public ExecutionRequestConsumer(
             ExecutionService executionService,
@@ -63,7 +67,8 @@ public class ExecutionRequestConsumer {
 
     @KafkaListener(
             topics = "workflow-execution",
-            groupId = "execution-service",
+            groupId = "${orynx.execution.kafka.consumer.group-id:execution-service}",
+            concurrency = "${orynx.execution.kafka.consumer.concurrency:2}",
             autoStartup = "${orynx.execution.outbox.write-enabled:true}"
     )
     public void consume(WorkflowExecutionRequestEvent event, Acknowledgment acknowledgment) {
@@ -155,6 +160,9 @@ public class ExecutionRequestConsumer {
         }
 
         if (!leaseResult.isAcquired()) {
+            if (executionMetrics != null) {
+                executionMetrics.recordLeaseAcquisition("rejected");
+            }
             log.warn(
                     "Execution request for workflow {} (id={}) rejected by coordination guard: {}. Acknowledging to discard duplicate.",
                     workflowName,
@@ -165,6 +173,10 @@ public class ExecutionRequestConsumer {
                 acknowledgment.acknowledge();
             }
             return;
+        }
+
+        if (executionMetrics != null) {
+            executionMetrics.recordLeaseAcquisition(leaseResult.isReclaimedExpiredLease() ? "reclaimed" : "acquired");
         }
 
         if (leaseResult.isReclaimedExpiredLease()) {
