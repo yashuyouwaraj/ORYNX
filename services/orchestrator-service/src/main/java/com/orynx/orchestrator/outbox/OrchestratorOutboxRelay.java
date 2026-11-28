@@ -2,11 +2,13 @@ package com.orynx.orchestrator.outbox;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.orynx.orchestrator.common.observability.KafkaTraceContextPropagator;
 import com.orynx.orchestrator.common.observability.ObservabilitySanitizer;
 import com.orynx.orchestrator.event.dto.WorkflowCancelledEvent;
 import com.orynx.orchestrator.event.dto.WorkflowPausedEvent;
 import com.orynx.orchestrator.event.dto.WorkflowResumedEvent;
 import com.orynx.orchestrator.workflow.event.WorkflowExecutionRequestEvent;
+import io.opentelemetry.api.trace.Span;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.kafka.clients.producer.ProducerRecord;
@@ -28,6 +30,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * Step 33A: Decoupled transactional outbox relay implementing:
@@ -50,6 +53,7 @@ public class OrchestratorOutboxRelay {
     private final Clock clock;
     private final String relayId;
 
+    private final ReentrantLock pollLock = new ReentrantLock();
     private final AtomicBoolean wakeupScheduled = new AtomicBoolean(false);
     private final ExecutorService wakeupExecutor = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "orynx-outbox-wakeup");
@@ -129,6 +133,8 @@ public class OrchestratorOutboxRelay {
 
     /**
      * Executes up to maxBatchesPerTick batches while full batches succeed.
+     * Non-blocking JVM-level lock prevents scheduledPoll and triggerAsyncWakeup
+     * from overlapping on the same instance.
      *
      * @return total events successfully published during this tick
      */
@@ -136,24 +142,37 @@ public class OrchestratorOutboxRelay {
         if (!properties.isRelayEnabled()) {
             return 0;
         }
-        int batchSize = Math.max(1, properties.getRelay().getBatchSize());
-        int maxBatches = Math.max(1, properties.getRelay().getMaxBatchesPerTick());
-        int totalPublished = 0;
-
-        for (int batchNum = 0; batchNum < maxBatches; batchNum++) {
-            BatchOutcome outcome = processSingleBatch(batchSize);
-            totalPublished += outcome.publishedCount();
-            if (outcome.claimedCount() < batchSize || outcome.abortedOnBrokerOutage()) {
-                break;
-            }
+        if (!pollLock.tryLock()) {
+            log.debug("Skipping overlapping outbox poll tick on relayId={}; another poll is active", relayId);
+            return 0;
         }
-        return totalPublished;
+        try {
+            int batchSize = Math.max(1, properties.getRelay().getBatchSize());
+            int maxBatches = Math.max(1, properties.getRelay().getMaxBatchesPerTick());
+            int totalPublished = 0;
+
+            for (int batchNum = 0; batchNum < maxBatches; batchNum++) {
+                BatchOutcome outcome = processSingleBatch(batchSize);
+                totalPublished += outcome.publishedCount();
+                if (outcome.claimedCount() < batchSize || outcome.abortedOnBrokerOutage()) {
+                    break;
+                }
+            }
+            return totalPublished;
+        } finally {
+            pollLock.unlock();
+        }
     }
 
     public BatchOutcome processSingleBatch(int batchSize) {
+        String claimToken = relayId + ":" + UUID.randomUUID().toString().substring(0, 8);
+        return processSingleBatch(batchSize, claimToken);
+    }
+
+    BatchOutcome processSingleBatch(int batchSize, String claimToken) {
         Instant claimNow = clock.instant();
         List<OrchestratorOutboxEvent> claimed = outboxStore.claimNextBatch(
-                relayId,
+                claimToken,
                 batchSize,
                 properties.getRelay().getLeaseDurationSeconds(),
                 claimNow
@@ -181,7 +200,7 @@ public class OrchestratorOutboxRelay {
             try {
                 publishSynchronously(row);
                 Instant finalizedAt = clock.instant();
-                boolean updated = outboxStore.markPublishedFenced(row.getId(), relayId, finalizedAt);
+                boolean updated = outboxStore.markPublishedFenced(row.getId(), claimToken, finalizedAt);
                 if (updated) {
                     publishedCount++;
                     long latencyMs = row.getCreatedAt() != null
@@ -193,8 +212,8 @@ public class OrchestratorOutboxRelay {
                     log.debug("Published outbox event id={} eventId={} topic={} aggregateId={}",
                             row.getId(), row.getEventId(), row.getTopic(), row.getAggregateId());
                 } else {
-                    log.warn("Fenced finalize rejected for outbox id={} eventId={} (relayId={}): lease was reclaimed",
-                            row.getId(), row.getEventId(), relayId);
+                    log.warn("Fenced finalize rejected for outbox id={} eventId={} (claimToken={}): lease was reclaimed",
+                            row.getId(), row.getEventId(), claimToken);
                     if (outboxMetrics != null) {
                         outboxMetrics.recordFencedFinalize(row.getTopic());
                     }
@@ -203,7 +222,7 @@ public class OrchestratorOutboxRelay {
                 if (ex instanceof InterruptedException) {
                     Thread.currentThread().interrupt();
                 }
-                handlePublishFailure(row, ex);
+                handlePublishFailure(row, claimToken, ex);
 
                 if (OutboxRetryPolicy.isBrokerOutageOrTimeout(ex)) {
                     abortedOnBrokerOutage = true;
@@ -212,11 +231,11 @@ public class OrchestratorOutboxRelay {
                         for (int j = i + 1; j < claimed.size(); j++) {
                             remainingIds.add(claimed.get(j).getId());
                         }
-                        int released = outboxStore.releaseUnprocessedFenced(remainingIds, relayId, clock.instant());
+                        int released = outboxStore.releaseUnprocessedFenced(remainingIds, claimToken, clock.instant());
                         if (outboxMetrics != null && released > 0) {
                             outboxMetrics.recordBatchReleased(released);
                         }
-                        log.warn("Fail-fast batch abort after broker outage/timeout on outbox id={}; released {} unprocessed row(s) back to PENDING",
+                        log.warn("Fail-fast batch abort after broker outage/timeout on outbox id={}; released {} unprocessed row(s)",
                                 row.getId(), released);
                     }
                     break;
@@ -244,7 +263,7 @@ public class OrchestratorOutboxRelay {
         future.get(timeoutMs, TimeUnit.MILLISECONDS);
     }
 
-    private void handlePublishFailure(OrchestratorOutboxEvent row, Exception ex) {
+    private void handlePublishFailure(OrchestratorOutboxEvent row, String claimToken, Exception ex) {
         int nextAttempt = (row.getAttemptCount() != null ? row.getAttemptCount() : 0) + 1;
         int maxAttempts = row.getMaxAttempts() != null && row.getMaxAttempts() >= 1
                 ? row.getMaxAttempts()
@@ -254,7 +273,7 @@ public class OrchestratorOutboxRelay {
 
         boolean nonRetryable = OutboxRetryPolicy.isNonRetryable(ex);
         if (nonRetryable || nextAttempt >= maxAttempts) {
-            boolean updated = outboxStore.markDeadLetteredFenced(row.getId(), relayId, nextAttempt, sanitizedError, now);
+            boolean updated = outboxStore.markDeadLetteredFenced(row.getId(), claimToken, nextAttempt, sanitizedError, now);
             if (updated) {
                 if (outboxMetrics != null) {
                     outboxMetrics.recordDeadLettered(row.getTopic());
@@ -276,7 +295,7 @@ public class OrchestratorOutboxRelay {
         );
         Instant nextAttemptAt = now.plusMillis(backoffMs);
         boolean updated = outboxStore.markRetryWaitFenced(
-                row.getId(), relayId, nextAttempt, nextAttemptAt, sanitizedError, now);
+                row.getId(), claimToken, nextAttempt, nextAttemptAt, sanitizedError, now);
         if (updated) {
             if (outboxMetrics != null) {
                 outboxMetrics.recordRetry(row.getTopic());
@@ -319,6 +338,15 @@ public class OrchestratorOutboxRelay {
                         record.headers().add(k, v.getBytes(StandardCharsets.UTF_8));
                     }
                 });
+                // Drop malformed traceparent so TraceContextProducerInterceptor does not forward corrupt trace context
+                if (record.headers().lastHeader(KafkaTraceContextPropagator.HEADER_TRACEPARENT) != null) {
+                    boolean validTrace = Span.fromContext(KafkaTraceContextPropagator.extract(record.headers()))
+                            .getSpanContext()
+                            .isValid();
+                    if (!validTrace) {
+                        record.headers().remove(KafkaTraceContextPropagator.HEADER_TRACEPARENT);
+                    }
+                }
             }
         } catch (Exception e) {
             log.warn("Ignoring malformed outbox headers_json: {}", e.getMessage());

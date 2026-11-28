@@ -76,13 +76,20 @@ public final class KafkaTraceContextPropagator {
 
     /**
      * Injects W3C Trace Context and current MDC correlation identifiers into Kafka record headers.
+     * Step 33A: Preserves an already-present valid W3C traceparent header (e.g., restored from
+     * transactional outbox metadata) so background relay threads do not overwrite business trace context.
      */
     public static void inject(Headers headers, Context otelContext) {
         if (headers == null) {
             return;
         }
-        Context ctx = otelContext != null ? otelContext : Context.current();
-        W3CTraceContextPropagator.getInstance().inject(ctx, headers, KAFKA_HEADER_SETTER);
+        SpanContext existingSpanCtx = Span.fromContext(extract(headers)).getSpanContext();
+        if (!existingSpanCtx.isValid()) {
+            // Remove any malformed traceparent before injecting valid context
+            headers.remove(HEADER_TRACEPARENT);
+            Context ctx = otelContext != null ? otelContext : Context.current();
+            W3CTraceContextPropagator.getInstance().inject(ctx, headers, KAFKA_HEADER_SETTER);
+        }
 
         putSanitizedHeaderIfAbsent(headers, HEADER_CORRELATION_ID, MDC.get(MDC_CORRELATION_ID));
         putSanitizedHeaderIfAbsent(headers, HEADER_REQUEST_ID, MDC.get(MDC_REQUEST_ID));

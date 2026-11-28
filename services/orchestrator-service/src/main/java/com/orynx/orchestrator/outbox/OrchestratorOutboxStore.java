@@ -95,7 +95,7 @@ public class OrchestratorOutboxStore {
 
     private static final String RELEASE_UNPROCESSED_FENCED_SQL = """
             UPDATE orchestrator_outbox_events
-            SET status = 'PENDING',
+            SET status = CASE WHEN attempt_count > 0 THEN 'RETRY_WAIT' ELSE 'PENDING' END,
                 locked_by = NULL,
                 locked_until = NULL,
                 updated_at = :now

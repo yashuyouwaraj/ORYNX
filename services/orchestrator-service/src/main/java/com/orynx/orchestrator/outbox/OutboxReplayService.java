@@ -107,11 +107,7 @@ public class OutboxReplayService {
                 .build();
         OrchestratorOutboxReplayAudit savedAudit = replayAuditRepository.save(audit);
 
-        if (outboxMetrics != null) {
-            outboxMetrics.recordReplayed(event.getTopic());
-        }
-
-        registerPostCommitWakeup();
+        registerPostCommitActions(event.getTopic());
         log.info("Replayed DEAD_LETTERED outbox eventId={} (id={}, replaySeq={}, initiatedBy={})",
                 event.getEventId(), event.getId(), nextReplaySeq, safeInitiator);
         return savedAudit;
@@ -122,25 +118,28 @@ public class OutboxReplayService {
         return replayAuditRepository.findByEventIdOrderByReplaySequenceAsc(eventId);
     }
 
-    private void registerPostCommitWakeup() {
-        if (relayProvider == null) {
-            return;
-        }
-        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+    private void registerPostCommitActions(String topic) {
+        Runnable postCommit = () -> {
+            if (outboxMetrics != null) {
+                outboxMetrics.recordReplayed(topic);
+            }
+            if (relayProvider != null) {
+                OrchestratorOutboxRelay relay = relayProvider.getIfAvailable();
+                if (relay != null) {
+                    relay.triggerAsyncWakeup();
+                }
+            }
+        };
+        if (TransactionSynchronizationManager.isSynchronizationActive()
+                && TransactionSynchronizationManager.isActualTransactionActive()) {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                 @Override
                 public void afterCommit() {
-                    OrchestratorOutboxRelay relay = relayProvider.getIfAvailable();
-                    if (relay != null) {
-                        relay.triggerAsyncWakeup();
-                    }
+                    postCommit.run();
                 }
             });
         } else {
-            OrchestratorOutboxRelay relay = relayProvider.getIfAvailable();
-            if (relay != null) {
-                relay.triggerAsyncWakeup();
-            }
+            postCommit.run();
         }
     }
 
