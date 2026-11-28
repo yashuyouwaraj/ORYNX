@@ -89,6 +89,12 @@ class Step35KafkaTopologyAndConsumerUnitTest {
         ExecutionInstanceIdentity identity = new ExecutionInstanceIdentity("exec-unit-1");
         ExecutionConsumerRebalanceListener listener = new ExecutionConsumerRebalanceListener(identity, metrics);
 
+        // AUD35-002: Gauges pre-registered at 0 before any rebalance callback so partition-starvation alerts fire
+        assertThat(registry.get("orynx.execution.kafka.assigned.partitions")
+                .tag("topic", "workflow-execution").gauge().value()).isEqualTo(0.0);
+        assertThat(registry.get("orynx.execution.kafka.assigned.partitions")
+                .tag("topic", "workflow-cancelled").gauge().value()).isEqualTo(0.0);
+
         TopicPartition p0 = new TopicPartition("workflow-execution", 0);
         TopicPartition p1 = new TopicPartition("workflow-execution", 1);
         TopicPartition p2 = new TopicPartition("workflow-execution", 2);
