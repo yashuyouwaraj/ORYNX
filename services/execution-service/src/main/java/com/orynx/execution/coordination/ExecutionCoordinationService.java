@@ -2,20 +2,30 @@ package com.orynx.execution.coordination;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Supplier;
 
 @Service
 @RequiredArgsConstructor
 @Slf4j
 public class ExecutionCoordinationService {
 
+    private static final int MAX_CONTROL_UPSERT_ATTEMPTS = 3;
+
     private final WorkflowExecutionCoordinationRepository repository;
+
+    @Autowired(required = false)
+    private PlatformTransactionManager transactionManager;
 
     public enum RecoveryOutcome {
         RECLAIMED,
@@ -179,7 +189,11 @@ public class ExecutionCoordinationService {
         boolean reclaimedExpiredLease = false;
         if (currentStatus == ExecutionCoordinationStatus.DISPATCHED ||
                 currentStatus == ExecutionCoordinationStatus.RUNNING) {
-            if (coordination.getLeaseExpiresAt() != null && now.isBefore(coordination.getLeaseExpiresAt())) {
+            long currentGen = coordination.getGeneration() != null ? coordination.getGeneration() : 1L;
+            boolean higherAuthoritativeGeneration = requestedGeneration != null && requestedGeneration > currentGen;
+            if (!higherAuthoritativeGeneration
+                    && coordination.getLeaseExpiresAt() != null
+                    && now.isBefore(coordination.getLeaseExpiresAt())) {
                 log.warn(
                         "Workflow {} is actively executing on instance {} (status={}, gen={}, leaseExpiresAt={}). Rejecting duplicate execution.",
                         workflowId,
@@ -191,17 +205,29 @@ public class ExecutionCoordinationService {
                 return ExecutionLeaseAcquisitionResult.duplicateActive(coordination);
             }
 
-            reclaimedExpiredLease = true;
-            log.warn(
-                    "Workflow {} execution lease expired on instance {} (status={}, gen={}, leaseExpiresAt={}). Reclaiming lease on instance {} (newGen={}).",
-                    workflowId,
-                    coordination.getInstanceId(),
-                    currentStatus,
-                    coordination.getGeneration(),
-                    coordination.getLeaseExpiresAt(),
-                    instanceId,
-                    nextGeneration
-            );
+            if (higherAuthoritativeGeneration) {
+                log.info(
+                        "Workflow {} preempting active lease (status={}, oldGen={}) for higher authoritative generation {} (resume={}) on instance {}.",
+                        workflowId,
+                        currentStatus,
+                        currentGen,
+                        requestedGeneration,
+                        isResumeRequest,
+                        instanceId
+                );
+            } else {
+                reclaimedExpiredLease = true;
+                log.warn(
+                        "Workflow {} execution lease expired on instance {} (status={}, gen={}, leaseExpiresAt={}). Reclaiming lease on instance {} (newGen={}).",
+                        workflowId,
+                        coordination.getInstanceId(),
+                        currentStatus,
+                        coordination.getGeneration(),
+                        coordination.getLeaseExpiresAt(),
+                        instanceId,
+                        nextGeneration
+                );
+            }
         } else if (currentStatus == ExecutionCoordinationStatus.FAILED) {
             log.info(
                     "Workflow {} previously failed on instance {}. Reclaiming lease for re-execution/retry on instance {} (newGen={}).",
@@ -324,6 +350,192 @@ public class ExecutionCoordinationService {
         }
         log.info("Marked workflow {} as PAUSED (checkpoint={}, gen={}) in coordination record",
                 workflowId, lastCompletedOrder, generation);
+    }
+
+    /**
+     * Step 33A: Generation-fenced pause with upsert-on-early-control.
+     * Accepts pause iff eventGeneration >= coordination.generation (or inserts PAUSED tombstone
+     * when pause arrives before initial workflow-execution).
+     *
+     * @return true if durable coordination state was updated/inserted; false if fenced or terminal.
+     */
+    public boolean markPausedFenced(
+            Long workflowId,
+            String workflowName,
+            Long eventGeneration,
+            Integer lastCompletedOrder
+    ) {
+        if (workflowId == null || eventGeneration == null || eventGeneration <= 0L) {
+            return false;
+        }
+        return executeWithControlUpsertRetry(workflowId, "PAUSED", () ->
+                doMarkPausedFenced(workflowId, workflowName, eventGeneration, lastCompletedOrder));
+    }
+
+    private boolean doMarkPausedFenced(
+            Long workflowId,
+            String workflowName,
+            Long eventGeneration,
+            Integer lastCompletedOrder
+    ) {
+        Instant now = Instant.now();
+        Optional<WorkflowExecutionCoordination> existingOpt = repository.findByWorkflowIdForUpdate(workflowId);
+        if (existingOpt.isEmpty()) {
+            WorkflowExecutionCoordination created = WorkflowExecutionCoordination.builder()
+                    .workflowId(workflowId)
+                    .workflowName(workflowName)
+                    .status(ExecutionCoordinationStatus.PAUSED)
+                    .lastCompletedExecutionOrder(lastCompletedOrder)
+                    .acquiredAt(now)
+                    .updatedAt(now)
+                    .leaseExpiresAt(null)
+                    .generation(eventGeneration)
+                    .recoveryAttempts(0)
+                    .build();
+            repository.saveAndFlush(created);
+            log.info("Inserted early PAUSED coordination record for workflow {} (gen={})", workflowId, eventGeneration);
+            return true;
+        }
+
+        WorkflowExecutionCoordination coordination = existingOpt.get();
+        if (coordination.getStatus() == ExecutionCoordinationStatus.CANCELLED
+                || coordination.getStatus() == ExecutionCoordinationStatus.COMPLETED
+                || coordination.getStatus() == ExecutionCoordinationStatus.FAILED) {
+            log.info("Ignoring fenced pause for workflow {} already in terminal state {}",
+                    workflowId, coordination.getStatus());
+            return false;
+        }
+        long currentGen = coordination.getGeneration() != null ? coordination.getGeneration() : 1L;
+        if (eventGeneration < currentGen) {
+            log.warn("Rejecting stale pause for workflow {}: eventGen={} < activeGen={}",
+                    workflowId, eventGeneration, currentGen);
+            return false;
+        }
+        coordination.setStatus(ExecutionCoordinationStatus.PAUSED);
+        coordination.setGeneration(Math.max(currentGen, eventGeneration));
+        if (lastCompletedOrder != null) {
+            coordination.setLastCompletedExecutionOrder(lastCompletedOrder);
+        }
+        coordination.setUpdatedAt(now);
+        coordination.setLeaseExpiresAt(null);
+        repository.save(coordination);
+        log.info("Marked workflow {} as PAUSED (gen={}, checkpoint={}) in coordination record",
+                workflowId, coordination.getGeneration(), lastCompletedOrder);
+        return true;
+    }
+
+    /**
+     * Step 33A: Generation-fenced cancellation with upsert-on-early-control.
+     * Accepts cancellation iff eventGeneration >= coordination.generation (or inserts CANCELLED tombstone
+     * when cancel arrives before initial workflow-execution).
+     *
+     * @return true if durable coordination state was updated/inserted; false if fenced or terminal.
+     */
+    public boolean markCancelledFenced(Long workflowId, String workflowName, Long eventGeneration) {
+        if (workflowId == null || eventGeneration == null || eventGeneration <= 0L) {
+            return false;
+        }
+        return executeWithControlUpsertRetry(workflowId, "CANCELLED", () ->
+                doMarkCancelledFenced(workflowId, workflowName, eventGeneration));
+    }
+
+    private boolean doMarkCancelledFenced(Long workflowId, String workflowName, Long eventGeneration) {
+        Instant now = Instant.now();
+        Optional<WorkflowExecutionCoordination> existingOpt = repository.findByWorkflowIdForUpdate(workflowId);
+        if (existingOpt.isEmpty()) {
+            WorkflowExecutionCoordination created = WorkflowExecutionCoordination.builder()
+                    .workflowId(workflowId)
+                    .workflowName(workflowName)
+                    .status(ExecutionCoordinationStatus.CANCELLED)
+                    .acquiredAt(now)
+                    .updatedAt(now)
+                    .leaseExpiresAt(null)
+                    .generation(eventGeneration)
+                    .recoveryAttempts(0)
+                    .build();
+            repository.saveAndFlush(created);
+            log.info("Inserted early CANCELLED coordination record for workflow {} (gen={})", workflowId, eventGeneration);
+            return true;
+        }
+
+        WorkflowExecutionCoordination coordination = existingOpt.get();
+        if (coordination.getStatus() == ExecutionCoordinationStatus.COMPLETED
+                || coordination.getStatus() == ExecutionCoordinationStatus.FAILED) {
+            log.info("Ignoring fenced cancel for workflow {} already in terminal state {}",
+                    workflowId, coordination.getStatus());
+            return false;
+        }
+        long currentGen = coordination.getGeneration() != null ? coordination.getGeneration() : 1L;
+        if (eventGeneration < currentGen) {
+            log.warn("Rejecting stale cancel for workflow {}: eventGen={} < activeGen={}",
+                    workflowId, eventGeneration, currentGen);
+            return false;
+        }
+        coordination.setStatus(ExecutionCoordinationStatus.CANCELLED);
+        coordination.setGeneration(Math.max(currentGen, eventGeneration));
+        coordination.setUpdatedAt(now);
+        coordination.setLeaseExpiresAt(null);
+        repository.save(coordination);
+        log.info("Marked workflow {} as CANCELLED (gen={}) in coordination record",
+                workflowId, coordination.getGeneration());
+        return true;
+    }
+
+    /**
+     * Step 33A: Strict asymmetric generation-fenced resume.
+     * Accepts resume ONLY when coordination is PAUSED and eventGeneration > coordination.generation,
+     * rejecting stale same-generation resume events arriving after a subsequent pause.
+     *
+     * @return true if resume was applied; false if fenced, not paused, or absent.
+     */
+    @Transactional
+    public boolean markResumedFenced(Long workflowId, Long eventGeneration) {
+        if (workflowId == null || eventGeneration == null || eventGeneration <= 0L) {
+            return false;
+        }
+        Optional<WorkflowExecutionCoordination> existingOpt = repository.findByWorkflowIdForUpdate(workflowId);
+        if (existingOpt.isEmpty()) {
+            log.info("Ignoring fenced resume for workflow {} (gen={}): no coordination record exists",
+                    workflowId, eventGeneration);
+            return false;
+        }
+        WorkflowExecutionCoordination coordination = existingOpt.get();
+        if (coordination.getStatus() != ExecutionCoordinationStatus.PAUSED) {
+            log.info("Ignoring fenced resume for workflow {} (gen={}): current status is {}",
+                    workflowId, eventGeneration, coordination.getStatus());
+            return false;
+        }
+        long currentGen = coordination.getGeneration() != null ? coordination.getGeneration() : 1L;
+        if (eventGeneration <= currentGen) {
+            log.warn("Rejecting stale/same-generation resume for workflow {}: eventGen={} <= pausedGen={}",
+                    workflowId, eventGeneration, currentGen);
+            return false;
+        }
+        coordination.setUpdatedAt(Instant.now());
+        coordination.setLeaseExpiresAt(null);
+        repository.save(coordination);
+        log.info("Acknowledged fenced resume for workflow {} (eventGen={} > pausedGen={})",
+                workflowId, eventGeneration, currentGen);
+        return true;
+    }
+
+    private boolean executeWithControlUpsertRetry(Long workflowId, String signal, Supplier<Boolean> action) {
+        DataIntegrityViolationException lastEx = null;
+        for (int attempt = 1; attempt <= MAX_CONTROL_UPSERT_ATTEMPTS; attempt++) {
+            try {
+                if (transactionManager != null) {
+                    TransactionTemplate tpl = new TransactionTemplate(transactionManager);
+                    tpl.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+                    return Boolean.TRUE.equals(tpl.execute(status -> action.get()));
+                }
+                return Boolean.TRUE.equals(action.get());
+            } catch (DataIntegrityViolationException dive) {
+                lastEx = dive;
+                log.warn("Concurrent coordination upsert race for workflow {} signal {} (attempt {}/{}); retrying",
+                        workflowId, signal, attempt, MAX_CONTROL_UPSERT_ATTEMPTS);
+            }
+        }
+        throw lastEx;
     }
 
     @Transactional

@@ -14,4 +14,6 @@ public class WorkflowPausedEvent {
     private String workflowName;
 
     private String eventId;
+
+    private Long generation;
 }

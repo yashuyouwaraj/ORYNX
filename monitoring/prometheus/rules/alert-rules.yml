@@ -205,6 +205,45 @@ groups:
           impact: "Transient downstream failures or task timeouts are forcing frequent workflow retries and increasing system load."
           runbook_url: "docs/runbooks/WorkflowFailureRateHigh.md"
 
+      - alert: OutboxDeadLetterEventsDetected
+        expr: orynx_outbox_dead_letter_count{service="orchestrator-service"} > 0
+        for: 1m
+        labels:
+          severity: critical
+          category: workflow
+          service: "orchestrator-service"
+        annotations:
+          summary: "Orchestrator transactional outbox contains DEAD_LETTERED event(s)"
+          description: "orchestrator-service has {{ $value }} DEAD_LETTERED outbox event(s) that exhausted publish retries or failed non-retryably."
+          impact: "Workflow lifecycle commands were not delivered to Kafka and require operator inspection and audited replay."
+          runbook_url: "docs/runbooks/OutboxDeadLetterAndLag.md"
+
+      - alert: OutboxPendingBacklogHigh
+        expr: orynx_outbox_pending{service="orchestrator-service"} > 100
+        for: 3m
+        labels:
+          severity: warning
+          category: workflow
+          service: "orchestrator-service"
+        annotations:
+          summary: "Orchestrator transactional outbox pending backlog exceeds 100 events"
+          description: "orchestrator-service has {{ $value }} active (PENDING/CLAIMED/RETRY_WAIT) outbox events for over 3 minutes."
+          impact: "Workflow start, pause, resume, cancel, and retry commands are delayed due to Kafka degradation or relay saturation."
+          runbook_url: "docs/runbooks/OutboxDeadLetterAndLag.md"
+
+      - alert: OutboxRelayRetryRateElevated
+        expr: sum(rate(orynx_outbox_retry_total{service="orchestrator-service"}[5m])) > 0.5
+        for: 3m
+        labels:
+          severity: warning
+          category: workflow
+          service: "orchestrator-service"
+        annotations:
+          summary: "Orchestrator outbox relay experiencing sustained publish retries"
+          description: "orchestrator-service outbox relay retry rate is {{ $value | printf \"%.2f\" }}/s over the last 5 minutes."
+          impact: "Transient Kafka broker or network failures are delaying workflow command delivery."
+          runbook_url: "docs/runbooks/OutboxDeadLetterAndLag.md"
+
   # ============================================================================
   # 3. Task Execution Reliability Alerts
   # ============================================================================

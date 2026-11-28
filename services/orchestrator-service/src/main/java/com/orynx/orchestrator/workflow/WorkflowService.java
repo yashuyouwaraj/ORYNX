@@ -35,6 +35,8 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.util.EnumMap;
 import java.util.List;
@@ -70,6 +72,9 @@ public class WorkflowService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.orynx.orchestrator.secrets.SecretService secretService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.orynx.orchestrator.outbox.OutboxWriter outboxWriter;
+
     private final DagValidator dagValidator = new DagValidator();
     private final ObjectMapper dagObjectMapper = new ObjectMapper();
 
@@ -77,10 +82,16 @@ public class WorkflowService {
         this.workflowAdmissionController = workflowAdmissionController;
     }
 
+    public void setOutboxWriter(com.orynx.orchestrator.outbox.OutboxWriter outboxWriter) {
+        this.outboxWriter = outboxWriter;
+    }
+
+    @Transactional
     public Workflow createWorkflow(CreateWorkflowRequest request) {
         return createWorkflow(request, UserContext.getUserId());
     }
 
+    @Transactional
     public Workflow createWorkflow(CreateWorkflowRequest request, Long userId) {
         log.info("Creating workflow: {} for userId: {}", request.getName(), userId);
 
@@ -124,7 +135,7 @@ public class WorkflowService {
                     .goal(savedWorkflow.getGoal())
                     .build();
 
-            kafkaProducer.publishWorkflowCreatedEvent(event);
+            runAfterCommit(() -> kafkaProducer.publishWorkflowCreatedEvent(event));
 
             WorkflowExecutionEvent executionEvent = WorkflowExecutionEvent.builder()
                     .workflowId(savedWorkflow.getId())
@@ -219,7 +230,7 @@ public class WorkflowService {
                         .map(this::toTaskExecutionRequest)
                         .toList();
 
-                executionRequestProducer.publishExecutionRequest(
+                dispatchExecutionRequest(
                         WorkflowExecutionRequestEvent.builder()
                                 .workflowId(workflow.getId())
                                 .workflowName(workflow.getName())
@@ -694,16 +705,20 @@ public class WorkflowService {
 
         Optional<WorkflowExecution> executionOptional = workflowExecutionRepository.findFirstByWorkflowIdOrderByStartedAtDesc(workflowId);
         Long activeExecutionId = executionOptional.map(WorkflowExecution::getId).orElse(null);
-        Long activeGeneration = executionOptional.map(WorkflowExecution::getExecutionGeneration).orElse(null);
+        long effectiveGeneration = executionOptional
+                .map(WorkflowExecution::getExecutionGeneration)
+                .filter(g -> g != null && g > 0L)
+                .orElse(1L);
         String cancelEventId = UUID.randomUUID().toString();
 
         try (WorkflowTracingHelper.MdcScope ignored = WorkflowTracingHelper.scopedWorkflowLifecycle(
-                updatedWorkflow.getId(), activeExecutionId, activeGeneration, "CANCELLED", cancelEventId)) {
-            workflowCancellationProducer.publishWorkflowCancelled(
+                updatedWorkflow.getId(), activeExecutionId, effectiveGeneration, "CANCELLED", cancelEventId)) {
+            dispatchWorkflowCancelled(
                     WorkflowCancelledEvent.builder()
                             .workflowId(workflow.getId())
                             .workflowName(workflow.getName())
                             .eventId(cancelEventId)
+                            .generation(effectiveGeneration)
                             .build()
             );
 
@@ -774,15 +789,19 @@ public class WorkflowService {
         Optional<WorkflowExecution> executionOptional =
                 workflowExecutionRepository.findFirstByWorkflowIdOrderByStartedAtDesc(workflowId);
         Long activeExecutionId = executionOptional.map(WorkflowExecution::getId).orElse(null);
-        Long activeGeneration = executionOptional.map(WorkflowExecution::getExecutionGeneration).orElse(null);
+        long effectiveGeneration = executionOptional
+                .map(WorkflowExecution::getExecutionGeneration)
+                .filter(g -> g != null && g > 0L)
+                .orElse(1L);
         String pauseEventId = UUID.randomUUID().toString();
         try (WorkflowTracingHelper.MdcScope ignored = WorkflowTracingHelper.scopedWorkflowLifecycle(
-                updatedWorkflow.getId(), activeExecutionId, activeGeneration, "RUNNING->PAUSED", pauseEventId)) {
-            workflowPauseProducer.publishWorkflowPaused(
+                updatedWorkflow.getId(), activeExecutionId, effectiveGeneration, "RUNNING->PAUSED", pauseEventId)) {
+            dispatchWorkflowPaused(
                     WorkflowPausedEvent.builder()
                             .workflowId(updatedWorkflow.getId())
                             .workflowName(updatedWorkflow.getName())
                             .eventId(pauseEventId)
+                            .generation(effectiveGeneration)
                             .build()
             );
 
@@ -914,18 +933,19 @@ public class WorkflowService {
 
             try (WorkflowTracingHelper.MdcScope ignored = WorkflowTracingHelper.scopedWorkflowLifecycle(
                     updatedWorkflow.getId(), execution.getId(), nextExecutionGeneration, "PAUSED->RUNNING", resumeEventId)) {
-                workflowResumeProducer.publishWorkflowResumed(
+                dispatchWorkflowResumed(
                         WorkflowResumedEvent.builder()
                                 .workflowId(updatedWorkflow.getId())
                                 .workflowName(updatedWorkflow.getName())
                                 .eventId(resumeEventId)
+                                .generation(nextExecutionGeneration)
                                 .build()
                 );
             }
 
             try (WorkflowTracingHelper.MdcScope ignored = WorkflowTracingHelper.scopedWorkflowLifecycle(
                     updatedWorkflow.getId(), execution.getId(), nextExecutionGeneration, "PAUSED->RUNNING", execRequestEventId)) {
-                executionRequestProducer.publishExecutionRequest(
+                dispatchExecutionRequest(
                         WorkflowExecutionRequestEvent.builder()
                                 .workflowId(updatedWorkflow.getId())
                                 .workflowName(updatedWorkflow.getName())
@@ -1052,7 +1072,7 @@ public class WorkflowService {
                                 .map(this::toTaskExecutionRequest)
                                 .toList();
 
-                executionRequestProducer.publishExecutionRequest(
+                dispatchExecutionRequest(
                         WorkflowExecutionRequestEvent.builder()
                                 .workflowId(updatedWorkflow.getId())
                                 .workflowName(updatedWorkflow.getName())
@@ -1099,6 +1119,88 @@ public class WorkflowService {
                 }
             }
             throw e;
+        }
+    }
+
+    private void dispatchExecutionRequest(WorkflowExecutionRequestEvent event) {
+        if (event.getGeneration() == null || event.getGeneration() <= 0L) {
+            throw new IllegalStateException("WorkflowExecutionRequestEvent must carry positive generation");
+        }
+        if (outboxWriter != null && outboxWriter.isWriteEnabled()) {
+            outboxWriter.enqueue(
+                    event.getEventId(),
+                    event.getWorkflowId(),
+                    "WorkflowExecutionRequestEvent",
+                    ExecutionRequestProducer.TOPIC,
+                    event
+            );
+        } else {
+            executionRequestProducer.publishExecutionRequest(event);
+        }
+    }
+
+    private void dispatchWorkflowCancelled(WorkflowCancelledEvent event) {
+        if (event.getGeneration() == null || event.getGeneration() <= 0L) {
+            throw new IllegalStateException("WorkflowCancelledEvent must carry positive generation");
+        }
+        if (outboxWriter != null && outboxWriter.isWriteEnabled()) {
+            outboxWriter.enqueue(
+                    event.getEventId(),
+                    event.getWorkflowId(),
+                    "WorkflowCancelledEvent",
+                    WorkflowCancellationProducer.TOPIC,
+                    event
+            );
+        } else {
+            workflowCancellationProducer.publishWorkflowCancelled(event);
+        }
+    }
+
+    private void dispatchWorkflowPaused(WorkflowPausedEvent event) {
+        if (event.getGeneration() == null || event.getGeneration() <= 0L) {
+            throw new IllegalStateException("WorkflowPausedEvent must carry positive generation");
+        }
+        if (outboxWriter != null && outboxWriter.isWriteEnabled()) {
+            outboxWriter.enqueue(
+                    event.getEventId(),
+                    event.getWorkflowId(),
+                    "WorkflowPausedEvent",
+                    WorkflowPauseProducer.TOPIC,
+                    event
+            );
+        } else {
+            workflowPauseProducer.publishWorkflowPaused(event);
+        }
+    }
+
+    private void dispatchWorkflowResumed(WorkflowResumedEvent event) {
+        if (event.getGeneration() == null || event.getGeneration() <= 0L) {
+            throw new IllegalStateException("WorkflowResumedEvent must carry positive generation");
+        }
+        if (outboxWriter != null && outboxWriter.isWriteEnabled()) {
+            outboxWriter.enqueue(
+                    event.getEventId(),
+                    event.getWorkflowId(),
+                    "WorkflowResumedEvent",
+                    WorkflowResumeProducer.TOPIC,
+                    event
+            );
+        } else {
+            workflowResumeProducer.publishWorkflowResumed(event);
+        }
+    }
+
+    private void runAfterCommit(Runnable action) {
+        if (TransactionSynchronizationManager.isSynchronizationActive()
+                && TransactionSynchronizationManager.isActualTransactionActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    action.run();
+                }
+            });
+        } else {
+            action.run();
         }
     }
 }

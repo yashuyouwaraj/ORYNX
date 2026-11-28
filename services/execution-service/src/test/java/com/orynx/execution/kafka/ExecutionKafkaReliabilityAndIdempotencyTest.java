@@ -234,7 +234,7 @@ class ExecutionKafkaReliabilityAndIdempotencyTest {
 
         WorkflowResumeConsumer resumeConsumer = new WorkflowResumeConsumer(pauseRegistry, coordinationService, tracker);
         resumeConsumer.consumeWorkflowResumed(WorkflowResumedEvent.builder()
-                .workflowId(78L).workflowName("PauseResumeOrderB").eventId("evt-r-2").build(), acknowledgment);
+                .workflowId(78L).workflowName("PauseResumeOrderB").eventId("evt-r-2").generation(2L).build(), acknowledgment);
 
         assertThat(pauseRegistry.isPaused(78L)).isFalse();
         assertThat(paused.getStatus()).isEqualTo(ExecutionCoordinationStatus.PAUSED);
@@ -361,7 +361,6 @@ class ExecutionKafkaReliabilityAndIdempotencyTest {
                 .acquiredAt(Instant.now())
                 .build();
         when(coordinationRepository.findByWorkflowIdForUpdate(90L)).thenReturn(Optional.of(cancelled));
-        when(coordinationRepository.findById(90L)).thenReturn(Optional.of(cancelled));
 
         coordinationService.markPaused(90L, 2);
         assertThat(cancelled.getStatus()).isEqualTo(ExecutionCoordinationStatus.CANCELLED);
@@ -369,7 +368,7 @@ class ExecutionKafkaReliabilityAndIdempotencyTest {
         WorkflowPauseRegistry pauseRegistry = new WorkflowPauseRegistry();
         ActiveExecutionTracker tracker = new ActiveExecutionTracker();
         WorkflowPauseConsumer pauseConsumer = new WorkflowPauseConsumer(pauseRegistry, tracker, coordinationService);
-        pauseConsumer.consume(WorkflowPausedEvent.builder().workflowId(90L).workflowName("CancelledRace").build(), acknowledgment);
+        pauseConsumer.consume(WorkflowPausedEvent.builder().workflowId(90L).workflowName("CancelledRace").generation(1L).build(), acknowledgment);
 
         assertThat(pauseRegistry.isPaused(90L)).isFalse();
         verify(acknowledgment).acknowledge();
