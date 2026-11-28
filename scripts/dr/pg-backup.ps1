@@ -1,9 +1,9 @@
-<#
+﻿<#
 .SYNOPSIS
-    OrynX PostgreSQL Consistent Backup Script (Step 37).
+    OrynX PostgreSQL Consistent Backup Script (Step 37 — Hardened).
 .DESCRIPTION
-    Creates a timestamped custom-format pg_dump (.dump), SHA-256 checksum (.sha256),
-    and JSON manifest (.manifest.json) without exposing credentials.
+    Creates a unique timestamped custom-format pg_dump (.dump), SHA-256 checksum (.sha256),
+    and JSON manifest (.manifest.json) without exposing credentials or allowing shell injection.
 #>
 param(
     [Parameter(Mandatory = $true)]
@@ -14,16 +14,36 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+
+$identRegex = '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'
+foreach ($pair in @(
+    @{ Name = "Container"; Val = $Container },
+    @{ Name = "Database"; Val = $Database },
+    @{ Name = "User"; Val = $User }
+)) {
+    if ($pair.Val -notmatch $identRegex) {
+        throw "Invalid $($pair.Name) identifier: must match $identRegex"
+    }
+}
+
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
+$resolvedOutDir = (Resolve-Path -LiteralPath $OutDir).Path
+if ($resolvedOutDir -match '[&|;<>`$"]') {
+    throw "Output directory contains unsafe shell metacharacters: $resolvedOutDir"
+}
 
 $ts = (Get-Date).ToUniversalTime().ToString("yyyyMMddTHHmmssZ")
-$baseName = "orynx-$Database-$ts"
-$dumpFile = Join-Path $OutDir "$baseName.dump"
-$shaFile = Join-Path $OutDir "$baseName.sha256"
-$manifestFile = Join-Path $OutDir "$baseName.manifest.json"
+$rand = -join ((1..4) | ForEach-Object { '{0:x}' -f (Get-Random -Maximum 16) })
+$baseName = "orynx-$Database-$ts-$PID-$rand"
+$dumpFile = Join-Path $resolvedOutDir "$baseName.dump"
+$shaFile = Join-Path $resolvedOutDir "$baseName.sha256"
+$manifestFile = Join-Path $resolvedOutDir "$baseName.manifest.json"
+
+if ((Test-Path -LiteralPath $dumpFile) -or (Test-Path -LiteralPath $shaFile) -or (Test-Path -LiteralPath $manifestFile)) {
+    throw "Refusing to overwrite existing backup artifact: $dumpFile"
+}
 
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
-# Use cmd /c to preserve raw binary stdout from docker exec pg_dump without PowerShell UTF-16 encoding corruption
 cmd /c "docker exec $Container pg_dump -U $User -d $Database -Fc --no-owner --no-privileges > `"$dumpFile`""
 if ($LASTEXITCODE -ne 0) {
     if (Test-Path -LiteralPath $dumpFile) { Remove-Item -LiteralPath $dumpFile -Force }

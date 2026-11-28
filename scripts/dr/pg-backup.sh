@@ -1,12 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# OrynX PostgreSQL Consistent Backup Script (Step 37)
-# ==============================================================================
-# Produces a timestamped PostgreSQL custom-format (.dump) backup, SHA-256
-# checksum (.sha256), and JSON manifest (.manifest.json) without leaking credentials.
-#
-# Usage:
-#   bash scripts/dr/pg-backup.sh --container <container> --db <dbname> --user <user> --out-dir <dir>
+# OrynX PostgreSQL Consistent Backup Script (Step 37 — Hardened)
 # ==============================================================================
 set -euo pipefail
 
@@ -25,21 +19,28 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-if [[ -z "$CONTAINER" ]]; then
-  echo "[ERROR] --container is required (explicit target container avoids accidental backups)" >&2
-  exit 1
-fi
+IDENT_REGEX='^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'
+for val in "$CONTAINER" "$DB_NAME" "$DB_USER"; do
+  if [[ -z "$val" || ! "$val" =~ $IDENT_REGEX ]]; then
+    echo "[ERROR] Invalid identifier: '${val}' (must match ${IDENT_REGEX})" >&2
+    exit 1
+  fi
+done
 
 mkdir -p "$OUT_DIR"
 TS="$(date -u +%Y%m%dT%H%M%SZ)"
-BASE_NAME="orynx-${DB_NAME}-${TS}"
+RAND="$(head -c 2 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+BASE_NAME="orynx-${DB_NAME}-${TS}-$$-${RAND}"
 DUMP_FILE="${OUT_DIR}/${BASE_NAME}.dump"
 SHA_FILE="${OUT_DIR}/${BASE_NAME}.sha256"
 MANIFEST_FILE="${OUT_DIR}/${BASE_NAME}.manifest.json"
 
-START_NS="$(date +%s%N 2>/dev/null || echo 0)"
+if [[ -e "$DUMP_FILE" || -e "$SHA_FILE" || -e "$MANIFEST_FILE" ]]; then
+  echo "[ERROR] Refusing to overwrite existing backup artifact: ${DUMP_FILE}" >&2
+  exit 1
+fi
+
 docker exec "$CONTAINER" pg_dump -U "$DB_USER" -d "$DB_NAME" -Fc --no-owner --no-privileges > "$DUMP_FILE"
-END_NS="$(date +%s%N 2>/dev/null || echo 0)"
 
 if [[ ! -s "$DUMP_FILE" ]]; then
   rm -f "$DUMP_FILE"

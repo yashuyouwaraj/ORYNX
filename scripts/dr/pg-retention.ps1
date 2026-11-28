@@ -1,8 +1,9 @@
-<#
+﻿<#
 .SYNOPSIS
-    OrynX PostgreSQL Backup Retention Utility (Step 37).
+    OrynX PostgreSQL Backup Retention Utility (Step 37 — Hardened).
 .DESCRIPTION
-    Prunes backups older than -MaxAgeDays while always retaining at least -KeepMin most recent backups.
+    Prunes backups older than -MaxAgeDays while preserving at least -KeepMin most recent backups.
+    Refuses symlinks and enforces canonical containment within -BackupDir.
 #>
 param(
     [string]$BackupDir = ".\backups\postgres",
@@ -18,7 +19,11 @@ if (-not (Test-Path -LiteralPath $BackupDir)) {
     exit 0
 }
 
-$dumps = Get-ChildItem -LiteralPath $BackupDir -Filter "*.dump" | Sort-Object LastWriteTimeUtc -Descending
+$resolvedDir = (Resolve-Path -LiteralPath $BackupDir).Path
+$dumps = Get-ChildItem -LiteralPath $resolvedDir -Filter "*.dump" -File |
+    Where-Object { -not $_.LinkType -and ($_.DirectoryName -eq $resolvedDir) } |
+    Sort-Object LastWriteTimeUtc -Descending
+
 $cutoff = (Get-Date).ToUniversalTime().AddDays(-$MaxAgeDays)
 $pruned = 0
 
@@ -30,7 +35,15 @@ for ($i = 0; $i -lt $dumps.Count; $i++) {
         if ($DryRun) {
             Write-Output "[DRY-RUN] Would prune: $base.{dump,sha256,manifest.json}"
         } else {
-            Remove-Item -Force -ErrorAction SilentlyContinue "$base.dump", "$base.sha256", "$base.manifest.json"
+            foreach ($ext in @(".dump", ".sha256", ".manifest.json")) {
+                $target = "$base$ext"
+                if (Test-Path -LiteralPath $target) {
+                    $item = Get-Item -LiteralPath $target
+                    if (-not $item.LinkType -and ($item.DirectoryName -eq $resolvedDir)) {
+                        Remove-Item -LiteralPath $target -Force
+                    }
+                }
+            }
             Write-Output "[PRUNED] $base.{dump,sha256,manifest.json}"
         }
         $pruned++

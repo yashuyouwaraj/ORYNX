@@ -1,10 +1,9 @@
 ﻿<#
 .SYNOPSIS
-    OrynX Environment Configuration Validator (Step 37).
+    OrynX Environment Configuration Validator (Step 37 — Hardened).
 .DESCRIPTION
     Validates .env or .env.example without ever printing secret values or modifying the file.
-.EXAMPLE
-    .\scripts\ops\validate-env.ps1 -File .env.example -Template
+    Detects duplicate keys and strips matching surrounding quotes before checking lengths/placeholders.
 #>
 param(
     [string]$File = ".env",
@@ -19,24 +18,36 @@ if (-not (Test-Path -LiteralPath $File)) {
     exit 1
 }
 
-$vars = @{}
-foreach ($rawLine in Get-Content -LiteralPath $File) {
-    $line = $rawLine.TrimEnd("`r")
-    if ([string]::IsNullOrWhiteSpace($line) -or $line.TrimStart().StartsWith("#")) { continue }
-    $idx = $line.IndexOf("=")
-    if ($idx -gt 0) {
-        $k = $line.Substring(0, $idx).Trim()
-        $v = $line.Substring($idx + 1)
-        $vars[$k] = $v
+function Strip-MatchingQuotes([string]$s) {
+    if ($s.Length -ge 2) {
+        if (($s.StartsWith('"') -and $s.EndsWith('"')) -or ($s.StartsWith("'") -and $s.EndsWith("'"))) {
+            return $s.Substring(1, $s.Length - 2)
+        }
     }
+    return $s
 }
 
+$vars = @{}
 $errors = 0
 $warnings = 0
 
 function Fail([string]$msg) { Write-Output "[FAIL] $msg"; $script:errors++ }
 function Warn([string]$msg) { Write-Output "[WARN] $msg"; $script:warnings++ }
 function Pass([string]$msg) { Write-Output "[PASS] $msg" }
+
+foreach ($rawLine in Get-Content -LiteralPath $File) {
+    $line = $rawLine.TrimEnd("`r")
+    if ([string]::IsNullOrWhiteSpace($line) -or $line.TrimStart().StartsWith("#")) { continue }
+    $idx = $line.IndexOf("=")
+    if ($idx -gt 0) {
+        $k = $line.Substring(0, $idx).Trim()
+        $v = Strip-MatchingQuotes ($line.Substring($idx + 1).Trim())
+        if ($vars.ContainsKey($k)) {
+            Warn "Duplicate key detected in ${File}: $k (last value wins)"
+        }
+        $vars[$k] = $v
+    }
+}
 
 $required = @(
     "POSTGRES_DB",

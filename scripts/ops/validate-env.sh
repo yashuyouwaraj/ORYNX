@@ -1,12 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# OrynX Environment Configuration Validator (Step 37)
-# ==============================================================================
-# Validates an environment file (.env or .env.example) without ever printing
-# secret values or modifying the file.
-#
-# Usage:
-#   bash scripts/ops/validate-env.sh [--file .env] [--template] [--profile observability]
+# OrynX Environment Configuration Validator (Step 37 — Hardened)
 # ==============================================================================
 set -euo pipefail
 
@@ -31,23 +25,37 @@ if [[ ! -f "$ENV_FILE" ]]; then
   exit 1
 fi
 
-declare -A VARS=()
-while IFS= read -r line || [[ -n "$line" ]]; do
-  line="${line%$'\r'}"
-  [[ -z "$line" || "$line" =~ ^[[:space:]]*# ]] && continue
-  if [[ "$line" =~ ^([A-Za-z_][A-Za-z0-9_]*)=(.*)$ ]]; then
-    key="${BASH_REMATCH[1]}"
-    val="${BASH_REMATCH[2]}"
-    VARS["$key"]="$val"
-  fi
-done < "$ENV_FILE"
-
 ERRORS=0
 WARNINGS=0
 
 fail() { echo "[FAIL] $1"; ERRORS=$((ERRORS + 1)); }
 warn() { echo "[WARN] $1"; WARNINGS=$((WARNINGS + 1)); }
 pass() { echo "[PASS] $1"; }
+
+strip_quotes() {
+  local s="$1"
+  if (( ${#s} >= 2 )); then
+    if [[ ( "${s:0:1}" == '"' && "${s: -1}" == '"' ) || ( "${s:0:1}" == "'" && "${s: -1}" == "'" ) ]]; then
+      printf '%s' "${s:1:${#s}-2}"
+      return
+    fi
+  fi
+  printf '%s' "$s"
+}
+
+declare -A VARS=()
+while IFS= read -r line || [[ -n "$line" ]]; do
+  line="${line%$'\r'}"
+  [[ -z "$line" || "$line" =~ ^[[:space:]]*# ]] && continue
+  if [[ "$line" =~ ^([A-Za-z_][A-Za-z0-9_]*)=(.*)$ ]]; then
+    key="${BASH_REMATCH[1]}"
+    val="$(strip_quotes "${BASH_REMATCH[2]}")"
+    if [[ -v VARS["$key"] ]]; then
+      warn "Duplicate key detected in ${ENV_FILE}: ${key} (last value wins)"
+    fi
+    VARS["$key"]="$val"
+  fi
+done < "$ENV_FILE"
 
 REQUIRED_KEYS=(
   POSTGRES_DB
@@ -70,7 +78,6 @@ for k in "${REQUIRED_KEYS[@]}"; do
   fi
 done
 
-# JWT_SECRET length check (>= 32 bytes for HS256)
 jwt_val="${VARS[JWT_SECRET]:-}"
 if [[ -n "$jwt_val" ]]; then
   jwt_len="${#jwt_val}"
@@ -81,7 +88,6 @@ if [[ -n "$jwt_val" ]]; then
   fi
 fi
 
-# Database password consistency check (without printing values)
 if [[ -n "${VARS[POSTGRES_PASSWORD]:-}" && -n "${VARS[SPRING_DATASOURCE_PASSWORD]:-}" ]]; then
   if [[ "${VARS[POSTGRES_PASSWORD]}" != "${VARS[SPRING_DATASOURCE_PASSWORD]}" ]]; then
     warn "POSTGRES_PASSWORD and SPRING_DATASOURCE_PASSWORD differ (verify intentional separate DB roles)"
@@ -90,7 +96,6 @@ if [[ -n "${VARS[POSTGRES_PASSWORD]:-}" && -n "${VARS[SPRING_DATASOURCE_PASSWORD
   fi
 fi
 
-# ADMIN bootstrap safety check
 boot_enabled="${VARS[ORYNX_AUTH_BOOTSTRAP_ENABLED]:-false}"
 if [[ "${boot_enabled,,}" == "true" ]]; then
   warn "ORYNX_AUTH_BOOTSTRAP_ENABLED=true — disable after initial ADMIN provisioning"
@@ -106,7 +111,6 @@ else
   pass "ORYNX_AUTH_BOOTSTRAP_ENABLED is safely disabled"
 fi
 
-# Optional observability profile variables
 if [[ "$OBSERVABILITY_PROFILE" == "true" ]]; then
   for k in GRAFANA_ADMIN_PASSWORD POSTGRES_MONITOR_PASSWORD; do
     val="${VARS[$k]:-}"

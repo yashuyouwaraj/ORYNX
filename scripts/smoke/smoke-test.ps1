@@ -1,16 +1,25 @@
-<#
+﻿<#
 .SYNOPSIS
-    OrynX Live Multi-Container Smoke Test Framework (Step 37).
+    OrynX Live Multi-Container Smoke Test Framework (Step 37 — Hardened).
 .DESCRIPTION
     Validates a running OrynX Compose stack through Gateway: health, registration,
     login, profile, workflow create/list, and logout revocation. Non-destructive.
+    Requires explicit -GatewayUrl and refuses localhost targets unless -AllowLocalhost is passed.
 #>
 param(
-    [string]$GatewayUrl = "http://localhost:8080",
-    [int]$TimeoutSeconds = 60
+    [Parameter(Mandatory = $true)]
+    [string]$GatewayUrl,
+    [int]$TimeoutSeconds = 60,
+    [switch]$AllowLocalhost
 )
 
 $ErrorActionPreference = "Stop"
+
+$uri = [System.Uri]$GatewayUrl
+if (($uri.Host -in @("localhost", "127.0.0.1", "::1")) -and (-not $AllowLocalhost)) {
+    throw "[REFUSED] Smoke test targeting localhost ($GatewayUrl) requires -AllowLocalhost to prevent accidentally mutating a developer's live local stack."
+}
+
 $ts = (Get-Date).ToUniversalTime().ToString("yyyyMMddHHmmss")
 $smokeEmail = "smoke-$ts@orynx.local"
 $smokePass = "OrynX-Smoke-Passphrase-$ts!"

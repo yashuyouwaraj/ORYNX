@@ -1,13 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# OrynX PostgreSQL Safe Restore Script (Step 37)
-# ==============================================================================
-# Refuses destructive restoration by default. Requires explicit confirmation
-# flags and verifies backup SHA-256 checksum prior to restore.
-#
-# Usage:
-#   bash scripts/dr/pg-restore.sh --container <name> --dump <file.dump> \
-#     --target-db <db> --user <user> --confirm-destructive [--allow-primary-db]
+# OrynX PostgreSQL Safe Restore Script (Step 37 — Hardened)
 # ==============================================================================
 set -euo pipefail
 
@@ -30,8 +23,15 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-if [[ -z "$CONTAINER" || -z "$DUMP_FILE" || -z "$TARGET_DB" ]]; then
-  echo "[ERROR] --container, --dump, and --target-db are all required." >&2
+IDENT_REGEX='^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'
+for val in "$CONTAINER" "$TARGET_DB" "$DB_USER"; do
+  if [[ -z "$val" || ! "$val" =~ $IDENT_REGEX ]]; then
+    echo "[REFUSED] Invalid identifier '${val}' (must match ${IDENT_REGEX})" >&2
+    exit 1
+  fi
+done
+if [[ -z "$DUMP_FILE" ]]; then
+  echo "[ERROR] --dump is required." >&2
   exit 1
 fi
 
@@ -40,8 +40,9 @@ if [[ "$CONFIRM_DESTRUCTIVE" != "true" ]]; then
   exit 1
 fi
 
-if [[ "$TARGET_DB" == "orynx" && "$ALLOW_PRIMARY_DB" != "true" ]]; then
-  echo "[REFUSED] Target database 'orynx' is protected. Pass --allow-primary-db explicitly to restore into primary DB." >&2
+NORM_DB="${TARGET_DB,,}"
+if [[ ( "$NORM_DB" == "orynx" || "$NORM_DB" == "postgres" || "$NORM_DB" == *prod* ) && "$ALLOW_PRIMARY_DB" != "true" ]]; then
+  echo "[REFUSED] Target database '${TARGET_DB}' is protected. Pass --allow-primary-db explicitly to restore into primary/production DB." >&2
   exit 1
 fi
 
