@@ -184,6 +184,20 @@ class Step34OrchestratorOutboxAdminTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"reason\":\"check\"}"))
                 .andExpect(status().isConflict());
+
+        // 5. Malformed JSON and non-numeric page -> 400 Bad Request (AUD-003)
+        mockMvc.perform(post("/api/v1/admin/outbox/orchestrator/events/evt-1/replay")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{broken"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("Malformed request body"));
+
+        mockMvc.perform(get("/api/v1/admin/outbox/orchestrator/events")
+                        .param("page", "notANumber")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("Invalid parameter value for 'page'"));
     }
 
     private String signToken(Long userId, String email, String role, long ttlMs) {
