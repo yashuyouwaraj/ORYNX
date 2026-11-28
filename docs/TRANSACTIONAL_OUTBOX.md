@@ -101,7 +101,23 @@ Schema compatibility (`V2` is strictly additive) is **not** sufficient for safe 
 
 ---
 
-## 9. Known Limitations & Explicitly Deferred to Step 33B
+## 9. Execution-Service Transactional Outbox & Distributed Event Consistency (Step 33B)
 
-- **Execution-Service Transactional Outbox (`Step 33B`):** Outbound `task-started`, `task-completed`, `workflow-completed`, and `workflow-execution-paused` events from `execution-service` are not yet backed by an execution-side outbox; Step 33B will co-commit `execution_outbox_events` inside `TaskCheckpointService` (`REQUIRES_NEW`) and `ExecutionCoordinationService` (`@Transactional`).
-- **Cross-Topic `task-completed` vs `workflow-completed` Ordering (`Step 33B`):** `ExecutionEventConsumer.consumeTaskCompleted()` currently suppresses late `task-completed` events if `workflow-completed` is processed first; resolving this is an explicit Step 33B requirement.
+Step 33B extends the transactional outbox guarantee symmetrically to `execution-service`:
+
+- **Service-Owned Schema (`V2__add_execution_outbox_events.sql`):**
+  - Adds `workflow_execution_coordination.outbox_sequence BIGINT NOT NULL DEFAULT 0` (mapped `insertable=false, updatable=false` on the JPA entity so JPA dirty-checking never overwrites atomic SQL increments).
+  - Creates `execution_outbox_events` with `aggregate_sequence BIGINT NOT NULL`, `UNIQUE (event_id)`, `UNIQUE (aggregate_id, aggregate_sequence)`, strict `CHECK` constraints, and partial index `idx_exec_outbox_aggregate_blocking` covering `('PENDING', 'CLAIMED', 'RETRY_WAIT', 'DEAD_LETTERED')`.
+  - Creates `execution_outbox_replay_audit` with `ON DELETE SET NULL` FK so immutable replay history survives `PUBLISHED` retention cleanup.
+- **Serialized Per-Workflow Sequence Under Parallel DAG Execution:**
+  - `ExecutionOutboxWriter.enqueue(...)` (`Propagation.MANDATORY`) atomically allocates `aggregate_sequence` via `UPDATE workflow_execution_coordination SET outbox_sequence = outbox_sequence + 1 WHERE workflow_id = :workflowId RETURNING outbox_sequence` (holding the row lock until commit/rollback so allocation order equals commit order with zero cross-workflow contention; falls back to `pg_advisory_xact_lock` when no coordination row exists).
+- **Strict `DEAD_LETTERED` Head-of-Line Barrier:**
+  - Unlike `orchestrator_outbox_events`, `ExecutionOutboxStore.claimNextBatch()` includes `DEAD_LETTERED` in the per-workflow `NOT EXISTS` barrier so a dead-lettered `task-completed` event blocks subsequent `workflow-completed` events for that same workflow until resolved/replayed, while unrelated workflows proceed independently.
+- **Atomic Co-Commit Boundaries:**
+  - `TaskCheckpointService.markTaskRunning` / `markTaskTerminal` (`REQUIRES_NEW` + insert-race retry; suppressed regressions return `false` and enqueue zero duplicate rows).
+  - `ExecutionCoordinationService.markCompleted` / `markPaused` / `reclaimForRecovery` (`@Transactional`; fenced workers throw `StaleWorkerExecutionException` before enqueueing).
+- **Orchestrator Cross-Topic Race Tolerance:**
+  - `ExecutionEventConsumer.consumeTaskCompleted()` settles `PENDING`/`RUNNING` tasks for exact matching-generation (`event.generation == execution.executionGeneration`) events even if `workflow-completed` arrived first on its separate topic, while strictly rejecting `CANCELLED` workflows, stale generations, and unversioned events against terminal workflows.
+- **Mixed-Version Deployment & Safe Rollback Protocol:**
+  1. Deploy Step 33B `orchestrator-service` first (backward-compatible with Step 33A `execution-service`), then Step 33B `execution-service` (Flyway V2 is purely additive).
+  2. To safely roll back Step 33B `execution-service` to Step 33A: set `ORYNX_EXECUTION_OUTBOX_WRITE_ENABLED=false` while keeping `ORYNX_EXECUTION_OUTBOX_RELAY_ENABLED=true`, wait until `SELECT COUNT(*) FROM execution_outbox_events WHERE status IN ('PENDING', 'CLAIMED', 'RETRY_WAIT')` reaches `0`, reconcile any `DEAD_LETTERED` rows, then deploy Step 33A binaries while retaining the V2 tables.

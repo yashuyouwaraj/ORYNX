@@ -182,13 +182,11 @@ public class ExecutionEventConsumer {
         }
 
         Optional<Workflow> workflowOptional = workflowRepository.findById(event.getWorkflowId());
-        if (workflowOptional.isPresent()) {
-            WorkflowStatus wfStatus = workflowOptional.get().getStatus();
-            if (wfStatus == WorkflowStatus.CANCELLED || wfStatus == WorkflowStatus.COMPLETED) {
-                log.info("Workflow {} is in terminal state {}. Suppressing late task-completed event for order {}.",
-                        event.getWorkflowId(), wfStatus, event.getExecutionOrder());
-                return;
-            }
+        WorkflowStatus wfStatus = workflowOptional.map(Workflow::getStatus).orElse(null);
+        if (wfStatus == WorkflowStatus.CANCELLED) {
+            log.info("Workflow {} is CANCELLED. Suppressing late task-completed event for order {}.",
+                    event.getWorkflowId(), event.getExecutionOrder());
+            return;
         }
 
         Optional<WorkflowExecution> executionOptional =
@@ -197,9 +195,28 @@ public class ExecutionEventConsumer {
                 );
 
         boolean executionModified = false;
-        WorkflowExecution execution = null;
-        if (executionOptional.isPresent()) {
-            execution = executionOptional.get();
+        WorkflowExecution execution = executionOptional.orElse(null);
+        WorkflowTask task = taskOptional.get();
+
+        // Step 33B: Cross-topic race tolerance — workflow-completed and task-completed travel on
+        // separate Kafka topics. When workflow is already COMPLETED/FAILED, allow exact matching-generation
+        // task-completed events to settle still-PENDING/RUNNING tasks without mutating terminal workflow state.
+        // Unversioned events, mismatched/stale generations, or already-settled tasks remain strictly suppressed.
+        if (wfStatus == WorkflowStatus.COMPLETED || wfStatus == WorkflowStatus.FAILED) {
+            boolean exactMatchingGen = execution != null
+                    && event.getGeneration() != null
+                    && execution.getExecutionGeneration() != null
+                    && Objects.equals(event.getGeneration(), execution.getExecutionGeneration());
+            boolean taskUnsettled = task.getStatus() == TaskStatus.PENDING || task.getStatus() == TaskStatus.RUNNING;
+            if (!exactMatchingGen || !taskUnsettled) {
+                log.info("Workflow {} is in terminal state {}. Suppressing late task-completed event for order {} (eventGen={}, activeGen={}, taskStatus={}).",
+                        event.getWorkflowId(), wfStatus, event.getExecutionOrder(),
+                        event.getGeneration(), execution != null ? execution.getExecutionGeneration() : null, task.getStatus());
+                return;
+            }
+            log.info("Workflow {} is already {} (gen={}); settling late matching-generation task-completed for {} (currentTaskStatus={}).",
+                    event.getWorkflowId(), wfStatus, event.getGeneration(), task.getName(), task.getStatus());
+        } else if (execution != null) {
             Long beforeGen = execution.getExecutionGeneration();
             if (isStaleGeneration(execution, event.getGeneration(), event.getWorkflowId(), "task-completed")) {
                 return;
@@ -209,7 +226,6 @@ public class ExecutionEventConsumer {
             }
         }
 
-        WorkflowTask task = taskOptional.get();
         TaskStatus targetStatus;
         if (event.isSkipped()) {
             targetStatus = TaskStatus.SKIPPED;

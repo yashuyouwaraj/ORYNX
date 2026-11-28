@@ -1,10 +1,10 @@
-# Runbook: Outbox Dead-Letter, Backlog Lag & Safe Rollback (Step 33A)
+# Runbook: Outbox Dead-Letter, Backlog Lag & Safe Rollback (Steps 33A & 33B)
 
 ## 1. What the Alert Means
-One of the orchestrator transactional outbox alerts has fired:
-- `OutboxDeadLetterEventsDetected` (`critical`): One or more `orchestrator_outbox_events` rows entered `DEAD_LETTERED` after exhausting retries or encountering a non-retryable serialization/contract error.
-- `OutboxPendingBacklogHigh` (`warning`): Active (`PENDING`, `CLAIMED`, `RETRY_WAIT`) outbox backlog has exceeded 100 events for more than 3 minutes.
-- `OutboxRelayRetryRateElevated` (`warning`): Sustained relay publish retries (`> 0.5/s` over 5m), typically indicating Kafka broker degradation or connectivity issues.
+One of the transactional outbox alerts (`orchestrator-service` or `execution-service`) has fired:
+- `OutboxDeadLetterEventsDetected` / `ExecutionOutboxDeadLetterEventsDetected` (`critical`): One or more `orchestrator_outbox_events` or `execution_outbox_events` rows entered `DEAD_LETTERED` after exhausting retries or encountering a non-retryable serialization/contract error. Note: in `execution-service`, a `DEAD_LETTERED` row blocks subsequent `aggregate_sequence` events for the same workflow until resolved/replayed.
+- `OutboxPendingBacklogHigh` / `ExecutionOutboxPendingBacklogHigh` (`warning`): Active (`PENDING`, `CLAIMED`, `RETRY_WAIT`) outbox backlog has exceeded 100 events for more than 3 minutes.
+- `OutboxRelayRetryRateElevated` / `ExecutionOutboxRelayRetryRateElevated` (`warning`): Sustained relay publish retries (`> 0.5/s` over 5m), typically indicating Kafka broker degradation or connectivity issues.
 
 ## 2. User / Business Impact
 Workflow lifecycle commands (`workflow-execution`, `workflow-paused`, `workflow-resumed`, `workflow-cancelled`) are durably committed in PostgreSQL and will not be lost, but delivery to `execution-service` is delayed (or halted for `DEAD_LETTERED` events) until the underlying broker/payload fault is resolved.
@@ -60,12 +60,9 @@ sum by (topic) (rate(orynx_outbox_published_total{service="orchestrator-service"
 1. Verify the target workflow's current `workflows.status` and `workflow_executions.execution_generation` before replaying.
 2. Replay valid `DEAD_LETTERED` rows atomically through `OutboxReplayService.replayDeadLetteredEvent(eventId, initiatedBy, reason)` so `replay_count` increments and `orchestrator_outbox_replay_audit` records immutable provenance.
 
-### B. Safe Operational Rollback (Step 33A -> Step 32)
-Never deploy Step 32 binaries while `PENDING`, `CLAIMED`, or `RETRY_WAIT` rows exist (Step 32 has no outbox relay and would strand those commands):
-1. Set `ORYNX_OUTBOX_WRITE_ENABLED=false` while keeping `ORYNX_OUTBOX_RELAY_ENABLED=true` on Step 33A `orchestrator-service`.
-2. Wait until `SELECT COUNT(*) FROM orchestrator_outbox_events WHERE status IN ('PENDING', 'CLAIMED', 'RETRY_WAIT')` equals `0`.
-3. Gracefully stop Step 33A `orchestrator-service` and deploy Step 32 (`2f89794`), retaining `orchestrator_outbox_events` and `orchestrator_outbox_replay_audit`. If `execution-service` remains on Step 33A during Step 32 rollback, temporarily set `ORYNX_EXECUTION_CONTROL_EVENTS_ALLOW_UNVERSIONED_LEGACY=true`.
-4. Before returning to Step 33A, confirm zero active outbox rows, reconcile any `DEAD_LETTERED` rows against current workflow state, re-enable `WRITE_ENABLED=true` + `RELAY_ENABLED=true`, and reset `ALLOW_UNVERSIONED_LEGACY=false`.
+### B. Safe Operational Rollback
+- **Step 33A (`orchestrator-service`) -> Step 32:** Set `ORYNX_OUTBOX_WRITE_ENABLED=false` while keeping `ORYNX_OUTBOX_RELAY_ENABLED=true`, wait until `SELECT COUNT(*) FROM orchestrator_outbox_events WHERE status IN ('PENDING', 'CLAIMED', 'RETRY_WAIT')` equals `0`, then deploy Step 32 (`2f89794`), retaining the outbox tables. If `execution-service` remains on Step 33A/33B, temporarily set `ORYNX_EXECUTION_CONTROL_EVENTS_ALLOW_UNVERSIONED_LEGACY=true`.
+- **Step 33B (`execution-service`) -> Step 33A:** Set `ORYNX_EXECUTION_OUTBOX_WRITE_ENABLED=false` while keeping `ORYNX_EXECUTION_OUTBOX_RELAY_ENABLED=true`, wait until `SELECT COUNT(*) FROM execution_outbox_events WHERE status IN ('PENDING', 'CLAIMED', 'RETRY_WAIT')` equals `0`, reconcile any `DEAD_LETTERED` rows in `execution_outbox_events` via `ExecutionOutboxReplayService.replayDeadLetteredEvent(...)`, then deploy Step 33A binaries while retaining `execution_outbox_events`, `execution_outbox_replay_audit`, and `workflow_execution_coordination.outbox_sequence`.
 
 ## 9. Escalation Criteria
 Escalate to the platform on-call engineer if:
