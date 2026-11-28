@@ -51,6 +51,10 @@ public class TaskCheckpointService {
     @Autowired(required = false)
     private ExecutionOutboxWriter outboxWriter;
 
+    public boolean isOutboxConfigured() {
+        return outboxWriter != null;
+    }
+
     public boolean isOutboxWriteEnabled() {
         return outboxWriter != null && outboxWriter.isWriteEnabled();
     }
@@ -124,7 +128,7 @@ public class TaskCheckpointService {
             return executeWithInsertRaceRetry(workflowId, taskKey, () -> {
                 boolean transitioned = doMarkTaskRunning(workflowId, taskKey, taskName, taskType, executionOrder,
                         dependsOnJson, generation, workerId, attempt);
-                if (transitioned && outboxSpec != null && isOutboxWriteEnabled()) {
+                if (transitioned && outboxSpec != null && isOutboxConfigured()) {
                     outboxWriter.enqueue(outboxSpec);
                 }
                 return transitioned;
@@ -272,7 +276,7 @@ public class TaskCheckpointService {
                 boolean mutated = doMarkTaskTerminal(workflowId, taskKey, taskName, taskType, executionOrder,
                         dependsOnJson, terminalStatus, generation, workerId, attempts, boundedOutput,
                         errorMessage, effectiveSkipReason);
-                if (mutated && outboxSpec != null && isOutboxWriteEnabled()) {
+                if (mutated && outboxSpec != null && isOutboxConfigured()) {
                     outboxWriter.enqueue(outboxSpec);
                 }
                 return mutated;

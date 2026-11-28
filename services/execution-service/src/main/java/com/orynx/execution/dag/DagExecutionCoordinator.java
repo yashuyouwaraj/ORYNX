@@ -507,7 +507,7 @@ public class DagExecutionCoordinator {
             // Durable RUNNING checkpoint (idempotent & generation-fenced)
             if (checkpointService != null) {
                 boolean shouldRun;
-                if (checkpointService.isOutboxWriteEnabled()) {
+                if (checkpointService.isOutboxConfigured()) {
                     shouldRun = checkpointService.markTaskRunning(
                             state.workflowId,
                             node.taskKey,
@@ -880,7 +880,7 @@ public class DagExecutionCoordinator {
                     .outputJson(outputJson)
                     .build();
 
-            if (checkpointService != null && checkpointService.isOutboxWriteEnabled()) {
+            if (checkpointService != null && checkpointService.isOutboxConfigured()) {
                 checkpointService.markTaskTerminal(
                         state.workflowId, node.taskKey, node.name, node.taskType, node.executionOrder,
                         node.dependsOnJson, TaskCheckpointStatus.COMPLETED, state.generation, state.instanceId,
@@ -942,7 +942,7 @@ public class DagExecutionCoordinator {
                     .errorMessage(errorMessage)
                     .build();
 
-            if (checkpointService != null && checkpointService.isOutboxWriteEnabled()) {
+            if (checkpointService != null && checkpointService.isOutboxConfigured()) {
                 checkpointService.markTaskTerminal(
                         state.workflowId, node.taskKey, node.name, node.taskType, node.executionOrder,
                         node.dependsOnJson, TaskCheckpointStatus.FAILED, state.generation, state.instanceId,
@@ -990,7 +990,7 @@ public class DagExecutionCoordinator {
                             .eventId("wf:" + state.workflowId + ":gen:" + state.generation + ":task-skipped:" + downstream.taskKey)
                             .errorMessage(skipMessage)
                             .build();
-                    if (checkpointService != null && checkpointService.isOutboxWriteEnabled()) {
+                    if (checkpointService != null && checkpointService.isOutboxConfigured()) {
                         checkpointService.markTaskTerminal(
                                 state.workflowId, downstream.taskKey, downstream.name, downstream.taskType,
                                 downstream.executionOrder, downstream.dependsOnJson,
@@ -1085,7 +1085,7 @@ public class DagExecutionCoordinator {
                     .eventId("wf:" + state.workflowId + ":gen:" + state.generation + ":task-skipped:" + node.taskKey)
                     .errorMessage(message)
                     .build();
-            if (checkpointService != null && checkpointService.isOutboxWriteEnabled()) {
+            if (checkpointService != null && checkpointService.isOutboxConfigured()) {
                 checkpointService.markTaskTerminal(
                         state.workflowId, node.taskKey, node.name, node.taskType, node.executionOrder,
                         node.dependsOnJson, TaskCheckpointStatus.SKIPPED, state.generation, state.instanceId,
@@ -1139,7 +1139,7 @@ public class DagExecutionCoordinator {
                     .eventId("wf:" + state.workflowId + ":gen:" + state.generation + ":task-cancelled:" + node.taskKey)
                     .errorMessage("Workflow cancelled")
                     .build();
-            if (checkpointService != null && checkpointService.isOutboxWriteEnabled()) {
+            if (checkpointService != null && checkpointService.isOutboxConfigured()) {
                 checkpointService.markTaskTerminal(
                         state.workflowId, node.taskKey, node.name, node.taskType, node.executionOrder,
                         node.dependsOnJson, TaskCheckpointStatus.CANCELLED, state.generation, state.instanceId,
@@ -1202,7 +1202,7 @@ public class DagExecutionCoordinator {
                 .generation(generation)
                 .eventId("wf:" + workflowId + ":gen:" + generation + ":workflow-completed")
                 .build();
-        if (coordinationService != null && coordinationService.isOutboxWriteEnabled()) {
+        if (coordinationService != null && coordinationService.isOutboxConfigured()) {
             ExecutionOutboxSpec spec = ExecutionOutboxSpec.forWorkflowCompleted(completedEvent);
             if (instanceId != null) {
                 coordinationService.markCompleted(workflowId, generation, instanceId, true, spec);
@@ -1232,7 +1232,7 @@ public class DagExecutionCoordinator {
                 .generation(generation)
                 .eventId("wf:" + workflowId + ":gen:" + generation + ":workflow-completed")
                 .build();
-        if (coordinationService != null && coordinationService.isOutboxWriteEnabled()) {
+        if (coordinationService != null && coordinationService.isOutboxConfigured()) {
             ExecutionOutboxSpec spec = ExecutionOutboxSpec.forWorkflowCompleted(completedEvent);
             if (instanceId != null) {
                 coordinationService.markCompleted(workflowId, generation, instanceId, false, spec);
@@ -1277,7 +1277,7 @@ public class DagExecutionCoordinator {
                 .generation(generation)
                 .eventId("wf:" + workflowId + ":gen:" + generation + ":workflow-paused")
                 .build();
-        if (coordinationService != null && coordinationService.isOutboxWriteEnabled()) {
+        if (coordinationService != null && coordinationService.isOutboxConfigured()) {
             ExecutionOutboxSpec spec = ExecutionOutboxSpec.forWorkflowExecutionPaused(pausedEvent);
             if (instanceId != null) {
                 coordinationService.markPaused(workflowId, generation, instanceId, lastOrder, spec);
