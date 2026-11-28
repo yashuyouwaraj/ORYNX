@@ -3,8 +3,12 @@ package com.orynx.orchestrator.common.security;
 import com.orynx.orchestrator.common.exception.UnauthorizedException;
 import com.orynx.orchestrator.outbox.OutboxAdminForbiddenException;
 import io.jsonwebtoken.Claims;
+import io.jsonwebtoken.IncorrectClaimException;
+import io.jsonwebtoken.Jws;
 import io.jsonwebtoken.JwtException;
 import io.jsonwebtoken.Jwts;
+import io.jsonwebtoken.SignatureAlgorithm;
+import io.jsonwebtoken.UnsupportedJwtException;
 import io.jsonwebtoken.security.Keys;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -36,11 +40,22 @@ public class OrchestratorJwtService {
             throw new IllegalStateException("JWT secret is not configured securely");
         }
         Key key = Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
-        return Jwts.parserBuilder()
+        Jws<Claims> jws = Jwts.parserBuilder()
                 .setSigningKey(key)
                 .build()
-                .parseClaimsJws(token)
-                .getBody();
+                .parseClaimsJws(token);
+        String alg = jws.getHeader() != null ? jws.getHeader().getAlgorithm() : null;
+        if (!SignatureAlgorithm.HS256.getValue().equals(alg)) {
+            throw new UnsupportedJwtException("Unsupported JWT signing algorithm: " + alg);
+        }
+        Claims claims = jws.getBody();
+        if (claims.getIssuer() != null && !"orynx-auth".equals(claims.getIssuer())) {
+            throw new IncorrectClaimException(jws.getHeader(), claims, "Invalid JWT issuer");
+        }
+        if (claims.getAudience() != null && !"orynx-platform".equals(claims.getAudience())) {
+            throw new IncorrectClaimException(jws.getHeader(), claims, "Invalid JWT audience");
+        }
+        return claims;
     }
 
     public Long extractUserId(String token) {
