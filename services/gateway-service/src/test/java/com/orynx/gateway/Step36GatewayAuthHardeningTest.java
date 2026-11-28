@@ -121,5 +121,33 @@ class Step36GatewayAuthHardeningTest {
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + badAud));
         filter.filter(badAudReq, chain).block();
         assertThat(badAudReq.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+
+        // 5. Missing exp claim -> 401 (S36-AUD-02)
+        String noExp = Jwts.builder()
+                .setSubject("admin@orynx.local")
+                .setIssuer("orynx-auth")
+                .setAudience("orynx-platform")
+                .claim("userId", 1L)
+                .claim("role", "ADMIN")
+                .setIssuedAt(new Date())
+                .signWith(Keys.hmacShaKeyFor(SECRET.getBytes(StandardCharsets.UTF_8)), SignatureAlgorithm.HS256)
+                .compact();
+        MockServerWebExchange noExpReq = MockServerWebExchange.from(
+                MockServerHttpRequest.get("/api/v1/workflows")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + noExp));
+        filter.filter(noExpReq, chain).block();
+        assertThat(noExpReq.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+
+        // 6. alg=none unsigned JWT -> 401
+        String hdr = java.util.Base64.getUrlEncoder().withoutPadding()
+                .encodeToString("{\"alg\":\"none\",\"typ\":\"JWT\"}".getBytes(StandardCharsets.UTF_8));
+        String body = java.util.Base64.getUrlEncoder().withoutPadding()
+                .encodeToString("{\"sub\":\"admin@orynx.local\",\"userId\":1,\"role\":\"ADMIN\",\"exp\":4102444800}"
+                        .getBytes(StandardCharsets.UTF_8));
+        MockServerWebExchange algNoneReq = MockServerWebExchange.from(
+                MockServerHttpRequest.get("/api/v1/workflows")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + hdr + "." + body + "."));
+        filter.filter(algNoneReq, chain).block();
+        assertThat(algNoneReq.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
     }
 }
