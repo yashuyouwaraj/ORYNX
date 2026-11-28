@@ -332,7 +332,11 @@ class DistributedObservabilityTest {
                 "orynx_execution_duration_seconds_bucket",
                 "orynx_execution_duration_seconds_count",
                 "orynx_execution_duration_seconds_sum",
-                "orynx_execution_duration_seconds_max"
+                "orynx_execution_duration_seconds_max",
+                "orynx_execution_kafka_assigned_partitions",
+                "orynx_execution_kafka_rebalances_total",
+                "orynx_execution_lease_acquisitions_total",
+                "orynx_execution_lease_heartbeats_total"
         );
 
         // Verify Redis coordination histogram and admission counter in real PrometheusMeterRegistry
