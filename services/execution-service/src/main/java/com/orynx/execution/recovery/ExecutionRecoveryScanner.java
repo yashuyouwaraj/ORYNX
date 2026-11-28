@@ -37,6 +37,10 @@ public class ExecutionRecoveryScanner {
     )
     public void scanAndRecoverAbandonedExecutions() {
         try {
+            if (coordinationService.isOutboxDrainMode()) {
+                log.warn("Execution outbox is in drain mode (write-enabled=false); pausing abandoned execution recovery scan.");
+                return;
+            }
             Instant now = Instant.now();
             List<WorkflowExecutionCoordination> abandoned = coordinationService.findAbandonedExecutions(now);
 
@@ -68,7 +72,7 @@ public class ExecutionRecoveryScanner {
         if (result.outcome() == ExecutionCoordinationService.RecoveryOutcome.FAILED_EXCEEDED_ATTEMPTS) {
             log.error("Workflow {} (id={}) exceeded maximum recovery attempts. Emitting workflow failure event.",
                     workflowName, workflowId);
-            if (!coordinationService.isOutboxWriteEnabled()) {
+            if (!coordinationService.isOutboxConfigured()) {
                 Long gen = result.coordination() != null ? result.coordination().getGeneration() : c.getGeneration();
                 executionEventProducer.publishWorkflowCompleted(
                         WorkflowCompletedEvent.builder()
@@ -110,7 +114,7 @@ public class ExecutionRecoveryScanner {
                         .generation(gen)
                         .eventId("wf:" + workflowId + ":gen:" + gen + ":workflow-completed")
                         .build();
-                if (coordinationService.isOutboxWriteEnabled()) {
+                if (coordinationService.isOutboxConfigured()) {
                     coordinationService.markCompleted(
                             workflowId,
                             false,

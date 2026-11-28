@@ -104,6 +104,12 @@ public class ExecutionOutboxWriter {
         if (spec == null) {
             throw new IllegalArgumentException("ExecutionOutboxSpec must not be null");
         }
+        if (!isWriteEnabled()) {
+            throw new ExecutionOutboxDisabledException(
+                    "Execution outbox writes are disabled (drain mode active); refusing to commit state transition without durable outbox capture for eventId="
+                            + spec.eventId()
+            );
+        }
         if (spec.eventId() == null || spec.eventId().isBlank()) {
             throw new IllegalArgumentException("Outbox eventId must not be null or blank");
         }

@@ -33,8 +33,16 @@ public class ExecutionCoordinationService {
     @Autowired(required = false)
     private ExecutionOutboxWriter outboxWriter;
 
+    public boolean isOutboxConfigured() {
+        return outboxWriter != null;
+    }
+
     public boolean isOutboxWriteEnabled() {
         return outboxWriter != null && outboxWriter.isWriteEnabled();
+    }
+
+    public boolean isOutboxDrainMode() {
+        return outboxWriter != null && !outboxWriter.isWriteEnabled();
     }
 
     public enum RecoveryOutcome {
@@ -338,7 +346,7 @@ public class ExecutionCoordinationService {
                     "Fenced worker cannot mark completion for workflow " + workflowId
             );
         }
-        if (outboxSpec != null && isOutboxWriteEnabled()) {
+        if (outboxSpec != null && isOutboxConfigured()) {
             outboxWriter.enqueue(outboxSpec);
         }
         log.info("Marked workflow {} as {} (gen={}) in coordination record", workflowId, targetStatus, generation);
@@ -357,7 +365,7 @@ public class ExecutionCoordinationService {
             c.setUpdatedAt(now);
             c.setLeaseExpiresAt(null);
             repository.save(c);
-            if (outboxSpec != null && isOutboxWriteEnabled()) {
+            if (outboxSpec != null && isOutboxConfigured()) {
                 outboxWriter.enqueue(outboxSpec);
             }
         });
@@ -391,7 +399,7 @@ public class ExecutionCoordinationService {
                     "Fenced worker cannot mark pause for workflow " + workflowId
             );
         }
-        if (outboxSpec != null && isOutboxWriteEnabled()) {
+        if (outboxSpec != null && isOutboxConfigured()) {
             outboxWriter.enqueue(outboxSpec);
         }
         log.info("Marked workflow {} as PAUSED (checkpoint={}, gen={}) in coordination record",
@@ -607,7 +615,7 @@ public class ExecutionCoordinationService {
             coordination.setUpdatedAt(now);
             coordination.setLeaseExpiresAt(null);
             repository.save(coordination);
-            if (outboxSpec != null && isOutboxWriteEnabled()) {
+            if (outboxSpec != null && isOutboxConfigured()) {
                 outboxWriter.enqueue(outboxSpec);
             }
             log.info("Marked workflow {} as PAUSED (checkpoint={}) in coordination record",
@@ -720,7 +728,7 @@ public class ExecutionCoordinationService {
             c.setUpdatedAt(now);
             c.setLeaseExpiresAt(null);
             WorkflowExecutionCoordination saved = repository.save(c);
-            if (isOutboxWriteEnabled()) {
+            if (isOutboxConfigured()) {
                 Long gen = saved.getGeneration();
                 outboxWriter.enqueue(ExecutionOutboxSpec.forWorkflowCompleted(
                         WorkflowCompletedEvent.builder()

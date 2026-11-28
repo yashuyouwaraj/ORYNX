@@ -223,7 +223,7 @@ public class WorkflowExecutionEngine {
                         boolean enqueuedViaOutbox = false;
                         try {
                             if (coordinationService != null) {
-                                if (coordinationService.isOutboxWriteEnabled()) {
+                                if (coordinationService.isOutboxConfigured()) {
                                     ExecutionOutboxSpec spec = ExecutionOutboxSpec.forWorkflowCompleted(failCompletedEvent);
                                     if (generation != null && instanceId != null) {
                                         coordinationService.markCompleted(workflowId, generation, instanceId, false, spec);
@@ -284,7 +284,7 @@ public class WorkflowExecutionEngine {
         boolean successEnqueuedViaOutbox = false;
         try {
             if (coordinationService != null) {
-                if (coordinationService.isOutboxWriteEnabled()) {
+                if (coordinationService.isOutboxConfigured()) {
                     ExecutionOutboxSpec spec = ExecutionOutboxSpec.forWorkflowCompleted(successCompletedEvent);
                     if (generation != null && instanceId != null) {
                         coordinationService.markCompleted(workflowId, generation, instanceId, true, spec);
@@ -381,7 +381,7 @@ public class WorkflowExecutionEngine {
         boolean enqueuedViaOutbox = false;
         if (coordinationService != null) {
             try {
-                if (coordinationService.isOutboxWriteEnabled()) {
+                if (coordinationService.isOutboxConfigured()) {
                     ExecutionOutboxSpec spec = ExecutionOutboxSpec.forWorkflowExecutionPaused(pausedEvent);
                     if (generation != null && instanceId != null) {
                         coordinationService.markPaused(workflowId, generation, instanceId, lastCompletedExecutionOrder, spec);

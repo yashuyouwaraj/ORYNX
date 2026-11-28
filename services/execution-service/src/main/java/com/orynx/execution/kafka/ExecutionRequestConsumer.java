@@ -9,6 +9,7 @@ import com.orynx.execution.execution.WorkflowExecutionDispatcher;
 import com.orynx.execution.execution.WorkflowPauseRegistry;
 import com.orynx.execution.observability.ExecutionKafkaTracePropagator;
 import com.orynx.execution.observability.ExecutionObservabilitySanitizer;
+import com.orynx.execution.outbox.ExecutionOutboxDisabledException;
 import com.orynx.execution.worker.ExecutionWorkerProperties;
 import com.orynx.execution.worker.WorkerQueueFullException;
 import com.orynx.execution.workflow.event.WorkflowExecutionRequestEvent;
@@ -60,8 +61,18 @@ public class ExecutionRequestConsumer {
         this.activeExecutionTracker = activeExecutionTracker;
     }
 
-    @KafkaListener(topics = "workflow-execution", groupId = "execution-service")
+    @KafkaListener(
+            topics = "workflow-execution",
+            groupId = "execution-service",
+            autoStartup = "${orynx.execution.outbox.write-enabled:true}"
+    )
     public void consume(WorkflowExecutionRequestEvent event, Acknowledgment acknowledgment) {
+        if (coordinationService != null && coordinationService.isOutboxDrainMode()) {
+            log.warn("Execution outbox is in drain mode (write-enabled=false); refusing workflow-execution intake without acknowledging offset.");
+            throw new ExecutionOutboxDisabledException(
+                    "Execution outbox is in drain mode (write-enabled=false); refusing new workflow execution intake"
+            );
+        }
         if (event == null || event.getWorkflowId() == null) {
             log.warn("Received malformed or null WorkflowExecutionRequestEvent. Discarding.");
             if (acknowledgment != null) {
