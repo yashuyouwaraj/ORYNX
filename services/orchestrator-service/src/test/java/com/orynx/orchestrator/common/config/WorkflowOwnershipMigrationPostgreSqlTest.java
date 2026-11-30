@@ -4,6 +4,9 @@ import org.junit.jupiter.api.*;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -13,7 +16,14 @@ import java.util.concurrent.*;
 import static org.assertj.core.api.Assertions.assertThat;
 
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
+@Testcontainers(disabledWithoutDocker = true)
 public class WorkflowOwnershipMigrationPostgreSqlTest {
+
+    @Container
+    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:17")
+            .withDatabaseName("orynx_wf_owner_test")
+            .withUsername("testuser")
+            .withPassword("testpass");
 
     static {
         TimeZone.setDefault(TimeZone.getTimeZone("UTC"));
@@ -29,9 +39,9 @@ public class WorkflowOwnershipMigrationPostgreSqlTest {
         System.setProperty("user.timezone", "UTC");
         DriverManagerDataSource dataSource = new DriverManagerDataSource();
         dataSource.setDriverClassName("org.postgresql.Driver");
-        dataSource.setUrl("jdbc:postgresql://localhost:5439/orynx_test?options=-c%20timezone=UTC");
-        dataSource.setUsername("testuser");
-        dataSource.setPassword("testpass");
+        dataSource.setUrl(POSTGRES.getJdbcUrl());
+        dataSource.setUsername(POSTGRES.getUsername());
+        dataSource.setPassword(POSTGRES.getPassword());
 
         jdbcTemplate = new JdbcTemplate(dataSource);
         transactionManager = new DataSourceTransactionManager(dataSource);

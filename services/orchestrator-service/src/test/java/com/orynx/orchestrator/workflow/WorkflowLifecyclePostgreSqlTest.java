@@ -5,6 +5,9 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.util.List;
 import java.util.TimeZone;
@@ -14,12 +17,19 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Real PostgreSQL Concurrency and Lifecycle Transition Integration Tests (Phase A, Step 14).
+ * Real PostgreSQL Concurrency and Lifecycle Transition Integration Tests.
  * Validates row-level locking (SELECT FOR UPDATE), atomic transitions, idempotency,
- * and checkpoint integrity under concurrent operations on PostgreSQL 17 at localhost:5439.
+ * and checkpoint integrity under concurrent operations on PostgreSQL 17 Testcontainers.
  */
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
+@Testcontainers(disabledWithoutDocker = true)
 public class WorkflowLifecyclePostgreSqlTest {
+
+    @Container
+    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:17")
+            .withDatabaseName("orynx_wf_lifecycle_test")
+            .withUsername("testuser")
+            .withPassword("testpass");
 
     static {
         TimeZone.setDefault(TimeZone.getTimeZone("UTC"));
@@ -35,9 +45,9 @@ public class WorkflowLifecyclePostgreSqlTest {
     static void setUpAll() {
         dataSource = new DriverManagerDataSource();
         dataSource.setDriverClassName("org.postgresql.Driver");
-        dataSource.setUrl("jdbc:postgresql://localhost:5439/orynx_test?options=-c%20timezone=UTC");
-        dataSource.setUsername("testuser");
-        dataSource.setPassword("testpass");
+        dataSource.setUrl(POSTGRES.getJdbcUrl());
+        dataSource.setUsername(POSTGRES.getUsername());
+        dataSource.setPassword(POSTGRES.getPassword());
 
         jdbcTemplate = new JdbcTemplate(dataSource);
         transactionManager = new DataSourceTransactionManager(dataSource);

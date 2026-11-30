@@ -65,7 +65,7 @@ jobs:
           JWT_SECRET: ci-auth-service-test-secret-at-least-32-bytes!!
         run: |
           chmod +x mvnw
-          ./mvnw -B test "-Dtest=!AuthServiceApplicationTests,!ActuatorSecurityTest,!AuthActuatorOverrideSecurityTest,!AuthDatabaseIndexMigrationPostgreSqlTest"
+          ./mvnw -B test "-Dtest=!AuthServiceApplicationTests,!ActuatorSecurityTest,!AuthActuatorOverrideSecurityTest"
       - name: Upload auth-service Surefire reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -143,7 +143,7 @@ jobs:
           JWT_SECRET: ci-execution-service-test-secret-at-least-32-bytes!!
         run: |
           chmod +x mvnw
-          ./mvnw -B test "-Dtest=!ExecutionCoordinationPostgreSqlTest,!ExecutionActuatorOverrideSecurityTest,!ExecutionServiceApplicationTests"
+          ./mvnw -B test "-Dtest=!ExecutionActuatorOverrideSecurityTest,!ExecutionServiceApplicationTests"
       - name: Upload execution-service Surefire reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -169,7 +169,7 @@ jobs:
           JWT_SECRET: ci-orchestrator-service-test-secret-at-least-32-bytes!!
         run: |
           chmod +x mvnw
-          ./mvnw -B test "-Dtest=!OrchestratorActuatorOverrideSecurityTest,!OrchestratorServiceApplicationTests,!DatabaseIndexAndPaginationSpringPostgreSqlTest,!WebSocketStompIntegrationTest,!WorkflowExecutionPausedConsumerUnitTest,!WorkflowExecutionPausedIntegrationTest,!OrchestratorKafkaIntegrationTest,!AnalyticsAndPerformanceAuthorizationPostgreSqlTest,!DatabaseIndexAndPaginationPostgreSqlTest,!WorkflowOwnershipMigrationPostgreSqlTest,!WorkflowStatusConstraintMigrationPostgreSqlTest,!DistributedLockIntegrationTest,!WorkflowAdmissionIntegrationTest,!WorkflowLifecyclePostgreSqlTest,!WorkflowSchedulerPostgreSqlTest"
+          ./mvnw -B test "-Dtest=!OrchestratorActuatorOverrideSecurityTest,!OrchestratorServiceApplicationTests,!DatabaseIndexAndPaginationSpringPostgreSqlTest,!WebSocketStompIntegrationTest,!WorkflowExecutionPausedConsumerUnitTest,!WorkflowExecutionPausedIntegrationTest,!OrchestratorKafkaIntegrationTest,!AnalyticsAndPerformanceAuthorizationPostgreSqlTest,!DistributedLockIntegrationTest,!WorkflowAdmissionIntegrationTest"
       - name: Upload orchestrator-service Surefire reports
         if: always()
         uses: actions/upload-artifact@v4

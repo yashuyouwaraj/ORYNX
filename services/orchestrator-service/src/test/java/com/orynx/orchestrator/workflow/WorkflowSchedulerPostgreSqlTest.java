@@ -4,6 +4,9 @@ import org.junit.jupiter.api.*;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -15,11 +18,18 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.*;
 
 /**
- * Real PostgreSQL Integration Tests for WorkflowScheduler reliability (Phase A, Step 9).
- * Tests against real PostgreSQL 17 test instance at localhost:5439.
+ * Real PostgreSQL Integration Tests for WorkflowScheduler reliability.
+ * Tests against an isolated PostgreSQL 17 Testcontainers instance.
  */
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
+@Testcontainers(disabledWithoutDocker = true)
 public class WorkflowSchedulerPostgreSqlTest {
+
+    @Container
+    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:17")
+            .withDatabaseName("orynx_wf_sched_test")
+            .withUsername("testuser")
+            .withPassword("testpass");
 
     static {
         TimeZone.setDefault(TimeZone.getTimeZone("UTC"));
@@ -33,9 +43,9 @@ public class WorkflowSchedulerPostgreSqlTest {
     static void setUpAll() {
         DriverManagerDataSource dataSource = new DriverManagerDataSource();
         dataSource.setDriverClassName("org.postgresql.Driver");
-        dataSource.setUrl("jdbc:postgresql://localhost:5439/orynx_test?options=-c%20timezone=UTC");
-        dataSource.setUsername("testuser");
-        dataSource.setPassword("testpass");
+        dataSource.setUrl(POSTGRES.getJdbcUrl());
+        dataSource.setUsername(POSTGRES.getUsername());
+        dataSource.setPassword(POSTGRES.getPassword());
 
         jdbcTemplate = new JdbcTemplate(dataSource);
         transactionManager = new DataSourceTransactionManager(dataSource);
