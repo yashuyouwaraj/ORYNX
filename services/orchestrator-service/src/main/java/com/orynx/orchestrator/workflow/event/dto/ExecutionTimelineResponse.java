@@ -32,5 +32,7 @@ public class ExecutionTimelineResponse {
     private String errorCode;
     private String message;
     private String metadataJson;
+    private String traceId;
+    private String spanId;
     private Integer schemaVersion;
 }
