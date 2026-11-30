@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 
 import WorkflowGraph from "@/components/WorkflowGraph";
@@ -301,6 +302,15 @@ export default function Home() {
               in one operational view.
             </p>
           </div>
+
+          <nav aria-label="Primary navigation" className="flex items-center gap-3">
+            <Link
+              href="/observability"
+              className="rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-4 py-2 text-xs font-medium text-cyan-300 transition hover:bg-cyan-500/20"
+            >
+              Observability &amp; Traces
+            </Link>
+          </nav>
         </header>
 
         <section className="space-y-8">
