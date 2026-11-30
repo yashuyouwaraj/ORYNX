@@ -39,6 +39,11 @@ export ORYNX_RELVERIFY_FRONTEND_PORT="${FRONTEND_PORT}"
 export ORYNX_RELVERIFY_SUBNET="172.29.38.0/24"
 export ORYNX_MONITORING_NETWORK_PREFIX="172.29.38."
 export ORYNX_AUTH_BOOTSTRAP_ENABLED="false"
+export ORYNX_AUTH_JWT_ACTIVE_KEY_ID="relverify-key-${TS}"
+export ORYNX_AUTH_JWT_PRIVATE_KEY_PEM="$(openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 2>/dev/null)"
+export ORYNX_AUTH_JWT_EPHEMERAL_DEV_KEY_ENABLED="false"
+export ORYNX_AUTH_JWT_LEGACY_HS256_ENABLED="false"
+export ORYNX_JWT_LEGACY_HS256_ENABLED="false"
 
 COMPOSE_ARGS=(
   -p "$PROJECT"
@@ -93,7 +98,15 @@ curl -sf -X POST "${GATEWAY_URL}/api/v1/users/register" -H "Content-Type: applic
 TOK="$(curl -sf -X POST "${GATEWAY_URL}/api/v1/users/login" -H "Content-Type: application/json" -d "{\"email\":\"${USER_EMAIL}\",\"password\":\"${USER_PASS}\"}" | sed -n 's/.*"data":"\([^"]*\)".*/\1/p')"
 [[ -n "$TOK" ]] || { echo "[FAIL] Missing JWT" >&2; exit 1; }
 [[ "$(curl -s -o /dev/null -w "%{http_code}" -H "Authorization: Bearer ${TOK}" "${GATEWAY_URL}/api/v1/admin/outbox/orchestrator/summary")" == "403" ]] || { echo "[FAIL] Expected 403 for USER on admin endpoint" >&2; exit 1; }
-echo "[PASS] Security boundaries verified (frontend=200, anon=401, malformed=401, actuator/env blocked, USER->admin=403)"
+JWKS_JSON="$(curl -sf "${GATEWAY_URL}/.well-known/jwks.json")"
+echo "$JWKS_JSON" | grep -q '"alg":"RS256"' || { echo "[FAIL] JWKS missing RS256 key" >&2; exit 1; }
+if echo "$JWKS_JSON" | grep -q '"d":'; then echo "[FAIL] JWKS exposed private parameter" >&2; exit 1; fi
+REV_EMAIL="relverify-rev-${TS}@orynx.local"
+curl -sf -X POST "${GATEWAY_URL}/api/v1/users/register" -H "Content-Type: application/json" -d "{\"email\":\"${REV_EMAIL}\",\"password\":\"${USER_PASS}\"}" >/dev/null
+REV_TOK="$(curl -sf -X POST "${GATEWAY_URL}/api/v1/users/login" -H "Content-Type: application/json" -d "{\"email\":\"${REV_EMAIL}\",\"password\":\"${USER_PASS}\"}" | sed -n 's/.*"data":"\([^"]*\)".*/\1/p')"
+curl -sf -X POST "${GATEWAY_URL}/api/v1/users/logout" -H "Authorization: Bearer ${REV_TOK}" >/dev/null
+[[ "$(curl -s -o /dev/null -w "%{http_code}" -H "Authorization: Bearer ${REV_TOK}" "${GATEWAY_URL}/api/v1/workflows")" == "401" ]] || { echo "[FAIL] Expected revoked JWT to return 401" >&2; exit 1; }
+echo "[PASS] Security boundaries & Step 39 RS256/JWKS/Redis-revocation verified (frontend=200, anon=401, malformed=401, actuator/env blocked, USER->admin=403, distributed-logout=401)"
 
 echo "[4/5] Running live end-to-end diamond DAG workflow, ownership & cancel checks..."
 WF_ID="$(curl -sf -X POST "${GATEWAY_URL}/api/v1/workflows" -H "Authorization: Bearer ${TOK}" -H "Content-Type: application/json" \

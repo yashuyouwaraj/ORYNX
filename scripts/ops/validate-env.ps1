@@ -55,7 +55,6 @@ $required = @(
     "POSTGRES_PASSWORD",
     "SPRING_DATASOURCE_USERNAME",
     "SPRING_DATASOURCE_PASSWORD",
-    "JWT_SECRET",
     "NVIDIA_API_KEY"
 )
 
@@ -70,13 +69,44 @@ foreach ($k in $required) {
     }
 }
 
+$privPem = if ($vars.ContainsKey("ORYNX_AUTH_JWT_PRIVATE_KEY_PEM")) { $vars["ORYNX_AUTH_JWT_PRIVATE_KEY_PEM"] } else { "" }
+$privPath = if ($vars.ContainsKey("ORYNX_AUTH_JWT_PRIVATE_KEY_PATH")) { $vars["ORYNX_AUTH_JWT_PRIVATE_KEY_PATH"] } else { "" }
+$ephemeralDev = if ($vars.ContainsKey("ORYNX_AUTH_JWT_EPHEMERAL_DEV_KEY_ENABLED")) { $vars["ORYNX_AUTH_JWT_EPHEMERAL_DEV_KEY_ENABLED"].Trim().ToLowerInvariant() } else { "false" }
+
+if ((-not $Template) -and [string]::IsNullOrWhiteSpace($privPem) -and [string]::IsNullOrWhiteSpace($privPath)) {
+    if ($ephemeralDev -eq "true") {
+        Warn "ORYNX_AUTH_JWT_EPHEMERAL_DEV_KEY_ENABLED=true — acceptable for local dev only, never in production"
+    } else {
+        Fail "RS256 signing requires ORYNX_AUTH_JWT_PRIVATE_KEY_PEM or ORYNX_AUTH_JWT_PRIVATE_KEY_PATH"
+    }
+} else {
+    Pass "RS256 signing key configuration present or template mode"
+}
+
+$jwksUri = if ($vars.ContainsKey("ORYNX_JWT_JWKS_URI")) { $vars["ORYNX_JWT_JWKS_URI"].Trim() } else { "" }
+if (-not [string]::IsNullOrWhiteSpace($jwksUri)) {
+    if ($jwksUri -notmatch "^https?://[^@/\s]+") {
+        Fail "ORYNX_JWT_JWKS_URI must be an http(s) URL without embedded credentials"
+    } else {
+        Pass "ORYNX_JWT_JWKS_URI format valid"
+    }
+}
+
+$legacyAuth = if ($vars.ContainsKey("ORYNX_AUTH_JWT_LEGACY_HS256_ENABLED")) { $vars["ORYNX_AUTH_JWT_LEGACY_HS256_ENABLED"].Trim().ToLowerInvariant() } else { "false" }
+$legacyVerify = if ($vars.ContainsKey("ORYNX_JWT_LEGACY_HS256_ENABLED")) { $vars["ORYNX_JWT_LEGACY_HS256_ENABLED"].Trim().ToLowerInvariant() } else { "false" }
 $jwt = if ($vars.ContainsKey("JWT_SECRET")) { $vars["JWT_SECRET"] } else { "" }
-if (-not [string]::IsNullOrEmpty($jwt)) {
+if ($legacyAuth -eq "true" -or $legacyVerify -eq "true") {
+    Warn "Legacy HS256 migration mode is enabled — ensure a sunset plan is active"
     $jwtBytes = [System.Text.Encoding]::UTF8.GetByteCount($jwt)
     if ($jwtBytes -lt 32) {
-        Fail "JWT_SECRET must be at least 32 UTF-8 bytes for HS256 (current: $jwtBytes bytes)"
+        Fail "JWT_SECRET must be at least 32 UTF-8 bytes when legacy HS256 is enabled (current: $jwtBytes bytes)"
+    }
+} elseif (-not [string]::IsNullOrEmpty($jwt)) {
+    $jwtBytes = [System.Text.Encoding]::UTF8.GetByteCount($jwt)
+    if ($jwtBytes -lt 32) {
+        Fail "JWT_SECRET must be at least 32 UTF-8 bytes if provided (current: $jwtBytes bytes)"
     } else {
-        Pass "JWT_SECRET satisfies >= 32-byte minimum length"
+        Pass "Optional JWT_SECRET satisfies >= 32-byte minimum length"
     }
 }
 

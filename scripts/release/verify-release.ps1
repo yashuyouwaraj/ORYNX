@@ -41,6 +41,51 @@ $env:ORYNX_RELVERIFY_SUBNET = "172.29.38.0/24"
 $env:ORYNX_MONITORING_NETWORK_PREFIX = "172.29.38."
 $env:ORYNX_AUTH_BOOTSTRAP_ENABLED = "false"
 
+# Step 39: Disposable RSA-2048 PKCS#8 private key (only injected into auth-service)
+function AddBytes($list, [byte[]]$arr) { foreach ($b in $arr) { $list.Add($b) } }
+function DerLen([int]$len) {
+    if ($len -lt 128) { return ,([byte[]]@([byte]$len)) }
+    $bytes = New-Object System.Collections.Generic.List[byte]
+    $v = $len
+    while ($v -gt 0) { $bytes.Insert(0, [byte]($v -band 0xFF)); $v = $v -shr 8 }
+    $bytes.Insert(0, [byte](0x80 -bor $bytes.Count))
+    return ,($bytes.ToArray())
+}
+function DerInt([byte[]]$unsigned) {
+    $buf = New-Object System.Collections.Generic.List[byte]
+    if ($unsigned[0] -ge 0x80) { $buf.Add(0x00) }
+    AddBytes $buf $unsigned
+    $out = New-Object System.Collections.Generic.List[byte]
+    $out.Add(0x02); AddBytes $out (DerLen $buf.Count); AddBytes $out $buf.ToArray()
+    return ,($out.ToArray())
+}
+function DerSeq([byte[]]$inner) {
+    $out = New-Object System.Collections.Generic.List[byte]
+    $out.Add(0x30); AddBytes $out (DerLen $inner.Length); AddBytes $out $inner
+    return ,($out.ToArray())
+}
+$rsa = [System.Security.Cryptography.RSA]::Create(2048)
+$p = $rsa.ExportParameters($true)
+$rsaSeqInner = New-Object System.Collections.Generic.List[byte]
+AddBytes $rsaSeqInner (DerInt ([byte[]]@(0)))
+foreach ($part in @($p.Modulus, $p.Exponent, $p.D, $p.P, $p.Q, $p.DP, $p.DQ, $p.InverseQ)) {
+    AddBytes $rsaSeqInner (DerInt $part)
+}
+$rsaSeq = DerSeq $rsaSeqInner.ToArray()
+$algId = [byte[]]@(0x30, 0x0D, 0x06, 0x09, 0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x01, 0x05, 0x00)
+$oct = New-Object System.Collections.Generic.List[byte]
+$oct.Add(0x04); AddBytes $oct (DerLen $rsaSeq.Length); AddBytes $oct $rsaSeq
+$pkcs8Inner = New-Object System.Collections.Generic.List[byte]
+AddBytes $pkcs8Inner (DerInt ([byte[]]@(0)))
+AddBytes $pkcs8Inner $algId
+AddBytes $pkcs8Inner $oct.ToArray()
+$pkcs8B64 = [Convert]::ToBase64String((DerSeq $pkcs8Inner.ToArray()))
+$env:ORYNX_AUTH_JWT_PRIVATE_KEY_PEM = "-----BEGIN PRIVATE KEY-----`n$pkcs8B64`n-----END PRIVATE KEY-----"
+$env:ORYNX_AUTH_JWT_ACTIVE_KEY_ID = "relverify-key-$ts"
+$env:ORYNX_AUTH_JWT_EPHEMERAL_DEV_KEY_ENABLED = "false"
+$env:ORYNX_AUTH_JWT_LEGACY_HS256_ENABLED = "false"
+$env:ORYNX_JWT_LEGACY_HS256_ENABLED = "false"
+
 $composeArgs = @(
     "-p", $project,
     "-f", (Join-Path $repoRoot "docker-compose.yml"),
@@ -113,7 +158,34 @@ try {
     try { Invoke-WebRequest -Uri "$gatewayUrl/api/v1/workflows" -Headers @{ Authorization = "Bearer malformed.jwt.token" } -UseBasicParsing -TimeoutSec 5 | Out-Null }
     catch { if ($_.Exception.Response.StatusCode.value__ -eq 401) { $malformedBlocked = $true } }
     if (-not $malformedBlocked) { throw "Expected 401 for malformed JWT on /api/v1/workflows" }
-    Write-Output "[PASS] Security boundaries verified (anon=401, malformed=401, actuator/env blocked, USER->admin=403)"
+
+    # Step 39: Verify JWKS endpoint, RS256 kid header, and distributed Redis revocation across services
+    $jwks = Invoke-RestMethod -Uri "$gatewayUrl/.well-known/jwks.json" -Method Get -TimeoutSec 5
+    if (-not $jwks.keys -or $jwks.keys.Count -lt 1) { throw "JWKS endpoint returned zero keys" }
+    $jwk0 = $jwks.keys[0]
+    if ($jwk0.kty -ne "RSA" -or $jwk0.alg -ne "RS256" -or -not $jwk0.kid) { throw "JWKS key missing RSA/RS256/kid" }
+    if ($jwk0.PSObject.Properties.Name -contains "d" -or $jwk0.PSObject.Properties.Name -contains "p" -or $jwk0.PSObject.Properties.Name -contains "q") {
+        throw "SECURITY VIOLATION: JWKS exposed private key parameters"
+    }
+    $hdrSeg = ($tok.Split(".")[0]).Replace("-", "+").Replace("_", "/")
+    switch ($hdrSeg.Length % 4) { 2 { $hdrSeg += "==" } 3 { $hdrSeg += "=" } }
+    $jwtHdr = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($hdrSeg)) | ConvertFrom-Json
+    if ($jwtHdr.alg -ne "RS256" -or $jwtHdr.kid -ne $jwk0.kid) {
+        throw "Expected RS256 JWT with kid=$($jwk0.kid), got alg=$($jwtHdr.alg) kid=$($jwtHdr.kid)"
+    }
+    # Verify distributed logout revocation blocks orchestrator-service via Gateway + Redis
+    $revEmail = "relverify-rev-$ts@orynx.local"
+    $revCred = @{ email = $revEmail; password = $userPass } | ConvertTo-Json
+    Invoke-RestMethod -Uri "$gatewayUrl/api/v1/users/register" -Method Post -ContentType "application/json" -Body $revCred | Out-Null
+    $revTok = (Invoke-RestMethod -Uri "$gatewayUrl/api/v1/users/login" -Method Post -ContentType "application/json" -Body $revCred).data
+    $revHdrs = @{ Authorization = "Bearer $revTok" }
+    Invoke-RestMethod -Uri "$gatewayUrl/api/v1/workflows" -Headers $revHdrs -Method Get -TimeoutSec 5 | Out-Null
+    Invoke-RestMethod -Uri "$gatewayUrl/api/v1/users/logout" -Headers $revHdrs -Method Post -TimeoutSec 5 | Out-Null
+    $revokedRejected = $false
+    try { Invoke-WebRequest -Uri "$gatewayUrl/api/v1/workflows" -Headers $revHdrs -UseBasicParsing -TimeoutSec 5 | Out-Null }
+    catch { if ($_.Exception.Response.StatusCode.value__ -eq 401) { $revokedRejected = $true } }
+    if (-not $revokedRejected) { throw "Expected revoked JWT to be rejected with 401 on /api/v1/workflows" }
+    Write-Output "[PASS] Security boundaries & Step 39 RS256/JWKS/Redis-revocation verified (anon=401, malformed=401, actuator/env blocked, USER->admin=403, kid=$($jwk0.kid), distributed-logout=401)"
 
     Write-Output "[4/5] Running live end-to-end DAG workflow creation, execution, completion & ownership checks..."
     $wfReq = @{
