@@ -26,7 +26,6 @@ import java.util.Map;
  * and audited single-event replay via {@link OutboxReplayService}.
  */
 @Service
-@RequiredArgsConstructor
 @Slf4j
 public class OrchestratorOutboxAdminService {
 
@@ -38,6 +37,20 @@ public class OrchestratorOutboxAdminService {
     private final OrchestratorOutboxRepository outboxRepository;
     private final OutboxReplayService replayService;
     private final OutboxProperties outboxProperties;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.orynx.orchestrator.workflow.event.WorkflowEventRecorder workflowEventRecorder;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public OrchestratorOutboxAdminService(
+            OrchestratorOutboxRepository outboxRepository,
+            OutboxReplayService replayService,
+            OutboxProperties outboxProperties
+    ) {
+        this.outboxRepository = outboxRepository;
+        this.replayService = replayService;
+        this.outboxProperties = outboxProperties;
+    }
 
     @Transactional(readOnly = true)
     public OrchestratorOutboxAdminDtos.OutboxSummaryResponse getSummary() {
@@ -165,6 +178,22 @@ public class OrchestratorOutboxAdminService {
             log.info("Admin outbox replay succeeded: service={}, eventId={}, aggregateId={}, initiatedBy={}, replaySeq={}, reason='{}', result={}",
                     SERVICE_NAME, audit.getEventId(), aggregateId, audit.getInitiatedBy(),
                     audit.getReplaySequence(), audit.getReason(), audit.getResultingStatus());
+            if (workflowEventRecorder != null && aggregateId != null && aggregateId.chars().allMatch(Character::isDigit) && !aggregateId.isBlank()) {
+                workflowEventRecorder.record(com.orynx.orchestrator.workflow.event.WorkflowEventRecorder.RecordRequest.builder()
+                        .workflowId(Long.parseLong(aggregateId))
+                        .eventType("ADMIN_OUTBOX_REPLAY")
+                        .eventCategory("ADMIN")
+                        .sourceService("orchestrator-service")
+                        .actorType("ADMIN")
+                        .actorId(principal.operatorId())
+                        .previousState(audit.getPreviousStatus() != null ? audit.getPreviousStatus().name() : null)
+                        .newState(audit.getResultingStatus() != null ? audit.getResultingStatus().name() : null)
+                        .outcome("INFO")
+                        .causationId(audit.getEventId())
+                        .message("Admin replayed dead-lettered outbox event (seq=" + audit.getReplaySequence() + ")")
+                        .metadata(Map.of("outboxEventId", audit.getEventId(), "replaySequence", audit.getReplaySequence()))
+                        .build());
+            }
             return toAuditDto(audit);
         } catch (IllegalArgumentException ex) {
             if (ex.getMessage() != null && ex.getMessage().toLowerCase(Locale.ROOT).contains("not found")) {

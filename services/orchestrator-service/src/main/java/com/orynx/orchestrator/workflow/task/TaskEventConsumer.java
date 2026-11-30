@@ -142,6 +142,14 @@ public class TaskEventConsumer {
                 .timestamp(System.currentTimeMillis())
                 .generation(effectiveGen)
                 .eventId(event.getEventId())
+                .eventType("TASK_" + (event.getStatus() != null ? event.getStatus().trim().toUpperCase(java.util.Locale.ROOT) : "EVENT"))
+                .eventCategory("TASK")
+                .sourceService("orchestrator-service")
+                .actorType("SYSTEM")
+                .newState(event.getStatus())
+                .outcome("FAILED".equalsIgnoreCase(event.getStatus()) ? "FAILURE"
+                        : "COMPLETED".equalsIgnoreCase(event.getStatus()) ? "SUCCESS" : "INFO")
+                .schemaVersion(1)
                 .build();
 
         executionEventRepository.save(executionEvent);
