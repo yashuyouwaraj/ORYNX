@@ -27,6 +27,24 @@ public interface ExecutionEventRepository extends JpaRepository<ExecutionEvent, 
     @Query("SELECT COUNT(e) FROM ExecutionEvent e, Workflow w WHERE e.workflowId = w.id AND w.userId = :userId")
     long countByWorkflowUserId(@Param("userId") Long userId);
 
+    @Query("SELECT COUNT(e) FROM ExecutionEvent e, Workflow w WHERE e.workflowId = w.id AND w.userId = :userId AND e.traceId IS NOT NULL")
+    long countTracedByWorkflowUserId(@Param("userId") Long userId);
+
+    @Query("SELECT COUNT(e) FROM ExecutionEvent e, Workflow w WHERE e.workflowId = w.id AND w.userId = :userId AND e.outcome = 'FAILURE'")
+    long countFailuresByWorkflowUserId(@Param("userId") Long userId);
+
+    @Query("""
+            SELECT e FROM ExecutionEvent e, Workflow w
+            WHERE e.workflowId = w.id
+              AND w.userId = :userId
+              AND e.traceId = :traceId
+            ORDER BY e.timestamp ASC, e.id ASC
+            """)
+    List<ExecutionEvent> findByTraceIdAndUserIdOrderByTimestampAscIdAsc(
+            @Param("traceId") String traceId,
+            @Param("userId") Long userId
+    );
+
     @Query("""
             SELECT e FROM ExecutionEvent e
             WHERE e.workflowId = :workflowId

@@ -1,0 +1,196 @@
+package com.orynx.orchestrator.common.observability;
+
+import com.orynx.orchestrator.common.exception.UnauthorizedException;
+import com.orynx.orchestrator.common.observability.dto.ObservabilityOverviewResponse;
+import com.orynx.orchestrator.common.observability.dto.TraceCorrelationResponse;
+import com.orynx.orchestrator.common.security.UserContext;
+import com.orynx.orchestrator.workflow.WorkflowRepository;
+import com.orynx.orchestrator.workflow.WorkflowStatus;
+import com.orynx.orchestrator.workflow.event.ExecutionEvent;
+import com.orynx.orchestrator.workflow.event.ExecutionEventRepository;
+import com.orynx.orchestrator.workflow.event.ExecutionTimelineService;
+import com.orynx.orchestrator.workflow.event.dto.ExecutionTimelineResponse;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.List;
+import java.util.Objects;
+import java.util.concurrent.TimeUnit;
+
+@Service
+public class ObservabilityService {
+
+    private final WorkflowRepository workflowRepository;
+    private final ExecutionEventRepository executionEventRepository;
+    private final MeterRegistry meterRegistry;
+    private final String environment;
+    private final boolean tracingAgentEnabled;
+    private final String otlpProtocol;
+    private final String samplingStrategy;
+
+    @Autowired
+    public ObservabilityService(
+            WorkflowRepository workflowRepository,
+            ExecutionEventRepository executionEventRepository,
+            @Autowired(required = false) MeterRegistry meterRegistry,
+            @Value("${orynx.observability.environment:local}") String environment,
+            @Value("${OTEL_JAVAAGENT_ENABLED:false}") boolean tracingAgentEnabled,
+            @Value("${OTEL_EXPORTER_OTLP_PROTOCOL:grpc}") String otlpProtocol,
+            @Value("${OTEL_TRACES_SAMPLER:parentbased_traceidratio}") String samplingStrategy
+    ) {
+        this.workflowRepository = workflowRepository;
+        this.executionEventRepository = executionEventRepository;
+        this.meterRegistry = meterRegistry;
+        this.environment = environment;
+        this.tracingAgentEnabled = tracingAgentEnabled;
+        this.otlpProtocol = otlpProtocol;
+        this.samplingStrategy = samplingStrategy;
+    }
+
+    @Transactional(readOnly = true)
+    public ObservabilityOverviewResponse getOverview() {
+        Long userId = requireAuthenticatedUserId();
+        long startNanos = System.nanoTime();
+        try {
+            long totalWorkflows = workflowRepository.countByUserId(userId);
+            long runningWorkflows = workflowRepository.countByUserIdAndStatus(userId, WorkflowStatus.RUNNING);
+            long completedWorkflows = workflowRepository.countByUserIdAndStatus(userId, WorkflowStatus.COMPLETED);
+            long failedWorkflows = workflowRepository.countByUserIdAndStatus(userId, WorkflowStatus.FAILED);
+            long totalEvents = executionEventRepository.countByWorkflowUserId(userId);
+            long tracedEvents = executionEventRepository.countTracedByWorkflowUserId(userId);
+            long failureEvents = executionEventRepository.countFailuresByWorkflowUserId(userId);
+
+            List<ObservabilityOverviewResponse.ServiceObservabilityStatus> services = List.of(
+                    ObservabilityOverviewResponse.ServiceObservabilityStatus.builder()
+                            .name("gateway-service")
+                            .role("API Edge, Rate Limit & JWT Verification")
+                            .telemetryStatus("INSTRUMENTED")
+                            .build(),
+                    ObservabilityOverviewResponse.ServiceObservabilityStatus.builder()
+                            .name("auth-service")
+                            .role("RS256 Identity, JWKS & Revocation")
+                            .telemetryStatus("INSTRUMENTED")
+                            .build(),
+                    ObservabilityOverviewResponse.ServiceObservabilityStatus.builder()
+                            .name("orchestrator-service")
+                            .role("Workflow Control Plane, DAG & Timeline")
+                            .telemetryStatus("INSTRUMENTED")
+                            .build(),
+                    ObservabilityOverviewResponse.ServiceObservabilityStatus.builder()
+                            .name("planning-service")
+                            .role("AI Workflow Plan Generation")
+                            .telemetryStatus("INSTRUMENTED")
+                            .build(),
+                    ObservabilityOverviewResponse.ServiceObservabilityStatus.builder()
+                            .name("execution-service")
+                            .role("Distributed Task Execution & Leases")
+                            .telemetryStatus("INSTRUMENTED")
+                            .build()
+            );
+
+            return ObservabilityOverviewResponse.builder()
+                    .environment(environment)
+                    .tracingAgentEnabled(tracingAgentEnabled)
+                    .otlpProtocol(otlpProtocol)
+                    .samplingStrategy(samplingStrategy)
+                    .totalWorkflows(totalWorkflows)
+                    .runningWorkflows(runningWorkflows)
+                    .completedWorkflows(completedWorkflows)
+                    .failedWorkflows(failedWorkflows)
+                    .totalEvents(totalEvents)
+                    .tracedEvents(tracedEvents)
+                    .failureEvents(failureEvents)
+                    .services(services)
+                    .build();
+        } finally {
+            recordTimer("orynx.observability.overview.latency", startNanos);
+        }
+    }
+
+    @Transactional(readOnly = true)
+    public TraceCorrelationResponse getTraceCorrelation(String rawTraceId) {
+        Long userId = requireAuthenticatedUserId();
+        String traceId = TraceContextSupport.normalizeTraceId(rawTraceId);
+        if (traceId == null) {
+            throw new IllegalArgumentException("traceId must be a valid non-zero 32-character hex W3C trace ID");
+        }
+
+        long startNanos = System.nanoTime();
+        try {
+            List<ExecutionEvent> events = executionEventRepository
+                    .findByTraceIdAndUserIdOrderByTimestampAscIdAsc(traceId, userId);
+
+            List<ExecutionTimelineResponse> mapped = events.stream()
+                    .map(ExecutionTimelineService::toResponse)
+                    .toList();
+
+            List<Long> workflowIds = events.stream()
+                    .map(ExecutionEvent::getWorkflowId)
+                    .filter(Objects::nonNull)
+                    .distinct()
+                    .toList();
+
+            List<Long> executionIds = events.stream()
+                    .map(ExecutionEvent::getExecutionId)
+                    .filter(Objects::nonNull)
+                    .distinct()
+                    .toList();
+
+            List<Long> taskIds = events.stream()
+                    .map(ExecutionEvent::getTaskId)
+                    .filter(Objects::nonNull)
+                    .distinct()
+                    .toList();
+
+            List<String> servicesInvolved = events.stream()
+                    .map(ExecutionEvent::getSourceService)
+                    .filter(s -> s != null && !s.isBlank())
+                    .distinct()
+                    .toList();
+
+            int errorCount = (int) events.stream()
+                    .filter(e -> "FAILURE".equalsIgnoreCase(e.getOutcome()) || e.getErrorCode() != null)
+                    .count();
+
+            Long startTs = events.isEmpty() ? null : events.get(0).getTimestamp();
+            Long endTs = events.isEmpty() ? null : events.get(events.size() - 1).getTimestamp();
+            Long durationMs = (startTs != null && endTs != null && endTs >= startTs) ? (endTs - startTs) : null;
+
+            return TraceCorrelationResponse.builder()
+                    .traceId(traceId)
+                    .workflowIds(workflowIds)
+                    .executionIds(executionIds)
+                    .taskIds(taskIds)
+                    .servicesInvolved(servicesInvolved)
+                    .eventCount(mapped.size())
+                    .errorCount(errorCount)
+                    .startTimestamp(startTs)
+                    .endTimestamp(endTs)
+                    .durationMs(durationMs)
+                    .correlatedEvents(mapped)
+                    .build();
+        } finally {
+            recordTimer("orynx.observability.trace.lookup.latency", startNanos);
+        }
+    }
+
+    private Long requireAuthenticatedUserId() {
+        Long userId = UserContext.getUserId();
+        if (userId == null) {
+            throw new UnauthorizedException("Authentication required for observability access");
+        }
+        return userId;
+    }
+
+    private void recordTimer(String name, long startNanos) {
+        if (meterRegistry != null) {
+            Timer.builder(name)
+                    .register(meterRegistry)
+                    .record(System.nanoTime() - startNanos, TimeUnit.NANOSECONDS);
+        }
+    }
+}

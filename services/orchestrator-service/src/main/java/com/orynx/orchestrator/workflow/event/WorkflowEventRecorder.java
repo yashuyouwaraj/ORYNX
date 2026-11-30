@@ -3,6 +3,7 @@ package com.orynx.orchestrator.workflow.event;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.orynx.orchestrator.common.observability.ObservabilitySanitizer;
+import com.orynx.orchestrator.common.observability.TraceContextSupport;
 import com.orynx.orchestrator.common.security.UserContext;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -98,6 +99,15 @@ public class WorkflowEventRecorder {
         String eventType = normalizeBounded(req.getEventType(), "WORKFLOW_EVENT", 64);
         String status = firstNonBlank(req.getStatus(), req.getNewState(), eventType);
 
+        String traceId = TraceContextSupport.normalizeTraceId(req.getTraceId());
+        if (traceId == null) {
+            traceId = TraceContextSupport.resolveActiveTraceId();
+        }
+        String spanId = TraceContextSupport.normalizeSpanId(req.getSpanId());
+        if (spanId == null) {
+            spanId = TraceContextSupport.resolveActiveSpanId();
+        }
+
         ExecutionEvent entity = ExecutionEvent.builder()
                 .workflowId(req.getWorkflowId())
                 .taskId(req.getTaskId())
@@ -121,6 +131,8 @@ public class WorkflowEventRecorder {
                 .errorCode(truncate(ObservabilitySanitizer.redactSensitiveText(req.getErrorCode()), 64))
                 .message(truncate(ObservabilitySanitizer.redactSensitiveText(req.getMessage()), MAX_MESSAGE_LEN))
                 .metadataJson(serializeSafeMetadata(req.getMetadata()))
+                .traceId(traceId)
+                .spanId(spanId)
                 .schemaVersion(1)
                 .build();
 
@@ -159,12 +171,12 @@ public class WorkflowEventRecorder {
                     workflow_id, task_id, execution_id, task_name, status, timestamp, generation,
                     event_id, event_type, event_category, source_service, actor_type, actor_id,
                     previous_state, new_state, outcome, correlation_id, causation_id,
-                    attempt_number, error_code, message, metadata_json, schema_version
+                    attempt_number, error_code, message, metadata_json, trace_id, span_id, schema_version
                 ) VALUES (
                     ?, ?, ?, ?, ?, ?, ?,
                     ?, ?, ?, ?, ?, ?,
                     ?, ?, ?, ?, ?,
-                    ?, ?, ?, ?, ?
+                    ?, ?, ?, ?, ?, ?, ?
                 )
                 ON CONFLICT (workflow_id, event_id)
                 WHERE workflow_id IS NOT NULL AND event_id IS NOT NULL
@@ -196,7 +208,9 @@ public class WorkflowEventRecorder {
                     ps.setString(20, e.getErrorCode());
                     ps.setString(21, e.getMessage());
                     ps.setString(22, e.getMetadataJson());
-                    ps.setObject(23, e.getSchemaVersion(), Types.INTEGER);
+                    ps.setString(23, e.getTraceId());
+                    ps.setString(24, e.getSpanId());
+                    ps.setObject(25, e.getSchemaVersion(), Types.INTEGER);
                 },
                 (rs, rowNum) -> rs.getLong(1)
         );
@@ -370,6 +384,8 @@ public class WorkflowEventRecorder {
         private final Integer attemptNumber;
         private final String errorCode;
         private final String message;
+        private final String traceId;
+        private final String spanId;
         private final Map<String, Object> metadata;
     }
 }

@@ -146,7 +146,7 @@ public class ExecutionTimelineService {
         }
     }
 
-    private static ExecutionTimelineResponse toResponse(ExecutionEvent event) {
+    public static ExecutionTimelineResponse toResponse(ExecutionEvent event) {
         return ExecutionTimelineResponse.builder()
                 .id(event.getId())
                 .eventId(event.getEventId())
@@ -171,6 +171,8 @@ public class ExecutionTimelineService {
                 .errorCode(event.getErrorCode())
                 .message(event.getMessage())
                 .metadataJson(event.getMetadataJson())
+                .traceId(event.getTraceId())
+                .spanId(event.getSpanId())
                 .schemaVersion(event.getSchemaVersion())
                 .build();
     }

@@ -84,6 +84,12 @@ public class ExecutionEvent {
     @Column(columnDefinition = "TEXT")
     private String metadataJson;
 
+    @Column(length = 32)
+    private String traceId;
+
+    @Column(length = 16)
+    private String spanId;
+
     @Builder.Default
     @Column(nullable = false)
     private Integer schemaVersion = 1;
