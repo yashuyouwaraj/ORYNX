@@ -12,6 +12,17 @@ import com.orynx.orchestrator.workflow.event.ExecutionEvent;
 import com.orynx.orchestrator.workflow.event.ExecutionEventRepository;
 import com.orynx.orchestrator.workflow.event.WorkflowEventRecorder;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import io.opentelemetry.api.trace.Span;
+import io.opentelemetry.api.trace.Tracer;
+import io.opentelemetry.context.Context;
+import io.opentelemetry.context.Scope;
+import io.opentelemetry.sdk.OpenTelemetrySdk;
+import io.opentelemetry.sdk.trace.SdkTracerProvider;
+import io.opentelemetry.sdk.trace.data.SpanData;
+import io.opentelemetry.sdk.trace.export.SimpleSpanProcessor;
+import io.opentelemetry.sdk.trace.samplers.Sampler;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.apache.kafka.common.header.internals.RecordHeaders;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -19,7 +30,10 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.slf4j.MDC;
 import org.springframework.core.task.TaskDecorator;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.mock.web.MockHttpServletRequest;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -169,15 +183,100 @@ class Step41DistributedObservabilityTest {
                 .eventType("TASK_FAILED").status("FAILED").outcome("FAILURE").errorCode("HTTP_502")
                 .traceId(VALID_TRACE_ID).spanId("1111222233334444").timestamp(1250L).build();
 
-        when(executionEventRepository.findByTraceIdAndUserIdOrderByTimestampAscIdAsc(VALID_TRACE_ID, 42L))
+        when(executionEventRepository.findByTraceIdAndUserIdOrderByTimestampAscIdAsc(
+                VALID_TRACE_ID, 42L, PageRequest.of(0, 501)))
                 .thenReturn(List.of(e1, e2));
 
         TraceCorrelationResponse trace = service.getTraceCorrelation(VALID_TRACE_ID);
         assertThat(trace.getEventCount()).isEqualTo(2);
+        assertThat(trace.isTruncated()).isFalse();
         assertThat(trace.getErrorCount()).isEqualTo(1);
         assertThat(trace.getDurationMs()).isEqualTo(250L);
         assertThat(trace.getServicesInvolved()).containsExactly("orchestrator-service", "execution-service");
         assertThat(trace.getWorkflowIds()).containsExactly(7L);
         assertThat(trace.getTaskIds()).containsExactly(22L);
+    }
+
+    @Test
+    void realOpenTelemetrySdkPropagatesParentChildSpansAcrossHttpKafkaAndAsync() throws Exception {
+        List<SpanData> exported = new ArrayList<>();
+        SdkTracerProvider tracerProvider = SdkTracerProvider.builder()
+                .setSampler(Sampler.alwaysOn())
+                .addSpanProcessor(SimpleSpanProcessor.create(new io.opentelemetry.sdk.trace.export.SpanExporter() {
+                    @Override
+                    public io.opentelemetry.sdk.common.CompletableResultCode export(java.util.Collection<SpanData> spans) {
+                        exported.addAll(spans);
+                        return io.opentelemetry.sdk.common.CompletableResultCode.ofSuccess();
+                    }
+
+                    @Override
+                    public io.opentelemetry.sdk.common.CompletableResultCode flush() {
+                        return io.opentelemetry.sdk.common.CompletableResultCode.ofSuccess();
+                    }
+
+                    @Override
+                    public io.opentelemetry.sdk.common.CompletableResultCode shutdown() {
+                        return io.opentelemetry.sdk.common.CompletableResultCode.ofSuccess();
+                    }
+                }))
+                .build();
+        OpenTelemetrySdk sdk = OpenTelemetrySdk.builder().setTracerProvider(tracerProvider).build();
+        Tracer tracer = sdk.getTracer("step41-audit");
+
+        try {
+            // 1. Incoming HTTP traceparent extraction -> real child span
+            MockHttpServletRequest req = new MockHttpServletRequest("GET", "/api/v1/workflows/7");
+            req.addHeader(TraceContextSupport.TRACEPARENT_HEADER, "00-" + VALID_TRACE_ID + "-" + VALID_SPAN_ID + "-01");
+            Context httpParentCtx = TraceContextSupport.extractValidHttpContext(req);
+            assertThat(httpParentCtx).isNotNull();
+
+            RecordHeaders kafkaHeaders = new RecordHeaders();
+            try (Scope ignored = httpParentCtx.makeCurrent()) {
+                Span httpChild = tracer.spanBuilder("http-handler").startSpan();
+                try (Scope spanScope = httpChild.makeCurrent()) {
+                    // 2. Inject active span into Kafka headers
+                    KafkaTraceContextPropagator.inject(kafkaHeaders, Context.current());
+                } finally {
+                    httpChild.end();
+                }
+            }
+
+            // 3. Extract from Kafka consumer record -> real child consumer span
+            ConsumerRecord<String, String> record = new ConsumerRecord<>("workflow-events", 0, 0L, "7", "payload");
+            kafkaHeaders.forEach(h -> record.headers().add(h));
+            Span consumerSpan = KafkaTraceContextPropagator.startConsumerSpan(
+                    tracer,
+                    "workflow-events",
+                    record.headers(),
+                    "orynx-kafka-consume"
+            );
+            try (Scope consumerScope = consumerSpan.makeCurrent()) {
+                // 4. Async TaskDecorator preserves active OpenTelemetry Span across worker thread
+                TaskDecorator decorator = new AsyncConfig().observabilityTaskDecorator();
+                ExecutorService pool = Executors.newSingleThreadExecutor();
+                try {
+                    AtomicReference<String> asyncTraceId = new AtomicReference<>();
+                    CountDownLatch latch = new CountDownLatch(1);
+                    pool.submit(decorator.decorate(() -> {
+                        asyncTraceId.set(Span.current().getSpanContext().getTraceId());
+                        latch.countDown();
+                    }));
+                    assertThat(latch.await(5, TimeUnit.SECONDS)).isTrue();
+                    assertThat(asyncTraceId.get()).isEqualTo(VALID_TRACE_ID);
+                } finally {
+                    pool.shutdownNow();
+                }
+            } finally {
+                consumerSpan.end();
+            }
+
+            assertThat(exported).hasSize(2);
+            assertThat(exported.get(0).getTraceId()).isEqualTo(VALID_TRACE_ID);
+            assertThat(exported.get(0).getParentSpanId()).isEqualTo(VALID_SPAN_ID);
+            assertThat(exported.get(1).getTraceId()).isEqualTo(VALID_TRACE_ID);
+            assertThat(exported.get(1).getParentSpanId()).isEqualTo(exported.get(0).getSpanId());
+        } finally {
+            tracerProvider.close();
+        }
     }
 }

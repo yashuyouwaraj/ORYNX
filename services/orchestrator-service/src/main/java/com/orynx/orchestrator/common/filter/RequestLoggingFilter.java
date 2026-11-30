@@ -3,6 +3,8 @@ package com.orynx.orchestrator.common.filter;
 import com.orynx.orchestrator.common.observability.ObservabilitySanitizer;
 import com.orynx.orchestrator.common.observability.TraceContextSupport;
 import io.opentelemetry.api.trace.Span;
+import io.opentelemetry.context.Context;
+import io.opentelemetry.context.Scope;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -86,7 +88,11 @@ public class RequestLoggingFilter extends OncePerRequestFilter {
             }
         }
 
-        try {
+        Context extractedContext = !validSpan
+                ? TraceContextSupport.extractValidHttpContext(request)
+                : null;
+
+        try (Scope ignored = extractedContext != null ? extractedContext.makeCurrent() : null) {
             if (uri == null || !uri.startsWith("/actuator/health")) {
                 log.info(
                         "[{}] {} {} from {}",

@@ -42,7 +42,8 @@ public interface ExecutionEventRepository extends JpaRepository<ExecutionEvent, 
             """)
     List<ExecutionEvent> findByTraceIdAndUserIdOrderByTimestampAscIdAsc(
             @Param("traceId") String traceId,
-            @Param("userId") Long userId
+            @Param("userId") Long userId,
+            Pageable pageable
     );
 
     @Query("""
