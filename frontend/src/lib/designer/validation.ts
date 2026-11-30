@@ -19,6 +19,7 @@ export const DAG_BOUNDS = {
 } as const;
 
 const VALID_KEY_REGEX = /^[A-Za-z0-9._-]{1,64}$/;
+const SECRET_SYNTAX_REGEX = /\{\{\s*secret:/i;
 const ALLOWED_TYPES = new Set([
   "HTTP_CALL",
   "TRANSFORM",
@@ -203,6 +204,68 @@ export function validateDesignerDraft(draft: DesignerDraft): ValidationReport {
       });
     }
 
+    const initBackoff = node.retryPolicy.initialBackoffMs;
+    if (
+      initBackoff !== undefined &&
+      (!Number.isInteger(initBackoff) ||
+        initBackoff < 0 ||
+        initBackoff > DAG_BOUNDS.MAX_RETRY_BACKOFF_MS)
+    ) {
+      issues.push({
+        id: `node-init-backoff-${node.id}`,
+        severity: "error",
+        code: "INVALID_RETRY_BACKOFF",
+        message: `Task '${node.taskKey}' initialBackoffMs must be an integer between 0 and ${DAG_BOUNDS.MAX_RETRY_BACKOFF_MS}.`,
+        nodeId: node.id,
+      });
+    }
+
+    const maxBackoff = node.retryPolicy.maxBackoffMs;
+    if (
+      maxBackoff !== undefined &&
+      (!Number.isInteger(maxBackoff) ||
+        maxBackoff < 0 ||
+        maxBackoff > DAG_BOUNDS.MAX_RETRY_BACKOFF_MS)
+    ) {
+      issues.push({
+        id: `node-max-backoff-${node.id}`,
+        severity: "error",
+        code: "INVALID_RETRY_BACKOFF",
+        message: `Task '${node.taskKey}' maxBackoffMs must be an integer between 0 and ${DAG_BOUNDS.MAX_RETRY_BACKOFF_MS}.`,
+        nodeId: node.id,
+      });
+    }
+
+    if (
+      initBackoff !== undefined &&
+      maxBackoff !== undefined &&
+      maxBackoff < initBackoff
+    ) {
+      issues.push({
+        id: `node-backoff-order-${node.id}`,
+        severity: "error",
+        code: "INVALID_RETRY_BACKOFF_ORDER",
+        message: `Task '${node.taskKey}' maxBackoffMs (${maxBackoff}) must be >= initialBackoffMs (${initBackoff}).`,
+        nodeId: node.id,
+      });
+    }
+
+    const mult = node.retryPolicy.backoffMultiplier;
+    if (
+      mult !== undefined &&
+      (!Number.isFinite(mult) ||
+        mult < DAG_BOUNDS.MIN_RETRY_MULTIPLIER ||
+        mult > DAG_BOUNDS.MAX_RETRY_MULTIPLIER)
+    ) {
+      issues.push({
+        id: `node-backoff-mult-${node.id}`,
+        severity: "error",
+        code: "INVALID_RETRY_MULTIPLIER",
+        message: `Task '${node.taskKey}' backoffMultiplier must be between ${DAG_BOUNDS.MIN_RETRY_MULTIPLIER} and ${DAG_BOUNDS.MAX_RETRY_MULTIPLIER}.`,
+        nodeId: node.id,
+      });
+    }
+
     if (node.taskType === "HTTP_CALL") {
       const method = (node.config.method ?? "GET").toUpperCase();
       if (!ALLOWED_METHODS.has(method)) {
@@ -223,14 +286,39 @@ export function validateDesignerDraft(draft: DesignerDraft): ValidationReport {
           message: `HTTP_CALL '${node.taskKey}' requires a target URL.`,
           nodeId: node.id,
         });
-      } else if (!/^https?:\/\/\S+$/i.test(url)) {
-        issues.push({
-          id: `node-http-url-fmt-${node.id}`,
-          severity: "error",
-          code: "INVALID_HTTP_URL",
-          message: `HTTP_CALL '${node.taskKey}' URL must start with http:// or https://.`,
-          nodeId: node.id,
-        });
+      } else {
+        const sanitized = url.replace(/\{\{tasks\.[^}]+\}\}/g, "placeholder");
+        try {
+          const parsedUrl = new URL(sanitized);
+          if (
+            parsedUrl.protocol !== "http:" &&
+            parsedUrl.protocol !== "https:"
+          ) {
+            issues.push({
+              id: `node-http-url-fmt-${node.id}`,
+              severity: "error",
+              code: "INVALID_HTTP_URL",
+              message: `HTTP_CALL '${node.taskKey}' URL must use http:// or https://.`,
+              nodeId: node.id,
+            });
+          } else if (parsedUrl.username || parsedUrl.password) {
+            issues.push({
+              id: `node-http-url-creds-${node.id}`,
+              severity: "error",
+              code: "HTTP_URL_CREDENTIALS_FORBIDDEN",
+              message: `HTTP_CALL '${node.taskKey}' URL must not embed credentials; use {{secret:NAME}} in headers.`,
+              nodeId: node.id,
+            });
+          }
+        } catch {
+          issues.push({
+            id: `node-http-url-fmt-${node.id}`,
+            severity: "error",
+            code: "INVALID_HTTP_URL",
+            message: `HTTP_CALL '${node.taskKey}' has a malformed URL.`,
+            nodeId: node.id,
+          });
+        }
       }
 
       const headersCheck = tryParseJsonObject(node.config.headersJson);
@@ -253,6 +341,17 @@ export function validateDesignerDraft(draft: DesignerDraft): ValidationReport {
           message: `Task '${node.taskKey}' config: ${cfgCheck.error}`,
           nodeId: node.id,
         });
+      } else if (
+        node.config.rawConfigJson &&
+        SECRET_SYNTAX_REGEX.test(node.config.rawConfigJson)
+      ) {
+        issues.push({
+          id: `node-config-secret-${node.id}`,
+          severity: "error",
+          code: "SECRET_RESTRICTED_TO_HTTP_CALL",
+          message: `Task '${node.taskKey}' of type ${node.taskType} must not reference {{secret:...}}; only HTTP_CALL tasks may resolve secrets.`,
+          nodeId: node.id,
+        });
       }
     }
 
@@ -263,6 +362,14 @@ export function validateDesignerDraft(draft: DesignerDraft): ValidationReport {
         severity: "error",
         code: "INVALID_WHEN_JSON",
         message: `Task '${node.taskKey}' condition (when): ${whenCheck.error}`,
+        nodeId: node.id,
+      });
+    } else if (node.whenJson && SECRET_SYNTAX_REGEX.test(node.whenJson)) {
+      issues.push({
+        id: `node-when-secret-${node.id}`,
+        severity: "error",
+        code: "SECRET_FORBIDDEN_IN_WHEN",
+        message: `Task '${node.taskKey}' 'when' condition must not reference {{secret:...}}.`,
         nodeId: node.id,
       });
     }
@@ -331,13 +438,13 @@ export function validateDesignerDraft(draft: DesignerDraft): ValidationReport {
     outDegree.set(edge.source, (outDegree.get(edge.source) ?? 0) + 1);
   }
 
-  // Kahn's topological sort + depth calculation
+  // Kahn's topological sort + depth calculation (1-indexed to match DagValidator)
   const queue: string[] = [];
   const depthMap = new Map<string, number>();
   for (const node of draft.nodes) {
     if ((inDegree.get(node.id) ?? 0) === 0) {
       queue.push(node.id);
-      depthMap.set(node.id, 0);
+      depthMap.set(node.id, 1);
     }
   }
 
@@ -355,11 +462,11 @@ export function validateDesignerDraft(draft: DesignerDraft): ValidationReport {
   while (queue.length > 0) {
     const cur = queue.shift()!;
     visitedCount++;
-    const curDepth = depthMap.get(cur) ?? 0;
+    const curDepth = depthMap.get(cur) ?? 1;
     if (curDepth > maxDepth) maxDepth = curDepth;
 
     for (const next of adj.get(cur) ?? []) {
-      const nextDepth = Math.max(depthMap.get(next) ?? 0, curDepth + 1);
+      const nextDepth = Math.max(depthMap.get(next) ?? 1, curDepth + 1);
       depthMap.set(next, nextDepth);
       const nextIn = (inDegree.get(next) ?? 0) - 1;
       inDegree.set(next, nextIn);

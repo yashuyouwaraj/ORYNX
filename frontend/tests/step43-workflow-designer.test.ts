@@ -91,7 +91,7 @@ test("validateDesignerDraft enforces backend DagValidator rules and bounds", () 
   const validReport = validateDesignerDraft(useDesignerStore.getState().draft);
   assert.equal(validReport.valid, true);
   assert.equal(validReport.errorCount, 0);
-  assert.equal(validReport.maxDepth, 1);
+  assert.equal(validReport.maxDepth, 2);
 
   // Serialization matches CreateWorkflowRequest DTO
   const payload = useDesignerStore.getState().toCreateWorkflowPayload();
@@ -122,4 +122,58 @@ test("navigation includes /designer route and resolves context", () => {
     title: "Workflow Designer",
     section: "Authoring",
   });
+});
+
+test("validateDesignerDraft enforces retryPolicy ordering, URL credentials ban, secret restriction, and 1-indexed depth=32 limit", () => {
+  useDesignerStore.getState().resetDraft();
+  useDesignerStore.getState().setDraftMeta({ name: "sec-check", goal: "Verify rules" });
+
+  const httpId = useDesignerStore.getState().addNode("HTTP_CALL");
+  useDesignerStore.getState().updateNode(httpId, {
+    config: { method: "GET", url: "https://user:secret@example.com/hook" },
+    retryPolicy: { initialBackoffMs: 20000, maxBackoffMs: 5000, backoffMultiplier: 2 },
+    whenJson: '{"op":"EQ","path":"{{secret:KEY}}","value":"x"}',
+  });
+
+  const nonHttpId = useDesignerStore.getState().addNode("TRANSFORM");
+  useDesignerStore.getState().updateNode(nonHttpId, {
+    config: { rawConfigJson: '{"token":"{{secret:API_KEY}}"}' },
+  });
+  useDesignerStore.getState().addEdge(httpId, nonHttpId);
+
+  const report = validateDesignerDraft(useDesignerStore.getState().draft);
+  assert.equal(report.valid, false);
+  const codes = new Set(report.issues.map((i) => i.code));
+  assert.ok(codes.has("HTTP_URL_CREDENTIALS_FORBIDDEN"));
+  assert.ok(codes.has("INVALID_RETRY_BACKOFF_ORDER"));
+  assert.ok(codes.has("SECRET_FORBIDDEN_IN_WHEN"));
+  assert.ok(codes.has("SECRET_RESTRICTED_TO_HTTP_CALL"));
+
+  // Verify 33-node chain exceeds MAX_DEPTH=32 (1-indexed)
+  useDesignerStore.getState().resetDraft();
+  useDesignerStore.getState().setDraftMeta({ name: "deep-dag", goal: "Depth check" });
+  let prev = useDesignerStore.getState().addNode("NOOP");
+  for (let i = 1; i < 33; i++) {
+    const next = useDesignerStore.getState().addNode("NOOP");
+    useDesignerStore.getState().addEdge(prev, next);
+    prev = next;
+  }
+  const deepReport = validateDesignerDraft(useDesignerStore.getState().draft);
+  assert.equal(deepReport.valid, false);
+  assert.equal(deepReport.maxDepth, 33);
+  assert.ok(deepReport.issues.some((i) => i.code === "MAX_DEPTH_EXCEEDED"));
+});
+
+test("beginDragHistory enables undo/redo of node position changes", () => {
+  useDesignerStore.getState().resetDraft();
+  const id = useDesignerStore.getState().addNode("NOOP", { x: 100, y: 100 });
+  useDesignerStore.getState().beginDragHistory();
+  useDesignerStore.getState().setNodePositions([{ id, position: { x: 420, y: 260 } }], false);
+  assert.deepEqual(useDesignerStore.getState().draft.nodes[0].position, { x: 420, y: 260 });
+
+  useDesignerStore.getState().undo();
+  assert.deepEqual(useDesignerStore.getState().draft.nodes[0].position, { x: 100, y: 100 });
+
+  useDesignerStore.getState().redo();
+  assert.deepEqual(useDesignerStore.getState().draft.nodes[0].position, { x: 420, y: 260 });
 });

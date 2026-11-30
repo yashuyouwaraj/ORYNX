@@ -443,6 +443,29 @@ export default function NodeInspector({
               </div>
               <div>
                 <label
+                  htmlFor="inspector-backoff-max"
+                  className="mb-1 block text-[11px] text-zinc-400"
+                >
+                  Max Backoff (ms)
+                </label>
+                <input
+                  id="inspector-backoff-max"
+                  type="number"
+                  min={0}
+                  max={60000}
+                  value={selectedNode.retryPolicy.maxBackoffMs ?? 10000}
+                  onChange={(e) =>
+                    onUpdateNode(selectedNode.id, {
+                      retryPolicy: {
+                        maxBackoffMs: Number(e.target.value) || 0,
+                      },
+                    })
+                  }
+                  className={`${inputClass} font-mono tabular-nums`}
+                />
+              </div>
+              <div>
+                <label
                   htmlFor="inspector-backoff-mult"
                   className="mb-1 block text-[11px] text-zinc-400"
                 >
@@ -464,6 +487,25 @@ export default function NodeInspector({
                   }
                   className={`${inputClass} font-mono tabular-nums`}
                 />
+              </div>
+              <div className="flex items-end pb-1.5">
+                <label
+                  htmlFor="inspector-backoff-jitter"
+                  className="flex cursor-pointer items-center gap-2 text-xs text-zinc-300"
+                >
+                  <input
+                    id="inspector-backoff-jitter"
+                    type="checkbox"
+                    checked={selectedNode.retryPolicy.jitter ?? true}
+                    onChange={(e) =>
+                      onUpdateNode(selectedNode.id, {
+                        retryPolicy: { jitter: e.target.checked },
+                      })
+                    }
+                    className="h-3.5 w-3.5 rounded border-white/20 bg-[#090A0D] accent-[#5E6AD2]"
+                  />
+                  Jitter
+                </label>
               </div>
             </div>
           </div>

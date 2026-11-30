@@ -56,7 +56,18 @@ Inspected `orchestrator-service` (`WorkflowController.java`, `CreateWorkflowRequ
 
 ---
 
-## 5. Verification & Known Limitations
-- **Automated Tests:** `npm test` **28/28 passed** (including 5 new tests in `tests/step43-workflow-designer.test.ts`), `npm run lint` (0 errors), `npm run typecheck` (0 errors), `npm run build` (succeeded), `npm audit` (0 vulnerabilities).
-- **Live Browser QA:** Headless Chromium (`chromium-1248` via `playwright-core`) verified `/designer` across `1440x900` and `390x844` (`8/8` checks passed, `0` console/page errors; screenshots `designer_empty.png`, `designer_active.png`, `designer_mobile.png`).
+## 5. Verification, Prompt 2 Audit Remediations & Limitations
+
+### Prompt 2 Audit Findings & Remediations
+| ID | Severity | Finding | Remediation | Status |
+| :--- | :---: | :--- | :--- | :---: |
+| `S43-AUD-01` | **High** | Depth was 0-indexed in `validation.ts` vs 1-indexed in `DagValidator.java` (`MAX_DEPTH=32`), and `HTTP_CALL` URLs didn't reject embedded `user:pass@` credentials | Aligned depth calculation to 1-indexed (`depthMap = 1`) and added `new URL(...)` userInfo/host check in `validation.ts` | **Resolved** |
+| `S43-AUD-02` | **High** | `validation.ts` did not validate `retryPolicy` (`initialBackoffMs`, `maxBackoffMs >= initialBackoffMs`, `backoffMultiplier`), and `NodeInspector` lacked `maxBackoffMs` and `jitter` inputs | Added full `retryPolicy` bounds & ordering validation in `validation.ts` and `Max Backoff (ms)` + `Jitter` controls in `NodeInspector.tsx` | **Resolved** |
+| `S43-AUD-03` | **High** | `validation.ts` did not enforce `DagValidator`'s ban on `{{secret:...}}` in non-`HTTP_CALL` `config` and in `when` predicates | Added `SECRET_RESTRICTED_TO_HTTP_CALL` and `SECRET_FORBIDDEN_IN_WHEN` checks in `validation.ts` | **Resolved** |
+| `S43-AUD-04` | **Medium** | Node drag-repositioning was not recorded in Undo/Redo history | Added `beginDragHistory()` in `store.ts` wired to `onNodeDragStart` in `WorkflowDesigner.tsx` | **Resolved** |
+| `S43-AUD-05` | **Medium** | Rejected cycle/validation error banner had no explicit dismiss button | Added `Dismiss` button on `feedbackError` banner in `WorkflowDesigner.tsx` | **Resolved** |
+
+### Verification Results
+- **Automated Tests:** `npm test` **30/30 passed** (including 7 tests in `tests/step43-workflow-designer.test.ts`), `npm run lint` (0 errors), `npm run typecheck` (0 errors), `npm run build` (succeeded), `npm audit` (0 vulnerabilities).
+- **Live Browser QA:** Headless Chromium (`chromium-1248` via `playwright-core`) verified `/designer` across `1440x900`, `1024x768`, and `390x844` (`11/11` checks passed, `0` console/page errors; screenshots `designer_empty.png`, `designer_active.png`, `designer_mobile.png`).
 - **Deferred Scope:** Workflow draft `PUT`/`PATCH` persistence, loading/cloning existing server workflows into the designer, and workflow versioning remain outside Step 43.

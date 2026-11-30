@@ -73,6 +73,7 @@ function WorkflowDesignerInner() {
   const addNode = useDesignerStore((s) => s.addNode);
   const updateNode = useDesignerStore((s) => s.updateNode);
   const setNodePositions = useDesignerStore((s) => s.setNodePositions);
+  const beginDragHistory = useDesignerStore((s) => s.beginDragHistory);
   const removeNode = useDesignerStore((s) => s.removeNode);
   const addEdge = useDesignerStore((s) => s.addEdge);
   const removeEdge = useDesignerStore((s) => s.removeEdge);
@@ -430,12 +431,21 @@ function WorkflowDesignerInner() {
       </div>
 
       {feedbackError && (
-        <div className="border-b border-white/[0.06] bg-[#0F1116] px-3 py-2">
-          <ErrorState
-            compact
-            title="Designer action blocked"
-            message={feedbackError}
-          />
+        <div className="flex items-center justify-between gap-2 border-b border-white/[0.06] bg-[#0F1116] px-3 py-2">
+          <div className="min-w-0 flex-1">
+            <ErrorState
+              compact
+              title="Designer action blocked"
+              message={feedbackError}
+            />
+          </div>
+          <Button
+            variant="text"
+            size="small"
+            onClick={() => setFeedbackError(null)}
+          >
+            Dismiss
+          </Button>
         </div>
       )}
 
@@ -478,6 +488,7 @@ function WorkflowDesignerInner() {
             edges={flowEdges}
             nodeTypes={nodeTypes}
             onNodesChange={onNodesChange}
+            onNodeDragStart={() => beginDragHistory()}
             onConnect={onConnect}
             onNodeClick={(_e, node) => {
               selectNode(node.id);
