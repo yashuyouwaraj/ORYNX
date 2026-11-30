@@ -127,11 +127,13 @@ export const orynxTheme = createTheme({
           },
         },
         contained: {
-          backgroundColor: color.accent,
-          color: "#FFFFFF",
-          border: `1px solid ${color.accentBorder}`,
-          "&:hover": {
-            backgroundColor: color.accentHover,
+          "&.MuiButton-containedPrimary": {
+            backgroundColor: color.accent,
+            color: "#FFFFFF",
+            border: `1px solid ${color.accentBorder}`,
+            "&:hover": {
+              backgroundColor: color.accentHover,
+            },
           },
         },
         outlined: {

@@ -34,8 +34,27 @@ export const useUiStore = create<UiState>((set) => ({
   workspaceWorkflows: [],
 
   toggleSidebar: () =>
-    set((state) => ({ sidebarCollapsed: !state.sidebarCollapsed })),
-  setSidebarCollapsed: (collapsed) => set({ sidebarCollapsed: collapsed }),
+    set((state) => {
+      const next = !state.sidebarCollapsed;
+      if (typeof window !== "undefined") {
+        try {
+          localStorage.setItem("orynx_sidebar_collapsed", String(next));
+        } catch {
+          // Ignore storage quota errors
+        }
+      }
+      return { sidebarCollapsed: next };
+    }),
+  setSidebarCollapsed: (collapsed) => {
+    if (typeof window !== "undefined") {
+      try {
+        localStorage.setItem("orynx_sidebar_collapsed", String(collapsed));
+      } catch {
+        // Ignore storage quota errors
+      }
+    }
+    set({ sidebarCollapsed: collapsed });
+  },
   setMobileNavOpen: (open) => set({ mobileNavOpen: open }),
   setCommandPaletteOpen: (open) => set({ commandPaletteOpen: open }),
   setShortcutsModalOpen: (open) => set({ shortcutsModalOpen: open }),
