@@ -97,6 +97,7 @@ interface DesignerState {
     updates: Array<{ id: string; position: { x: number; y: number } }>,
     recordHistory?: boolean,
   ) => void;
+  beginDragHistory: () => void;
   removeNode: (id: string) => void;
   addEdge: (source: string, target: string) => AddEdgeResult;
   removeEdge: (id: string) => void;
@@ -230,6 +231,12 @@ export const useDesignerStore = create<DesignerState>((set, get) => ({
         },
       };
     }),
+
+  beginDragHistory: () =>
+    set((state) => ({
+      past: pushHistory(state.past, state.draft),
+      future: [],
+    })),
 
   removeNode: (id) =>
     set((state) => {
