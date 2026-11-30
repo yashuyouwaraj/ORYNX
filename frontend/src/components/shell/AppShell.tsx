@@ -9,6 +9,7 @@ import { usePathname, useRouter } from "next/navigation";
 import {
   Activity,
   ChevronRight,
+  GitBranch,
   Keyboard,
   LayoutGrid,
   Menu,
@@ -118,6 +119,12 @@ export default function AppShell({
           router.push("/observability");
           return;
         }
+        if (keyLower === "d") {
+          e.preventDefault();
+          clearChord();
+          router.push("/designer");
+          return;
+        }
         clearChord();
       }
 
@@ -148,11 +155,13 @@ export default function AppShell({
   const routeContext = resolveRouteContext(pathname);
 
   const renderNavIcon = (id: string, active: boolean) => {
-    const cls = `h-4 w-4 shrink-0 ${
-      active ? "text-[#6E7BF2]" : "text-zinc-400 group-hover:text-zinc-200"
-    }`;
+    const cls = `h-4 w-4 shrink-0 ${active ? "text-[#6E7BF2]" : "text-zinc-400 group-hover:text-zinc-200"
+      }`;
     if (id === "observability") {
       return <Activity className={cls} aria-hidden="true" />;
+    }
+    if (id === "designer") {
+      return <GitBranch className={cls} aria-hidden="true" />;
     }
     return <LayoutGrid className={cls} aria-hidden="true" />;
   };
@@ -162,9 +171,8 @@ export default function AppShell({
       <div>
         {/* Brand & Workspace Context */}
         <div
-          className={`flex h-12 items-center border-b border-white/[0.06] px-3 ${
-            collapsed && !isMobile ? "justify-center" : "justify-between"
-          }`}
+          className={`flex h-12 items-center border-b border-white/[0.06] px-3 ${collapsed && !isMobile ? "justify-center" : "justify-between"
+            }`}
         >
           <Link
             href="/"
@@ -215,13 +223,11 @@ export default function AppShell({
                 href={item.href}
                 onClick={() => isMobile && setMobileNavOpen(false)}
                 aria-current={active ? "page" : undefined}
-                className={`group flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-[13px] font-medium transition-colors ${
-                  collapsed && !isMobile ? "justify-center px-0" : ""
-                } ${
-                  active
+                className={`group flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-[13px] font-medium transition-colors ${collapsed && !isMobile ? "justify-center px-0" : ""
+                  } ${active
                     ? "bg-[#1D212D] text-[#EDEDEF]"
                     : "text-zinc-400 hover:bg-[#161922] hover:text-zinc-200"
-                }`}
+                  }`}
               >
                 {renderNavIcon(item.id, active)}
                 {(!collapsed || isMobile) && (
@@ -245,15 +251,13 @@ export default function AppShell({
       {/* Footer: Auth Context, Shortcuts & Collapse */}
       <div className="border-t border-white/[0.06] p-2">
         <div
-          className={`mb-1.5 flex items-center gap-2 rounded-md border border-white/[0.06] bg-[#090A0D] px-2.5 py-2 ${
-            collapsed && !isMobile ? "justify-center px-1" : ""
-          }`}
+          className={`mb-1.5 flex items-center gap-2 rounded-md border border-white/[0.06] bg-[#090A0D] px-2.5 py-2 ${collapsed && !isMobile ? "justify-center px-1" : ""
+            }`}
         >
           <ShieldCheck
             aria-hidden="true"
-            className={`h-3.5 w-3.5 shrink-0 ${
-              hasToken ? "text-emerald-400" : "text-zinc-500"
-            }`}
+            className={`h-3.5 w-3.5 shrink-0 ${hasToken ? "text-emerald-400" : "text-zinc-500"
+              }`}
           />
           {(!collapsed || isMobile) && (
             <div className="min-w-0 flex-1">
@@ -268,9 +272,8 @@ export default function AppShell({
         </div>
 
         <div
-          className={`flex items-center ${
-            collapsed && !isMobile ? "flex-col gap-1" : "justify-between"
-          }`}
+          className={`flex items-center ${collapsed && !isMobile ? "flex-col gap-1" : "justify-between"
+            }`}
         >
           <Tooltip title="Keyboard shortcuts (?)">
             <IconButton
@@ -315,9 +318,8 @@ export default function AppShell({
       {/* Desktop Sidebar */}
       <aside
         aria-label="Sidebar"
-        className={`hidden shrink-0 border-r border-white/[0.06] bg-[#0F1116] transition-[width] duration-150 ease-out lg:sticky lg:top-0 lg:block lg:h-screen ${
-          sidebarCollapsed ? "lg:w-[56px]" : "lg:w-[228px]"
-        }`}
+        className={`hidden shrink-0 border-r border-white/[0.06] bg-[#0F1116] transition-[width] duration-150 ease-out lg:sticky lg:top-0 lg:block lg:h-screen ${sidebarCollapsed ? "lg:w-[56px]" : "lg:w-[228px]"
+          }`}
       >
         {renderSidebarContent(sidebarCollapsed, false)}
       </aside>
@@ -431,6 +433,7 @@ export default function AppShell({
             {[
               { keys: "Ctrl / Cmd + K", desc: "Open Command Palette" },
               { keys: "G then W", desc: "Go to Workspace" },
+              { keys: "G then D", desc: "Go to Workflow Designer" },
               { keys: "G then O", desc: "Go to Observability & Traces" },
               { keys: "[", desc: "Toggle navigation sidebar" },
               { keys: "?", desc: "Show keyboard shortcuts" },

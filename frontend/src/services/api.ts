@@ -8,6 +8,7 @@ import type {
   ObservabilityOverview,
   TraceCorrelationResponse,
 } from "@/types/observability";
+import type { CreateWorkflowPayload } from "@/lib/designer/types";
 import {
   createSafeApiErrorContext,
   generateTraceContext,
@@ -259,4 +260,27 @@ export const getTraceCorrelation = async (
     "Failed to fetch trace correlation",
   );
   return response.json();
+};
+
+export const createWorkflow = async (
+  payload: CreateWorkflowPayload,
+  token?: string,
+): Promise<Workflow> => {
+  const traceCtx = generateTraceContext();
+  const res = await fetch(`${API_BASE_URL}/api/v1/workflows`, {
+    method: "POST",
+    headers: createHeaders(token, traceCtx),
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const safeCtx = createSafeApiErrorContext(
+      `${API_BASE_URL}/api/v1/workflows`,
+      res.status,
+      traceCtx,
+    );
+    throw new Error(
+      `Failed to create workflow (status=${safeCtx.status}, correlationId=${safeCtx.correlationId}, traceId=${safeCtx.traceId})`,
+    );
+  }
+  return res.json();
 };
