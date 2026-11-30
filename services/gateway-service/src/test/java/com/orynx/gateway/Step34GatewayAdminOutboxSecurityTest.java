@@ -1,9 +1,9 @@
 package com.orynx.gateway;
 
+import com.orynx.gateway.filter.GatewayJwksKeyResolver;
 import com.orynx.gateway.filter.JwtAuthenticationFilter;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.SignatureAlgorithm;
-import io.jsonwebtoken.security.Keys;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -17,19 +17,41 @@ import org.springframework.mock.web.server.MockServerWebExchange;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
 
-import java.nio.charset.StandardCharsets;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.util.Base64;
 import java.util.Date;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 @SpringBootTest(properties = {
-        "jwt.secret=step34-gateway-admin-jwt-secret-at-least-32-bytes!!"
+        "orynx.jwt.revocation.enabled=false"
 })
 class Step34GatewayAdminOutboxSecurityTest {
 
-    private static final String SECRET = "step34-gateway-admin-jwt-secret-at-least-32-bytes!!";
+    private static final KeyPair KEY_PAIR = generateRsa();
+
+    private static KeyPair generateRsa() {
+        try {
+            KeyPairGenerator kpg = KeyPairGenerator.getInstance("RSA");
+            kpg.initialize(2048);
+            return kpg.generateKeyPair();
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static JwtAuthenticationFilter newRs256Filter() {
+        String pubPem = "-----BEGIN PUBLIC KEY-----\n"
+                + Base64.getEncoder().encodeToString(KEY_PAIR.getPublic().getEncoded())
+                + "\n-----END PUBLIC KEY-----";
+        GatewayJwksKeyResolver resolver = new GatewayJwksKeyResolver(
+                null, "localhost", 300, 10, pubPem, "orynx-key-1", null);
+        return new JwtAuthenticationFilter(resolver, null);
+    }
 
     @Autowired
     private RouteDefinitionLocator routeDefinitionLocator;
@@ -45,7 +67,7 @@ class Step34GatewayAdminOutboxSecurityTest {
 
     @Test
     void filter_enforcesAdminRoleOnAdminRoutesWhilePreservingUserWorkflowRoutes() {
-        JwtAuthenticationFilter filter = new JwtAuthenticationFilter(SECRET);
+        JwtAuthenticationFilter filter = newRs256Filter();
         AtomicReference<ServerWebExchange> passed = new AtomicReference<>();
         GatewayFilterChain chain = ex -> {
             passed.set(ex);
@@ -116,12 +138,16 @@ class Step34GatewayAdminOutboxSecurityTest {
 
         // 7. Non-String roles claim element cannot escalate privilege (AUD-005)
         String weirdRolesTok = Jwts.builder()
+                .setHeaderParam("kid", "orynx-key-1")
+                .setId(UUID.randomUUID().toString())
                 .setSubject("u@orynx.local")
+                .setIssuer("orynx-auth")
+                .setAudience("orynx-platform")
                 .claim("userId", 5L)
                 .claim("roles", List.of(java.util.Map.of("role", "ADMIN")))
                 .setIssuedAt(new Date())
                 .setExpiration(new Date(System.currentTimeMillis() + 60_000L))
-                .signWith(Keys.hmacShaKeyFor(SECRET.getBytes(StandardCharsets.UTF_8)), SignatureAlgorithm.HS256)
+                .signWith(KEY_PAIR.getPrivate(), SignatureAlgorithm.RS256)
                 .compact();
         passed.set(null);
         MockServerWebExchange weirdRolesReq = MockServerWebExchange.from(
@@ -134,12 +160,16 @@ class Step34GatewayAdminOutboxSecurityTest {
 
     private String signToken(Long userId, String email, String role, long ttlMs) {
         return Jwts.builder()
+                .setHeaderParam("kid", "orynx-key-1")
+                .setId(UUID.randomUUID().toString())
                 .setSubject(email)
+                .setIssuer("orynx-auth")
+                .setAudience("orynx-platform")
                 .claim("userId", userId)
                 .claim("role", role)
                 .setIssuedAt(new Date())
                 .setExpiration(new Date(System.currentTimeMillis() + ttlMs))
-                .signWith(Keys.hmacShaKeyFor(SECRET.getBytes(StandardCharsets.UTF_8)), SignatureAlgorithm.HS256)
+                .signWith(KEY_PAIR.getPrivate(), SignatureAlgorithm.RS256)
                 .compact();
     }
 }

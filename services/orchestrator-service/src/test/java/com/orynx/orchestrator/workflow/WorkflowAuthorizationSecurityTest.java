@@ -46,8 +46,18 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @ExtendWith(MockitoExtension.class)
 class WorkflowAuthorizationSecurityTest {
 
-    private static final String TEST_SECRET = "testSecretKeyForJwtSigning1234567890!@#$";
-    private static final String ATTACKER_SECRET = "attackerSecretKeyForJwtSigning1234567890!@#";
+    private static final java.security.KeyPair TEST_SECRET = generateRsa();
+    private static final java.security.KeyPair ATTACKER_SECRET = generateRsa();
+
+    private static java.security.KeyPair generateRsa() {
+        try {
+            java.security.KeyPairGenerator kpg = java.security.KeyPairGenerator.getInstance("RSA");
+            kpg.initialize(2048);
+            return kpg.generateKeyPair();
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
 
     private static final Long USER_A_ID = 101L;
     private static final String USER_A_EMAIL = "userA@orynx.io";
@@ -83,7 +93,14 @@ class WorkflowAuthorizationSecurityTest {
 
     @BeforeEach
     void setUp() {
-        jwtService = new OrchestratorJwtService(TEST_SECRET);
+        String pubPem = "-----BEGIN PUBLIC KEY-----\n"
+                + java.util.Base64.getEncoder().encodeToString(TEST_SECRET.getPublic().getEncoded())
+                + "\n-----END PUBLIC KEY-----";
+        jwtService = new OrchestratorJwtService(
+                new com.orynx.orchestrator.common.security.OrchestratorJwksKeyResolver(
+                        null, "localhost", 300, 10, pubPem, "orynx-key-1", null),
+                null
+        );
         workflowService = new WorkflowService(
                 workflowRepository,
                 kafkaProducer,
@@ -112,10 +129,13 @@ class WorkflowAuthorizationSecurityTest {
         UserContext.clear();
     }
 
-    private String generateToken(String email, Long userId, long durationMs, String secret) {
-        Key key = Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
+    private String generateToken(String email, Long userId, long durationMs, java.security.KeyPair keyPair) {
         var builder = Jwts.builder()
+                .setHeaderParam("kid", "orynx-key-1")
+                .setId(java.util.UUID.randomUUID().toString())
                 .setSubject(email)
+                .setIssuer("orynx-auth")
+                .setAudience("orynx-platform")
                 .setIssuedAt(new Date())
                 .setExpiration(new Date(System.currentTimeMillis() + durationMs));
 
@@ -123,7 +143,7 @@ class WorkflowAuthorizationSecurityTest {
             builder.claim("userId", userId);
         }
 
-        return builder.signWith(key, SignatureAlgorithm.HS256).compact();
+        return builder.signWith(keyPair.getPrivate(), SignatureAlgorithm.RS256).compact();
     }
 
     // ==========================================

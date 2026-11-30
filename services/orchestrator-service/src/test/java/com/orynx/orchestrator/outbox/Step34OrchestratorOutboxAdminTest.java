@@ -39,12 +39,31 @@ class Step34OrchestratorOutboxAdminTest {
     private OrchestratorJwtService jwtService;
     private MockMvc mockMvc;
 
+    private static final java.security.KeyPair KEY_PAIR = generateRsa();
+
+    private static java.security.KeyPair generateRsa() {
+        try {
+            java.security.KeyPairGenerator kpg = java.security.KeyPairGenerator.getInstance("RSA");
+            kpg.initialize(2048);
+            return kpg.generateKeyPair();
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     @BeforeEach
     void setUp() {
         outboxRepository = mock(OrchestratorOutboxRepository.class);
         replayService = mock(OutboxReplayService.class);
         properties = new OutboxProperties();
-        jwtService = new OrchestratorJwtService(SECRET);
+        String pubPem = "-----BEGIN PUBLIC KEY-----\n"
+                + java.util.Base64.getEncoder().encodeToString(KEY_PAIR.getPublic().getEncoded())
+                + "\n-----END PUBLIC KEY-----";
+        jwtService = new OrchestratorJwtService(
+                new com.orynx.orchestrator.common.security.OrchestratorJwksKeyResolver(
+                        null, "localhost", 300, 10, pubPem, "orynx-key-1", null),
+                null
+        );
         OrchestratorOutboxAdminService adminService =
                 new OrchestratorOutboxAdminService(outboxRepository, replayService, properties);
         OrchestratorOutboxAdminController controller =
@@ -202,12 +221,16 @@ class Step34OrchestratorOutboxAdminTest {
 
     private String signToken(Long userId, String email, String role, long ttlMs) {
         return Jwts.builder()
+                .setHeaderParam("kid", "orynx-key-1")
+                .setId(java.util.UUID.randomUUID().toString())
                 .setSubject(email)
+                .setIssuer("orynx-auth")
+                .setAudience("orynx-platform")
                 .claim("userId", userId)
                 .claim("role", role)
                 .setIssuedAt(new Date())
                 .setExpiration(new Date(System.currentTimeMillis() + ttlMs))
-                .signWith(Keys.hmacShaKeyFor(SECRET.getBytes(StandardCharsets.UTF_8)), SignatureAlgorithm.HS256)
+                .signWith(KEY_PAIR.getPrivate(), SignatureAlgorithm.RS256)
                 .compact();
     }
 }

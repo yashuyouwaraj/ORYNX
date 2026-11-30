@@ -1,6 +1,9 @@
 package com.orynx.gateway.filter;
 
 import io.jsonwebtoken.Claims;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.cloud.gateway.filter.GlobalFilter;
@@ -10,6 +13,8 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
 
+import java.time.Instant;
+import java.util.Date;
 import java.util.List;
 
 @Component
@@ -27,16 +32,65 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
     private static final List<String> EXACT_PUBLIC_PATHS = List.of(
             "/api/v1/users/register",
             "/api/v1/users/login",
+            "/.well-known/jwks.json",
             "/ws"
     );
 
-    @Value("${jwt.secret:}")
-    private String secret;
+    private final GatewayJwksKeyResolver jwksKeyResolver;
+    private final GatewayRedisRevocationService revocationService;
+    private final MeterRegistry meterRegistry;
+    private final String expectedIssuer;
+    private final String expectedAudience;
+    private final long clockSkewSeconds;
+    private final boolean legacyHs256Enabled;
+    private final String legacySecret;
 
-    public JwtAuthenticationFilter() {}
+    @Autowired
+    public JwtAuthenticationFilter(
+            @Value("${orynx.jwt.jwks-uri:http://localhost:8081/.well-known/jwks.json}") String jwksUri,
+            @Value("${orynx.jwt.jwks-allowed-hosts:auth-service,localhost,127.0.0.1}") String jwksAllowedHosts,
+            @Value("${orynx.jwt.jwks-cache-ttl-seconds:300}") long jwksCacheTtlSeconds,
+            @Value("${orynx.jwt.jwks-min-refresh-interval-seconds:10}") long jwksMinRefreshIntervalSeconds,
+            @Value("${orynx.jwt.public-key-pem:}") String staticPublicKeyPem,
+            @Value("${orynx.jwt.public-key-kid:orynx-key-1}") String staticKid,
+            @Value("${orynx.jwt.issuer:orynx-auth}") String expectedIssuer,
+            @Value("${orynx.jwt.audience:orynx-platform}") String expectedAudience,
+            @Value("${orynx.jwt.clock-skew-seconds:0}") long clockSkewSeconds,
+            @Value("${orynx.jwt.legacy-hs256.enabled:false}") boolean legacyHs256Enabled,
+            @Value("${jwt.secret:}") String legacySecret,
+            @Autowired(required = false) GatewayRedisRevocationService revocationService,
+            @Autowired(required = false) MeterRegistry meterRegistry
+    ) {
+        this.jwksKeyResolver = new GatewayJwksKeyResolver(
+                jwksUri,
+                jwksAllowedHosts,
+                jwksCacheTtlSeconds,
+                jwksMinRefreshIntervalSeconds,
+                staticPublicKeyPem,
+                staticKid,
+                meterRegistry
+        );
+        this.revocationService = revocationService;
+        this.meterRegistry = meterRegistry;
+        this.expectedIssuer = expectedIssuer;
+        this.expectedAudience = expectedAudience;
+        this.clockSkewSeconds = clockSkewSeconds;
+        this.legacyHs256Enabled = legacyHs256Enabled;
+        this.legacySecret = legacySecret;
+    }
 
-    public JwtAuthenticationFilter(String secret) {
-        this.secret = secret;
+    public JwtAuthenticationFilter(
+            GatewayJwksKeyResolver jwksKeyResolver,
+            GatewayRedisRevocationService revocationService
+    ) {
+        this.jwksKeyResolver = jwksKeyResolver;
+        this.revocationService = revocationService;
+        this.meterRegistry = null;
+        this.expectedIssuer = "orynx-auth";
+        this.expectedAudience = "orynx-platform";
+        this.clockSkewSeconds = 0L;
+        this.legacyHs256Enabled = false;
+        this.legacySecret = "";
     }
 
     @Override
@@ -56,28 +110,83 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
             return chain.filter(exchange.mutate().request(mutatedRequestBuilder.build()).build());
         }
 
-        GatewayJwtSupport.ValidationOutcome outcome = GatewayJwtSupport.validateRequest(request, secret);
+        GatewayJwtSupport.ValidationOutcome outcome = validateRequest(request);
         if (!outcome.isValid()) {
             return GatewayJwtSupport.handleUnauthorized(exchange, outcome.errorMessage());
         }
 
         Claims claims = outcome.claims();
+        Long userIdLong = extractUserIdLong(claims);
+        String jti = claims.getId();
+        Date iatDate = claims.getIssuedAt();
+        Instant issuedAt = iatDate != null ? iatDate.toInstant() : null;
 
-        // Step 34: Defense-in-depth ADMIN role gate for /api/v1/admin/** (raw + decoded path)
-        if (GatewayJwtSupport.isAdminPath(request) && !GatewayJwtSupport.hasAdminRole(claims)) {
-            return GatewayJwtSupport.handleForbidden(exchange, "ADMIN role is required");
+        Mono<GatewayRedisRevocationService.Status> revocationMono = (revocationService != null)
+                ? revocationService.checkRevocation(jti, userIdLong, issuedAt)
+                : Mono.just(GatewayRedisRevocationService.Status.VALID);
+
+        return revocationMono.flatMap(status -> {
+            if (status == GatewayRedisRevocationService.Status.REVOKED) {
+                if (meterRegistry != null) {
+                    Counter.builder("orynx.jwt.validation.failures")
+                            .tag("service", "gateway-service")
+                            .tag("reason", "revoked")
+                            .register(meterRegistry)
+                            .increment();
+                }
+                return GatewayJwtSupport.handleUnauthorized(exchange, "Token has been revoked");
+            }
+            if (status == GatewayRedisRevocationService.Status.INFRA_UNAVAILABLE) {
+                return GatewayJwtSupport.handleServiceUnavailable(
+                        exchange,
+                        "Token revocation service temporarily unavailable"
+                );
+            }
+
+            // Step 34: Defense-in-depth ADMIN role gate for /api/v1/admin/** (raw + decoded path)
+            if (GatewayJwtSupport.isAdminPath(request) && !GatewayJwtSupport.hasAdminRole(claims)) {
+                return GatewayJwtSupport.handleForbidden(exchange, "ADMIN role is required");
+            }
+
+            String userId = claims.get("userId").toString();
+            String email = claims.getSubject();
+
+            // Inject cryptographically verified identity headers downstream
+            mutatedRequestBuilder.header(HEADER_USER_ID, userId);
+            if (email != null && !email.isBlank()) {
+                mutatedRequestBuilder.header(HEADER_USER_EMAIL, email);
+            }
+
+            return chain.filter(exchange.mutate().request(mutatedRequestBuilder.build()).build());
+        });
+    }
+
+    GatewayJwtSupport.ValidationOutcome validateRequest(ServerHttpRequest request) {
+        return GatewayJwtSupport.validateRequest(
+                request,
+                jwksKeyResolver,
+                expectedIssuer,
+                expectedAudience,
+                clockSkewSeconds,
+                legacyHs256Enabled,
+                legacySecret,
+                meterRegistry
+        );
+    }
+
+    private static Long extractUserIdLong(Claims claims) {
+        Object val = claims.get("userId");
+        if (val instanceof Number n) {
+            return n.longValue();
         }
-
-        String userId = claims.get("userId").toString();
-        String email = claims.getSubject();
-
-        // Inject cryptographically verified identity headers downstream
-        mutatedRequestBuilder.header(HEADER_USER_ID, userId);
-        if (email != null && !email.isBlank()) {
-            mutatedRequestBuilder.header(HEADER_USER_EMAIL, email);
+        if (val != null) {
+            try {
+                return Long.parseLong(val.toString().trim());
+            } catch (NumberFormatException ignored) {
+                return null;
+            }
         }
-
-        return chain.filter(exchange.mutate().request(mutatedRequestBuilder.build()).build());
+        return null;
     }
 
     private boolean isPublicRequest(ServerHttpRequest request) {

@@ -53,7 +53,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "spring.flyway.baseline-version=0",
         "spring.flyway.validate-on-migrate=true",
         "spring.jpa.show-sql=false",
-        "jwt.secret=step34-orch-pg-admin-jwt-secret-at-least-32-bytes!!"
+        "orynx.jwt.revocation.enabled=false"
 })
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Import({
@@ -68,8 +68,18 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @Testcontainers(disabledWithoutDocker = true)
 class Step34OrchestratorOutboxAdminPostgreSqlTest {
 
-    private static final String SECRET = "step34-orch-pg-admin-jwt-secret-at-least-32-bytes!!";
+    private static final java.security.KeyPair KEY_PAIR = generateRsa();
     private static TimeZone previousTimeZone;
+
+    private static java.security.KeyPair generateRsa() {
+        try {
+            java.security.KeyPairGenerator kpg = java.security.KeyPairGenerator.getInstance("RSA");
+            kpg.initialize(2048);
+            return kpg.generateKeyPair();
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
 
     @Container
     static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:17")
@@ -96,6 +106,11 @@ class Step34OrchestratorOutboxAdminPostgreSqlTest {
         registry.add("spring.datasource.username", POSTGRES::getUsername);
         registry.add("spring.datasource.password", POSTGRES::getPassword);
         registry.add("spring.datasource.driver-class-name", POSTGRES::getDriverClassName);
+        String pubPem = "-----BEGIN PUBLIC KEY-----\n"
+                + java.util.Base64.getEncoder().encodeToString(KEY_PAIR.getPublic().getEncoded())
+                + "\n-----END PUBLIC KEY-----";
+        registry.add("orynx.jwt.public-key-pem", () -> pubPem);
+        registry.add("orynx.jwt.public-key-kid", () -> "orynx-key-1");
     }
 
     @Autowired
@@ -124,7 +139,7 @@ class Step34OrchestratorOutboxAdminPostgreSqlTest {
 
     @Test
     void userContextFilter_failsClosedWith401WhenSecretBlank() throws Exception {
-        UserContextFilter blankSecretFilter = new UserContextFilter(new OrchestratorJwtService(""));
+        UserContextFilter blankSecretFilter = new UserContextFilter(new OrchestratorJwtService(null, null));
         MockMvc blankMvc = MockMvcBuilders.standaloneSetup(controller)
                 .addFilters(blankSecretFilter)
                 .setControllerAdvice(new GlobalExceptionHandler())
@@ -273,12 +288,16 @@ class Step34OrchestratorOutboxAdminPostgreSqlTest {
 
     private String signToken(Long userId, String email, String role, long ttlMs) {
         return Jwts.builder()
+                .setHeaderParam("kid", "orynx-key-1")
+                .setId(java.util.UUID.randomUUID().toString())
                 .setSubject(email)
+                .setIssuer("orynx-auth")
+                .setAudience("orynx-platform")
                 .claim("userId", userId)
                 .claim("role", role)
                 .setIssuedAt(new Date())
                 .setExpiration(new Date(System.currentTimeMillis() + ttlMs))
-                .signWith(Keys.hmacShaKeyFor(SECRET.getBytes(StandardCharsets.UTF_8)), SignatureAlgorithm.HS256)
+                .signWith(KEY_PAIR.getPrivate(), SignatureAlgorithm.RS256)
                 .compact();
     }
 }

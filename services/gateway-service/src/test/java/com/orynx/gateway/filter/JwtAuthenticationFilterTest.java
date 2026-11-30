@@ -17,29 +17,49 @@ import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
 
 import java.net.URI;
-import java.nio.charset.StandardCharsets;
-import java.security.Key;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.util.Base64;
 import java.util.Date;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 class JwtAuthenticationFilterTest {
 
-    private static final String TEST_SECRET = "testSecretKeyForJwtSigning1234567890!@#$";
-    private static final String OTHER_SECRET = "anotherTestSecretKeyForJwtSigning1234567!";
+    private static final KeyPair TEST_SECRET = generateRsa();
+    private static final KeyPair OTHER_SECRET = generateRsa();
 
     private JwtAuthenticationFilter filter;
 
-    @BeforeEach
-    void setUp() {
-        filter = new JwtAuthenticationFilter(TEST_SECRET);
+    private static KeyPair generateRsa() {
+        try {
+            KeyPairGenerator kpg = KeyPairGenerator.getInstance("RSA");
+            kpg.initialize(2048);
+            return kpg.generateKeyPair();
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
     }
 
-    private String generateToken(String email, Long userId, long durationMs, String secret) {
-        Key key = Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
+    @BeforeEach
+    void setUp() {
+        String pubPem = "-----BEGIN PUBLIC KEY-----\n"
+                + Base64.getEncoder().encodeToString(TEST_SECRET.getPublic().getEncoded())
+                + "\n-----END PUBLIC KEY-----";
+        GatewayJwksKeyResolver resolver = new GatewayJwksKeyResolver(
+                null, "localhost", 300, 10, pubPem, "orynx-key-1", null);
+        filter = new JwtAuthenticationFilter(resolver, null);
+    }
+
+    private String generateToken(String email, Long userId, long durationMs, KeyPair keyPair) {
         var builder = Jwts.builder()
+                .setHeaderParam("kid", "orynx-key-1")
+                .setId(UUID.randomUUID().toString())
                 .setSubject(email)
+                .setIssuer("orynx-auth")
+                .setAudience("orynx-platform")
                 .setIssuedAt(new Date())
                 .setExpiration(new Date(System.currentTimeMillis() + durationMs));
 
@@ -47,7 +67,7 @@ class JwtAuthenticationFilterTest {
             builder.claim("userId", userId);
         }
 
-        return builder.signWith(key, SignatureAlgorithm.HS256).compact();
+        return builder.signWith(keyPair.getPrivate(), SignatureAlgorithm.RS256).compact();
     }
 
     @ParameterizedTest

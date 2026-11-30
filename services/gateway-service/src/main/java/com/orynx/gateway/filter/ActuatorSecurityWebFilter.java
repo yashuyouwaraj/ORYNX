@@ -1,6 +1,6 @@
 package com.orynx.gateway.filter;
 
-import org.springframework.beans.factory.annotation.Value;
+import lombok.RequiredArgsConstructor;
 import org.springframework.core.Ordered;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.server.reactive.ServerHttpRequest;
@@ -16,10 +16,10 @@ import reactor.core.publisher.Mono;
  * environment variables attempt to re-enable sensitive endpoints.
  */
 @Component
+@RequiredArgsConstructor
 public class ActuatorSecurityWebFilter implements WebFilter, Ordered {
 
-    @Value("${jwt.secret:}")
-    private String secret;
+    private final JwtAuthenticationFilter jwtAuthenticationFilter;
 
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {
@@ -30,7 +30,7 @@ public class ActuatorSecurityWebFilter implements WebFilter, Ordered {
             return chain.filter(exchange);
         }
 
-        GatewayJwtSupport.ValidationOutcome outcome = GatewayJwtSupport.validateRequest(request, secret);
+        GatewayJwtSupport.ValidationOutcome outcome = jwtAuthenticationFilter.validateRequest(request);
         if (!outcome.isValid()) {
             return GatewayJwtSupport.handleUnauthorized(exchange, outcome.errorMessage());
         }

@@ -46,7 +46,17 @@ import static org.mockito.Mockito.*;
 @ExtendWith(MockitoExtension.class)
 class WebSocketSecurityAndProgressTest {
 
-    private static final String SECRET = "test-jwt-secret-key-32-chars-long-123456";
+    private static final java.security.KeyPair SECRET = generateRsa();
+
+    private static java.security.KeyPair generateRsa() {
+        try {
+            java.security.KeyPairGenerator kpg = java.security.KeyPairGenerator.getInstance("RSA");
+            kpg.initialize(2048);
+            return kpg.generateKeyPair();
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
 
     @Mock
     private WorkflowRepository workflowRepository;
@@ -66,16 +76,26 @@ class WebSocketSecurityAndProgressTest {
 
     @BeforeEach
     void setUp() {
-        jwtService = new OrchestratorJwtService(SECRET);
+        String pubPem = "-----BEGIN PUBLIC KEY-----\n"
+                + java.util.Base64.getEncoder().encodeToString(SECRET.getPublic().getEncoded())
+                + "\n-----END PUBLIC KEY-----";
+        jwtService = new OrchestratorJwtService(
+                new OrchestratorJwksKeyResolver(null, "localhost", 300, 10, pubPem, "orynx-key-1", null),
+                null
+        );
         interceptor = new WebSocketAuthChannelInterceptor(jwtService, workflowRepository);
     }
 
-    private String createToken(Long userId, String email, long ttlMs, String secret) {
+    private String createToken(Long userId, String email, long ttlMs, java.security.KeyPair keyPair) {
         var builder = Jwts.builder()
+                .setHeaderParam("kid", "orynx-key-1")
+                .setId(java.util.UUID.randomUUID().toString())
                 .setSubject(email)
+                .setIssuer("orynx-auth")
+                .setAudience("orynx-platform")
                 .setIssuedAt(new Date())
                 .setExpiration(new Date(System.currentTimeMillis() + ttlMs))
-                .signWith(Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8)), SignatureAlgorithm.HS256);
+                .signWith(keyPair.getPrivate(), SignatureAlgorithm.RS256);
         if (userId != null) {
             builder.claim("userId", userId);
         }
@@ -108,7 +128,7 @@ class WebSocketSecurityAndProgressTest {
                 stompMessage(StompCommand.CONNECT, "Basic abc", null, null), messageChannel))
                 .isInstanceOf(MessageDeliveryException.class);
 
-        String wrongSecret = createToken(10L, "a@b.com", 60000L, "different-jwt-secret-key-32-chars-long");
+        String wrongSecret = createToken(10L, "a@b.com", 60000L, generateRsa());
         assertThatThrownBy(() -> interceptor.preSend(
                 stompMessage(StompCommand.CONNECT, "Bearer " + wrongSecret, null, null), messageChannel))
                 .isInstanceOf(MessageDeliveryException.class);

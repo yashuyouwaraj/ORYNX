@@ -2,7 +2,6 @@ package com.orynx.gateway;
 
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.SignatureAlgorithm;
-import io.jsonwebtoken.security.Keys;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -12,24 +11,48 @@ import org.springframework.boot.actuate.autoconfigure.endpoint.web.WebEndpointPr
 import org.springframework.boot.test.autoconfigure.web.reactive.AutoConfigureWebTestClient;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.HttpHeaders;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.reactive.server.WebTestClient;
 
-import java.nio.charset.StandardCharsets;
-import java.security.Key;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.util.Base64;
 import java.util.Date;
+import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 @SpringBootTest(
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {
-                "jwt.secret=testSecretKeyForJwtSigning1234567890!@#$"
+                "orynx.jwt.revocation.enabled=false",
+                "management.health.redis.enabled=false"
         }
 )
 @AutoConfigureWebTestClient
 class ActuatorSecurityIntegrationTest {
 
-    private static final String TEST_SECRET = "testSecretKeyForJwtSigning1234567890!@#$";
+    private static final KeyPair TEST_KEY_PAIR = generateRsa();
+
+    private static KeyPair generateRsa() {
+        try {
+            KeyPairGenerator kpg = KeyPairGenerator.getInstance("RSA");
+            kpg.initialize(2048);
+            return kpg.generateKeyPair();
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    @DynamicPropertySource
+    static void jwtProps(DynamicPropertyRegistry registry) {
+        String pubPem = "-----BEGIN PUBLIC KEY-----\n"
+                + Base64.getEncoder().encodeToString(TEST_KEY_PAIR.getPublic().getEncoded())
+                + "\n-----END PUBLIC KEY-----";
+        registry.add("orynx.jwt.public-key-pem", () -> pubPem);
+        registry.add("orynx.jwt.public-key-kid", () -> "orynx-key-1");
+    }
 
     @Autowired
     private WebTestClient webTestClient;
@@ -38,13 +61,16 @@ class ActuatorSecurityIntegrationTest {
     private WebEndpointProperties webEndpointProperties;
 
     private String generateValidToken() {
-        Key key = Keys.hmacShaKeyFor(TEST_SECRET.getBytes(StandardCharsets.UTF_8));
         return Jwts.builder()
+                .setHeaderParam("kid", "orynx-key-1")
+                .setId(UUID.randomUUID().toString())
                 .setSubject("admin@orynx.io")
+                .setIssuer("orynx-auth")
+                .setAudience("orynx-platform")
                 .claim("userId", 1L)
                 .setIssuedAt(new Date())
                 .setExpiration(new Date(System.currentTimeMillis() + 3600000L))
-                .signWith(key, SignatureAlgorithm.HS256)
+                .signWith(TEST_KEY_PAIR.getPrivate(), SignatureAlgorithm.RS256)
                 .compact();
     }
 
