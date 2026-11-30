@@ -70,6 +70,7 @@ export default function WorkflowTimeline({
   const [loadingKey, setLoadingKey] = useState<string | null>(null);
   const [loadingMore, setLoadingMore] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+  const [retryNonce, setRetryNonce] = useState<number>(0);
   const [expandedKeys, setExpandedKeys] = useState<Record<string, boolean>>({});
 
   const currentFilterKey = `${workflowId ?? "none"}|${category}|${outcome}|${taskId}`;
@@ -132,7 +133,7 @@ export default function WorkflowTimeline({
     return () => {
       cancelled = true;
     };
-  }, [workflowId, category, outcome, taskId, token, buildFilters]);
+  }, [workflowId, category, outcome, taskId, token, buildFilters, retryNonce]);
 
   const activeLoaded =
     workflowId !== null &&
@@ -265,9 +266,20 @@ export default function WorkflowTimeline({
       {error && workflowId !== null && (
         <div
           role="alert"
-          className="mb-3 rounded-lg border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-300"
+          className="mb-3 flex items-center justify-between gap-2 rounded-lg border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-300"
         >
-          {error}
+          <span>{error}</span>
+          <button
+            type="button"
+            onClick={() => {
+              setError(null);
+              setLoadingKey(currentFilterKey);
+              setRetryNonce((n) => n + 1);
+            }}
+            className="shrink-0 rounded border border-rose-400/40 px-2 py-0.5 text-[11px] font-medium text-rose-200 hover:bg-rose-500/20"
+          >
+            Retry
+          </button>
         </div>
       )}
 
@@ -324,6 +336,7 @@ export default function WorkflowTimeline({
                   <span>{formatTimelineTimestamp(event.timestamp)}</span>
                   <button
                     type="button"
+                    aria-expanded={expanded}
                     onClick={() => toggleExpanded(key)}
                     className="text-cyan-400 hover:text-cyan-300"
                   >

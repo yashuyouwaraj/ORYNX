@@ -61,6 +61,12 @@ class Step40WorkflowEventHistoryTest {
         metadata.put("token", "secret-jwt-value");
         metadata.put("password", "hunter2");
         metadata.put("note", "Bearer eyJhbGciOiJIUzI1NiJ9.abc.def");
+        metadata.put("nested", Map.of(
+                "apiKey", "sk-live-999",
+                "endpoint", "https://svc:superpass@internal.orynx/run",
+                "safeKey", "ok"
+        ));
+        metadata.put("items", List.of("Bearer secret-in-list", "normal-item"));
 
         ExecutionEvent saved = recorder.record(
                 WorkflowEventRecorder.RecordRequest.builder()
@@ -87,9 +93,13 @@ class Step40WorkflowEventHistoryTest {
         assertThat(saved.getActorId()).isEqualTo("user:99");
         assertThat(saved.getMessage()).doesNotContain("super-secret-token");
         assertThat(saved.getMetadataJson()).contains("\"attempt\":2");
+        assertThat(saved.getMetadataJson()).contains("\"safeKey\":\"ok\"");
         assertThat(saved.getMetadataJson()).doesNotContain("hunter2");
         assertThat(saved.getMetadataJson()).doesNotContain("secret-jwt-value");
         assertThat(saved.getMetadataJson()).doesNotContain("eyJhbGciOiJIUzI1NiJ9");
+        assertThat(saved.getMetadataJson()).doesNotContain("sk-live-999");
+        assertThat(saved.getMetadataJson()).doesNotContain("superpass");
+        assertThat(saved.getMetadataJson()).doesNotContain("secret-in-list");
         assertThat(
                 meterRegistry.get("orynx.workflow.events.recorded")
                         .tag("category", "task")
