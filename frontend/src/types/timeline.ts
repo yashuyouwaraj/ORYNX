@@ -32,6 +32,8 @@ export interface TimelineEvent {
   errorCode?: string | null;
   message?: string | null;
   metadataJson?: string | null;
+  traceId?: string | null;
+  spanId?: string | null;
   schemaVersion?: number;
 }
 

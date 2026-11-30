@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 
 import { getTimelineEvents } from "@/services/api";
@@ -369,6 +370,20 @@ export default function WorkflowTimeline({
                     {event.correlationId && (
                       <p className="truncate">
                         Correlation: {event.correlationId}
+                      </p>
+                    )}
+                    {event.traceId && (
+                      <p className="flex items-center justify-between gap-2 truncate">
+                        <span className="truncate">
+                          Trace: {event.traceId}
+                          {event.spanId ? ` · Span: ${event.spanId}` : ""}
+                        </span>
+                        <Link
+                          href={`/observability?traceId=${encodeURIComponent(event.traceId)}`}
+                          className="shrink-0 text-cyan-400 hover:text-cyan-300"
+                        >
+                          Inspect trace
+                        </Link>
                       </p>
                     )}
                     {event.errorCode && (

@@ -4,6 +4,10 @@ import type {
   TimelineCursorPage,
   TimelineQueryFilters,
 } from "@/types/timeline";
+import type {
+  ObservabilityOverview,
+  TraceCorrelationResponse,
+} from "@/types/observability";
 import {
   createSafeApiErrorContext,
   generateTraceContext,
@@ -230,5 +234,29 @@ export const getWorkflowHealth = async (token?: string) => {
     "Failed to fetch workflow health",
   );
 
+  return response.json();
+};
+
+export const getObservabilityOverview = async (
+  token?: string,
+): Promise<ObservabilityOverview> => {
+  const response = await fetchWithCorrelation(
+    `${API_BASE_URL}/api/v1/observability/overview`,
+    token,
+    "Failed to fetch observability overview",
+  );
+  return response.json();
+};
+
+export const getTraceCorrelation = async (
+  traceId: string,
+  token?: string,
+): Promise<TraceCorrelationResponse> => {
+  const cleaned = encodeURIComponent(traceId.trim());
+  const response = await fetchWithCorrelation(
+    `${API_BASE_URL}/api/v1/observability/traces/${cleaned}`,
+    token,
+    "Failed to fetch trace correlation",
+  );
   return response.json();
 };
