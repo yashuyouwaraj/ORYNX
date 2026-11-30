@@ -1,6 +1,7 @@
 package com.orynx.orchestrator.common.filter;
 
 import com.orynx.orchestrator.common.observability.ObservabilitySanitizer;
+import com.orynx.orchestrator.common.observability.TraceContextSupport;
 import io.opentelemetry.api.trace.Span;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -50,6 +51,29 @@ public class RequestLoggingFilter extends OncePerRequestFilter {
             currentSpan.setAttribute("orynx.correlation.id", correlationId);
         }
 
+        TraceContextSupport.ParsedTraceparent incomingTp =
+                TraceContextSupport.parseTraceparent(request.getHeader(TraceContextSupport.TRACEPARENT_HEADER));
+        String activeTraceId = validSpan
+                ? TraceContextSupport.normalizeTraceId(currentSpan.getSpanContext().getTraceId())
+                : (incomingTp != null ? incomingTp.traceId() : null);
+        String activeSpanId = validSpan
+                ? TraceContextSupport.normalizeSpanId(currentSpan.getSpanContext().getSpanId())
+                : (incomingTp != null ? incomingTp.spanId() : null);
+
+        boolean setTraceMdc = false;
+        boolean setSpanMdc = false;
+        if (activeTraceId != null && MDC.get(TraceContextSupport.MDC_TRACE_ID) == null) {
+            MDC.put(TraceContextSupport.MDC_TRACE_ID, activeTraceId);
+            setTraceMdc = true;
+        }
+        if (activeSpanId != null && MDC.get(TraceContextSupport.MDC_SPAN_ID) == null) {
+            MDC.put(TraceContextSupport.MDC_SPAN_ID, activeSpanId);
+            setSpanMdc = true;
+        }
+        if (activeTraceId != null) {
+            response.setHeader(TraceContextSupport.TRACE_ID_HEADER, activeTraceId);
+        }
+
         String uri = request.getRequestURI();
         if (uri != null) {
             Matcher matcher = WORKFLOW_URI_PATTERN.matcher(uri);
@@ -79,6 +103,12 @@ public class RequestLoggingFilter extends OncePerRequestFilter {
             MDC.remove(CORRELATION_ID_MDC_KEY);
             MDC.remove(WORKFLOW_ID_MDC_KEY);
             MDC.remove("executionId");
+            if (setTraceMdc) {
+                MDC.remove(TraceContextSupport.MDC_TRACE_ID);
+            }
+            if (setSpanMdc) {
+                MDC.remove(TraceContextSupport.MDC_SPAN_ID);
+            }
         }
     }
 }
