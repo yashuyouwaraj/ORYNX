@@ -59,9 +59,27 @@ class OrchestratorActuatorSecurityTest {
         }
     }
 
+    private static final java.security.KeyPair KEY_PAIR = generateRsa();
+
+    private static java.security.KeyPair generateRsa() {
+        try {
+            java.security.KeyPairGenerator kpg = java.security.KeyPairGenerator.getInstance("RSA");
+            kpg.initialize(2048);
+            return kpg.generateKeyPair();
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     @BeforeEach
     void setUp() {
-        OrchestratorJwtService jwtService = new OrchestratorJwtService(TEST_SECRET);
+        String pubPem = "-----BEGIN PUBLIC KEY-----\n"
+                + java.util.Base64.getEncoder().encodeToString(KEY_PAIR.getPublic().getEncoded())
+                + "\n-----END PUBLIC KEY-----";
+        OrchestratorJwtService jwtService = new OrchestratorJwtService(
+                new OrchestratorJwksKeyResolver(null, "localhost", 300, 10, pubPem, "orynx-key-1", null),
+                null
+        );
         mockMvc = MockMvcBuilders.standaloneSetup(new StubController())
                 .addFilters(new UserContextFilter(jwtService))
                 .build();
@@ -73,13 +91,16 @@ class OrchestratorActuatorSecurityTest {
     }
 
     private String generateToken() {
-        Key key = Keys.hmacShaKeyFor(TEST_SECRET.getBytes(StandardCharsets.UTF_8));
         return Jwts.builder()
+                .setHeaderParam("kid", "orynx-key-1")
+                .setId(java.util.UUID.randomUUID().toString())
                 .setSubject("user@orynx.io")
+                .setIssuer("orynx-auth")
+                .setAudience("orynx-platform")
                 .claim("userId", 42L)
                 .setIssuedAt(new Date())
                 .setExpiration(new Date(System.currentTimeMillis() + 3600000L))
-                .signWith(key, SignatureAlgorithm.HS256)
+                .signWith(KEY_PAIR.getPrivate(), SignatureAlgorithm.RS256)
                 .compact();
     }
 

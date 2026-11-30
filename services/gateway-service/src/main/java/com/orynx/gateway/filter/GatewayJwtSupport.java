@@ -2,11 +2,20 @@ package com.orynx.gateway.filter;
 
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.ExpiredJwtException;
+import io.jsonwebtoken.IncorrectClaimException;
 import io.jsonwebtoken.Jws;
+import io.jsonwebtoken.JwsHeader;
 import io.jsonwebtoken.JwtException;
 import io.jsonwebtoken.Jwts;
+import io.jsonwebtoken.MalformedJwtException;
+import io.jsonwebtoken.MissingClaimException;
 import io.jsonwebtoken.SignatureAlgorithm;
+import io.jsonwebtoken.SigningKeyResolverAdapter;
+import io.jsonwebtoken.UnsupportedJwtException;
 import io.jsonwebtoken.security.Keys;
+import io.jsonwebtoken.security.SignatureException;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.io.buffer.DataBuffer;
 import org.springframework.http.HttpHeaders;
@@ -21,6 +30,8 @@ import reactor.core.publisher.Mono;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.security.Key;
+import java.security.interfaces.RSAPublicKey;
+import java.time.Instant;
 import java.util.Collection;
 import java.util.Locale;
 import java.util.Set;
@@ -92,9 +103,19 @@ final class GatewayJwtSupport {
     }
 
     /**
-     * Extracts and validates the Bearer JWT from the request, invoking onValid on success or writing 401 on failure.
+     * Extracts and validates the Bearer JWT from the request using RS256 + JWKS
+     * (or optional explicit legacy HS256 migration mode when enabled).
      */
-    static ValidationOutcome validateRequest(ServerHttpRequest request, String secret) {
+    static ValidationOutcome validateRequest(
+            ServerHttpRequest request,
+            GatewayJwksKeyResolver jwksResolver,
+            String expectedIssuer,
+            String expectedAudience,
+            long clockSkewSeconds,
+            boolean legacyHs256Enabled,
+            String legacySecret,
+            MeterRegistry meterRegistry
+    ) {
         String path = request.getPath().value();
         String authHeader = request.getHeaders().getFirst(HttpHeaders.AUTHORIZATION);
 
@@ -105,55 +126,122 @@ final class GatewayJwtSupport {
 
         String token = authHeader.substring(7).trim();
         if (token.isEmpty()) {
+            recordFailure(meterRegistry, "malformed");
             return ValidationOutcome.unauthorized("Bearer token is empty");
         }
 
-        if (secret == null || secret.isEmpty()) {
-            log.error("JWT secret is not configured for request to {}", path);
+        if (jwksResolver == null && (!legacyHs256Enabled || legacySecret == null || legacySecret.isEmpty())) {
+            log.error("JWT verification keys are not configured for request to {}", path);
+            recordFailure(meterRegistry, "unknown_kid");
             return ValidationOutcome.unauthorized("Invalid JWT token signature or format");
         }
 
+        long skew = Math.max(0L, clockSkewSeconds);
+        String resolvedIssuer = (expectedIssuer != null && !expectedIssuer.isBlank()) ? expectedIssuer.trim() : "orynx-auth";
+        String resolvedAudience = (expectedAudience != null && !expectedAudience.isBlank()) ? expectedAudience.trim() : "orynx-platform";
+
         try {
-            Key signingKey = Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
             Jws<Claims> jws = Jwts.parserBuilder()
-                    .setSigningKey(signingKey)
+                    .setAllowedClockSkewSeconds(skew)
+                    .setSigningKeyResolver(new SigningKeyResolverAdapter() {
+                        @Override
+                        public Key resolveSigningKey(JwsHeader header, Claims claims) {
+                            String alg = header != null ? header.getAlgorithm() : null;
+                            if (SignatureAlgorithm.RS256.getValue().equals(alg)) {
+                                String kid = header.getKeyId();
+                                if (kid == null || kid.isBlank()) {
+                                    recordFailure(meterRegistry, "unknown_kid");
+                                    throw new UnsupportedJwtException("JWT missing required kid header");
+                                }
+                                RSAPublicKey pub = jwksResolver != null ? jwksResolver.resolveKey(kid) : null;
+                                if (pub == null) {
+                                    recordFailure(meterRegistry, "unknown_kid");
+                                    throw new UnsupportedJwtException("Unknown JWT kid");
+                                }
+                                return pub;
+                            }
+                            if (SignatureAlgorithm.HS256.getValue().equals(alg) && legacyHs256Enabled
+                                    && legacySecret != null && legacySecret.getBytes(StandardCharsets.UTF_8).length >= 32) {
+                                return Keys.hmacShaKeyFor(legacySecret.getBytes(StandardCharsets.UTF_8));
+                            }
+                            recordFailure(meterRegistry, "unsupported_alg");
+                            throw new UnsupportedJwtException("Unsupported JWT signing algorithm: " + alg);
+                        }
+                    })
                     .build()
                     .parseClaimsJws(token);
 
-            String alg = jws.getHeader() != null ? jws.getHeader().getAlgorithm() : null;
-            if (!SignatureAlgorithm.HS256.getValue().equals(alg)) {
-                log.warn("Rejected JWT with unsupported algorithm '{}' on {}", alg, path);
-                return ValidationOutcome.unauthorized("Invalid JWT token signature or format");
-            }
-
             Claims claims = jws.getBody();
             if (claims.getExpiration() == null) {
-                log.warn("Rejected JWT missing required expiration claim on {}", path);
+                recordFailure(meterRegistry, "missing_claims");
                 return ValidationOutcome.unauthorized("Token missing required expiration claim");
             }
+            if (claims.getIssuedAt() == null) {
+                recordFailure(meterRegistry, "missing_claims");
+                return ValidationOutcome.unauthorized("Token missing required issued-at claim");
+            }
+            if (claims.getIssuedAt().toInstant().isAfter(Instant.now().plusSeconds(skew))) {
+                recordFailure(meterRegistry, "malformed");
+                return ValidationOutcome.unauthorized("Invalid JWT issued-at claim");
+            }
+            if (claims.getSubject() == null || claims.getSubject().isBlank()) {
+                recordFailure(meterRegistry, "missing_claims");
+                return ValidationOutcome.unauthorized("Token missing required subject claim");
+            }
+            if (claims.getId() == null || claims.getId().isBlank()) {
+                recordFailure(meterRegistry, "missing_claims");
+                return ValidationOutcome.unauthorized("Token missing required jti claim");
+            }
             String iss = claims.getIssuer();
-            if (iss != null && !"orynx-auth".equals(iss)) {
+            if (!resolvedIssuer.equals(iss)) {
                 log.warn("Rejected JWT with invalid issuer on {}", path);
+                recordFailure(meterRegistry, "invalid_issuer");
                 return ValidationOutcome.unauthorized("Invalid JWT issuer");
             }
             String aud = claims.getAudience();
-            if (aud != null && !"orynx-platform".equals(aud)) {
+            if (!resolvedAudience.equals(aud)) {
                 log.warn("Rejected JWT with invalid audience on {}", path);
+                recordFailure(meterRegistry, "invalid_audience");
                 return ValidationOutcome.unauthorized("Invalid JWT audience");
             }
-
             if (claims.get("userId") == null) {
                 log.warn("JWT token missing userId claim for request to {}", path);
+                recordFailure(meterRegistry, "missing_claims");
                 return ValidationOutcome.unauthorized("Token missing required userId claim");
             }
 
             return ValidationOutcome.valid(claims);
         } catch (ExpiredJwtException ex) {
             log.warn("Expired JWT token for request to {}: {}", path, ex.getMessage());
+            recordFailure(meterRegistry, "expired");
             return ValidationOutcome.unauthorized("JWT token has expired");
+        } catch (SignatureException ex) {
+            log.warn("Invalid JWT signature for request to {}", path);
+            recordFailure(meterRegistry, "invalid_signature");
+            return ValidationOutcome.unauthorized("Invalid JWT token signature or format");
+        } catch (MalformedJwtException ex) {
+            log.warn("Malformed JWT token for request to {}", path);
+            recordFailure(meterRegistry, "malformed");
+            return ValidationOutcome.unauthorized("Invalid JWT token signature or format");
+        } catch (IncorrectClaimException ex) {
+            recordFailure(meterRegistry, "invalid_issuer");
+            return ValidationOutcome.unauthorized("Invalid JWT claims");
+        } catch (MissingClaimException ex) {
+            recordFailure(meterRegistry, "missing_claims");
+            return ValidationOutcome.unauthorized("Token missing required claims");
         } catch (JwtException | IllegalArgumentException ex) {
             log.warn("Invalid JWT token for request to {}: {}", path, ex.getMessage());
             return ValidationOutcome.unauthorized("Invalid JWT token signature or format");
+        }
+    }
+
+    private static void recordFailure(MeterRegistry meterRegistry, String reason) {
+        if (meterRegistry != null) {
+            Counter.builder("orynx.jwt.validation.failures")
+                    .tag("service", "gateway-service")
+                    .tag("reason", reason)
+                    .register(meterRegistry)
+                    .increment();
         }
     }
 
@@ -259,6 +347,16 @@ final class GatewayJwtSupport {
         response.getHeaders().setContentType(MediaType.APPLICATION_JSON);
 
         String body = String.format("{\"status\":403,\"error\":\"Forbidden\",\"message\":\"%s\"}", message);
+        DataBuffer buffer = response.bufferFactory().wrap(body.getBytes(StandardCharsets.UTF_8));
+        return response.writeWith(Mono.just(buffer));
+    }
+
+    static Mono<Void> handleServiceUnavailable(ServerWebExchange exchange, String message) {
+        ServerHttpResponse response = exchange.getResponse();
+        response.setStatusCode(HttpStatus.SERVICE_UNAVAILABLE);
+        response.getHeaders().setContentType(MediaType.APPLICATION_JSON);
+
+        String body = String.format("{\"status\":503,\"error\":\"Service Unavailable\",\"message\":\"%s\"}", message);
         DataBuffer buffer = response.bufferFactory().wrap(body.getBytes(StandardCharsets.UTF_8));
         return response.writeWith(Mono.just(buffer));
     }

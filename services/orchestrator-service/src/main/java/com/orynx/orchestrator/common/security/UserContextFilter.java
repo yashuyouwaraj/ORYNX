@@ -102,7 +102,7 @@ public class UserContextFilter extends OncePerRequestFilter {
                 }
 
                 String email = claims.getSubject();
-                UserContext.set(tokenUserId, email);
+                UserContext.set(tokenUserId, email, token);
 
                 if (isActuatorRequest(path)) {
                     log.warn("Blocked disallowed Actuator endpoint access on orchestrator-service: {} {}",
@@ -128,6 +128,12 @@ public class UserContextFilter extends OncePerRequestFilter {
 
             filterChain.doFilter(request, response);
 
+        } catch (OrchestratorJwtService.RevocationUnavailableException ex) {
+            log.error("Revocation infrastructure unavailable on {}: {}", path, ex.getMessage());
+            response.setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
+            response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+            response.setCharacterEncoding(StandardCharsets.UTF_8.name());
+            response.getWriter().write("{\"status\":503,\"error\":\"Service Unavailable\",\"message\":\"Token revocation service temporarily unavailable\"}");
         } catch (ExpiredJwtException ex) {
             log.warn("Expired JWT token on {}: {}", path, ex.getMessage());
             writeUnauthorized(response, "JWT token has expired");

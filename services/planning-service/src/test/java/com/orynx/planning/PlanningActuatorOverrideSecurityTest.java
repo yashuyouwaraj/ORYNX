@@ -21,6 +21,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringBootTest(properties = {
+        "management.health.redis.enabled=false",
         "management.endpoints.web.exposure.include=*,health,env,beans,mappings",
         "management.endpoints.web.exposure.exclude=",
         "management.endpoints.web.discovery.enabled=true",
