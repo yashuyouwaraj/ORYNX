@@ -19,8 +19,18 @@ public class SecurityBeansConfig {
     @Bean
     public AuthSigningKeyManager authSigningKeyManager(
             AuthSecurityProperties securityProperties,
-            @Autowired(required = false) AuthSecurityMetrics metrics
+            @Autowired(required = false) AuthSecurityMetrics metrics,
+            @Autowired(required = false) org.springframework.core.env.Environment environment
     ) {
-        return new AuthSigningKeyManager(securityProperties, metrics);
+        boolean prodActive = false;
+        if (environment != null) {
+            for (String profile : environment.getActiveProfiles()) {
+                if ("prod".equalsIgnoreCase(profile) || "production".equalsIgnoreCase(profile)) {
+                    prodActive = true;
+                    break;
+                }
+            }
+        }
+        return new AuthSigningKeyManager(securityProperties, metrics, prodActive);
     }
 }

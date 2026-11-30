@@ -181,5 +181,30 @@ class Step39GatewayJwksAndRevocationTest {
         );
         filter.filter(hsEx, chain).block();
         assertThat(hsEx.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+
+        // 4. S39-AUD-02: Client-supplied X-Service-Auth is stripped before forwarding downstream
+        when(redisTemplate.hasKey(anyString())).thenReturn(Mono.just(false));
+        AtomicReference<org.springframework.web.server.ServerWebExchange> forwarded = new AtomicReference<>();
+        GatewayFilterChain captureChain = ex -> {
+            forwarded.set(ex);
+            return Mono.empty();
+        };
+        MockServerWebExchange spoofSvcEx = MockServerWebExchange.from(
+                MockServerHttpRequest.post("/api/v1/plans")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + jwt)
+                        .header("X-Service-Auth", "spoofed-internal-secret")
+                        .header("X-Role", "ADMIN")
+        );
+        filter.filter(spoofSvcEx, captureChain).block();
+        assertThat(forwarded.get()).isNotNull();
+        assertThat(forwarded.get().getRequest().getHeaders().getFirst("X-Service-Auth")).isNull();
+        assertThat(forwarded.get().getRequest().getHeaders().getFirst("X-Role")).isNull();
+
+        // 5. S39-AUD-06: Empty jwksAllowedHosts fails closed when jwksUri is configured
+        assertThatThrownBy(() -> new GatewayJwksKeyResolver(
+                "http://auth-service:8081/.well-known/jwks.json",
+                "",
+                300, 10, null, null, null
+        )).isInstanceOf(IllegalStateException.class);
     }
 }

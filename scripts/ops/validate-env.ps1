@@ -110,6 +110,16 @@ if ($legacyAuth -eq "true" -or $legacyVerify -eq "true") {
     }
 }
 
+$svcAuth = if ($vars.ContainsKey("ORYNX_INTERNAL_SERVICE_AUTH_TOKEN")) { $vars["ORYNX_INTERNAL_SERVICE_AUTH_TOKEN"].Trim() } else { "" }
+if (-not [string]::IsNullOrEmpty($svcAuth)) {
+    $svcBytes = [System.Text.Encoding]::UTF8.GetByteCount($svcAuth)
+    if ($svcBytes -lt 32) {
+        Fail "ORYNX_INTERNAL_SERVICE_AUTH_TOKEN must be at least 32 UTF-8 bytes when configured (current: $svcBytes bytes)"
+    } else {
+        Pass "ORYNX_INTERNAL_SERVICE_AUTH_TOKEN satisfies >= 32-byte minimum length"
+    }
+}
+
 if ($vars.ContainsKey("POSTGRES_PASSWORD") -and $vars.ContainsKey("SPRING_DATASOURCE_PASSWORD")) {
     if ($vars["POSTGRES_PASSWORD"] -ne $vars["SPRING_DATASOURCE_PASSWORD"]) {
         Warn "POSTGRES_PASSWORD and SPRING_DATASOURCE_PASSWORD differ (verify intentional separate DB roles)"
