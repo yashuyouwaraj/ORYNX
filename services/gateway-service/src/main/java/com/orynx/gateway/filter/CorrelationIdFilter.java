@@ -26,9 +26,19 @@ public class CorrelationIdFilter implements GlobalFilter, Ordered {
         String correlationId = sanitizeOrFallback(reqHeaders.getFirst(CORRELATION_HEADER), requestId);
 
         Span currentSpan = Span.current();
+        String traceId = null;
         if (currentSpan != null && currentSpan.getSpanContext().isValid()) {
             currentSpan.setAttribute("orynx.request.id", requestId);
             currentSpan.setAttribute("orynx.correlation.id", correlationId);
+            traceId = currentSpan.getSpanContext().getTraceId();
+        } else {
+            String tp = reqHeaders.getFirst("traceparent");
+            if (tp != null && tp.trim().matches("^([0-9a-fA-F]{2})-([0-9a-fA-F]{32})-([0-9a-fA-F]{16})-([0-9a-fA-F]{2})$")) {
+                String candidate = tp.trim().split("-")[1].toLowerCase(java.util.Locale.ROOT);
+                if (!"00000000000000000000000000000000".equals(candidate)) {
+                    traceId = candidate;
+                }
+            }
         }
 
         ServerWebExchange mutated = exchange.mutate()
@@ -41,6 +51,9 @@ public class CorrelationIdFilter implements GlobalFilter, Ordered {
 
         mutated.getResponse().getHeaders().set(HEADER, requestId);
         mutated.getResponse().getHeaders().set(CORRELATION_HEADER, correlationId);
+        if (traceId != null) {
+            mutated.getResponse().getHeaders().set("X-Trace-Id", traceId);
+        }
 
         return chain.filter(mutated);
     }
