@@ -1,8 +1,16 @@
 "use client";
 
+import Button from "@mui/material/Button";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 
+import { SectionHeader } from "@/components/ui/SectionHeader";
+import {
+  EmptyState,
+  ErrorState,
+  LoadingSkeleton,
+} from "@/components/ui/StateViews";
+import { StatusBadge } from "@/components/ui/StatusBadge";
 import { getTimelineEvents } from "@/services/api";
 import type { WorkflowTaskNode } from "@/types/graph";
 import type {
@@ -193,18 +201,16 @@ export default function WorkflowTimeline({
   };
 
   return (
-    <div className="mb-8">
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-2xl font-semibold">Execution Timeline</h2>
-        {workflowId !== null && (
-          <span className="text-xs text-zinc-400">
-            Workflow #{workflowId} · {events.length} event
-            {events.length === 1 ? "" : "s"}
-          </span>
-        )}
-      </div>
+    <div className="space-y-3">
+      <SectionHeader
+        title="Execution Timeline"
+        count={events.length}
+        subtitle={
+          workflowId !== null ? `Workflow #${workflowId}` : "No workflow selected"
+        }
+      />
 
-      <div className="mb-4 grid grid-cols-1 gap-2 sm:grid-cols-3">
+      <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
         <select
           aria-label="Filter by category"
           value={category}
@@ -215,7 +221,7 @@ export default function WorkflowTimeline({
               setLoadingKey(`${workflowId}|${nextCat}|${outcome}|${taskId}`);
             }
           }}
-          className="rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs text-zinc-200 focus:border-cyan-500 focus:outline-none"
+          className="h-8 rounded-md border border-white/[0.09] bg-[#090A0D] px-2 text-xs text-zinc-200 focus:border-[#5E6AD2] focus:outline-none"
         >
           {CATEGORIES.map((item) => (
             <option key={item.label} value={item.value}>
@@ -234,7 +240,7 @@ export default function WorkflowTimeline({
               setLoadingKey(`${workflowId}|${category}|${nextOutcome}|${taskId}`);
             }
           }}
-          className="rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs text-zinc-200 focus:border-cyan-500 focus:outline-none"
+          className="h-8 rounded-md border border-white/[0.09] bg-[#090A0D] px-2 text-xs text-zinc-200 focus:border-[#5E6AD2] focus:outline-none"
         >
           {OUTCOMES.map((item) => (
             <option key={item.label} value={item.value}>
@@ -253,7 +259,7 @@ export default function WorkflowTimeline({
               setLoadingKey(`${workflowId}|${category}|${outcome}|${nextTask}`);
             }
           }}
-          className="rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs text-zinc-200 focus:border-cyan-500 focus:outline-none"
+          className="h-8 rounded-md border border-white/[0.09] bg-[#090A0D] px-2 text-xs text-zinc-200 focus:border-[#5E6AD2] focus:outline-none"
         >
           <option value="">All tasks</option>
           {tasks.map((task) => (
@@ -265,39 +271,34 @@ export default function WorkflowTimeline({
       </div>
 
       {error && workflowId !== null && (
-        <div
-          role="alert"
-          className="mb-3 flex items-center justify-between gap-2 rounded-lg border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-300"
-        >
-          <span>{error}</span>
-          <button
-            type="button"
-            onClick={() => {
-              setError(null);
-              setLoadingKey(currentFilterKey);
-              setRetryNonce((n) => n + 1);
-            }}
-            className="shrink-0 rounded border border-rose-400/40 px-2 py-0.5 text-[11px] font-medium text-rose-200 hover:bg-rose-500/20"
-          >
-            Retry
-          </button>
-        </div>
+        <ErrorState
+          compact
+          title="Timeline fetch failed"
+          message={error}
+          onRetry={() => {
+            setError(null);
+            setLoadingKey(currentFilterKey);
+            setRetryNonce((n) => n + 1);
+          }}
+        />
       )}
 
       {workflowId === null ? (
-        <div className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-4 text-sm text-zinc-400">
-          Select a workflow to inspect its execution timeline.
-        </div>
+        <EmptyState
+          compact
+          title="No workflow selected"
+          description="Select a workflow to inspect its durable execution timeline."
+        />
       ) : loading && events.length === 0 ? (
-        <div className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-4 text-sm text-zinc-400">
-          Loading execution timeline...
-        </div>
+        <LoadingSkeleton rows={3} height={52} />
       ) : events.length === 0 ? (
-        <div className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-4 text-sm text-zinc-400">
-          No timeline events match the current filters.
-        </div>
+        <EmptyState
+          compact
+          title="No matching events"
+          description="No timeline events match the active category, outcome, or task filters."
+        />
       ) : (
-        <div className="max-h-[460px] space-y-3 overflow-y-auto pr-1">
+        <div className="max-h-[440px] space-y-2 overflow-y-auto pr-0.5">
           {events.map((event, index) => {
             const key = String(event.eventId ?? event.id ?? index);
             const badge = resolveOutcomeBadge(event);
@@ -308,50 +309,49 @@ export default function WorkflowTimeline({
             return (
               <div
                 key={key}
-                className="rounded-xl border border-zinc-800 bg-zinc-900 p-4"
+                className="rounded-md border border-white/[0.07] bg-[#090A0D] p-3"
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <p className="truncate text-sm font-medium text-cyan-400">
+                    <p className="truncate text-xs font-medium text-[#EDEDEF]">
                       {formatEventTitle(event)}
                     </p>
                     {transition && (
-                      <p className="mt-0.5 text-xs text-zinc-300">
+                      <p className="mt-0.5 text-[11px] text-zinc-300">
                         {transition}
                       </p>
                     )}
                     {event.message && (
-                      <p className="mt-1 text-xs text-zinc-400">
+                      <p className="mt-1 text-[11px] text-zinc-400">
                         {event.message}
                       </p>
                     )}
                   </div>
-                  <span
-                    className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase ${badge.className}`}
-                  >
-                    {badge.label}
-                  </span>
+                  <StatusBadge
+                    status={event.outcome ?? badge.label}
+                    label={badge.label}
+                  />
                 </div>
 
-                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-500">
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] tabular-nums text-zinc-500">
                   <span>{formatTimelineTimestamp(event.timestamp)}</span>
                   <button
                     type="button"
                     aria-expanded={expanded}
                     onClick={() => toggleExpanded(key)}
-                    className="text-cyan-400 hover:text-cyan-300"
+                    className="font-sans text-[11px] font-medium text-[#6E7BF2] transition-colors hover:text-[#8E99F8]"
                   >
                     {expanded ? "Hide details" : "Details"}
                   </button>
                 </div>
 
                 {expanded && (
-                  <div className="mt-3 space-y-1 border-t border-zinc-800 pt-2 text-[11px] text-zinc-400">
+                  <div className="mt-2.5 space-y-1 border-t border-white/[0.06] pt-2 text-[11px] text-zinc-400">
                     {event.eventCategory && (
                       <p>Category: {event.eventCategory}</p>
                     )}
                     {event.sourceService && (
-                      <p>Source: {event.sourceService}</p>
+                      <p className="font-mono">Source: {event.sourceService}</p>
                     )}
                     {(event.actorType || event.actorId) && (
                       <p>
@@ -361,36 +361,42 @@ export default function WorkflowTimeline({
                     )}
                     {event.executionId !== undefined &&
                       event.executionId !== null && (
-                        <p>Execution ID: {event.executionId}</p>
+                        <p className="font-mono">
+                          Execution ID: {event.executionId}
+                        </p>
                       )}
                     {event.attemptNumber !== undefined &&
                       event.attemptNumber !== null && (
-                        <p>Attempt: #{event.attemptNumber}</p>
+                        <p className="font-mono">
+                          Attempt: #{event.attemptNumber}
+                        </p>
                       )}
                     {event.correlationId && (
-                      <p className="truncate">
+                      <p className="truncate font-mono">
                         Correlation: {event.correlationId}
                       </p>
                     )}
                     {event.traceId && (
-                      <p className="flex items-center justify-between gap-2 truncate">
+                      <p className="flex items-center justify-between gap-2 truncate font-mono">
                         <span className="truncate">
                           Trace: {event.traceId}
                           {event.spanId ? ` · Span: ${event.spanId}` : ""}
                         </span>
                         <Link
                           href={`/observability?traceId=${encodeURIComponent(event.traceId)}`}
-                          className="shrink-0 text-cyan-400 hover:text-cyan-300"
+                          className="shrink-0 font-sans font-medium text-cyan-400 hover:text-cyan-300"
                         >
                           Inspect trace
                         </Link>
                       </p>
                     )}
                     {event.errorCode && (
-                      <p className="text-rose-300">Error: {event.errorCode}</p>
+                      <p className="font-mono text-rose-300">
+                        Error: {event.errorCode}
+                      </p>
                     )}
                     {metadata && (
-                      <pre className="mt-1 overflow-x-auto rounded bg-zinc-950 p-2 text-[10px] text-zinc-300">
+                      <pre className="mt-1 overflow-x-auto rounded border border-white/[0.06] bg-[#0F1116] p-2 font-mono text-[10px] text-zinc-300">
                         {JSON.stringify(metadata, null, 2)}
                       </pre>
                     )}
@@ -401,14 +407,14 @@ export default function WorkflowTimeline({
           })}
 
           {hasMore && (
-            <button
-              type="button"
+            <Button
+              variant="outlined"
+              fullWidth
               onClick={handleLoadMore}
               disabled={loadingMore}
-              className="w-full rounded-lg border border-zinc-700 bg-zinc-800/80 py-2 text-xs font-medium text-zinc-200 hover:bg-zinc-800 disabled:opacity-50"
             >
               {loadingMore ? "Loading..." : "Load more events"}
-            </button>
+            </Button>
           )}
         </div>
       )}

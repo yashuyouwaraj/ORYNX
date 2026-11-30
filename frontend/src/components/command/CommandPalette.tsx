@@ -174,7 +174,7 @@ export default function CommandPalette({
           if (onSelectWorkflow) {
             onSelectWorkflow(wf.id);
           } else {
-            router.push("/");
+            router.push(`/?workflowId=${wf.id}`);
           }
         },
       });
@@ -262,6 +262,12 @@ export default function CommandPalette({
             onKeyDown={handleKeyDown}
             placeholder="Jump to route, loaded workflow, or paste 32-char W3C trace ID..."
             aria-label="Command palette search"
+            aria-controls="command-palette-listbox"
+            aria-activedescendant={
+              entries[safeActiveIndex]
+                ? `cmd-option-${safeActiveIndex}`
+                : undefined
+            }
             className="w-full bg-transparent text-[13px] text-[#EDEDEF] placeholder:text-zinc-500 focus:outline-none"
           />
           <kbd className="rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] text-zinc-500">
@@ -270,6 +276,7 @@ export default function CommandPalette({
         </div>
 
         <div
+          id="command-palette-listbox"
           role="listbox"
           aria-label="Command results"
           className="max-h-[340px] overflow-y-auto p-1.5"
@@ -289,6 +296,7 @@ export default function CommandPalette({
               return (
                 <button
                   key={entry.id}
+                  id={`cmd-option-${index}`}
                   type="button"
                   role="option"
                   aria-selected={isActive}

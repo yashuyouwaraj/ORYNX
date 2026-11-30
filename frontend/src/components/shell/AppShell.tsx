@@ -5,7 +5,7 @@ import Drawer from "@mui/material/Drawer";
 import IconButton from "@mui/material/IconButton";
 import Tooltip from "@mui/material/Tooltip";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import {
   Activity,
   ChevronRight,
@@ -18,7 +18,7 @@ import {
   ShieldCheck,
   X,
 } from "lucide-react";
-import { useEffect, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 
 import CommandPalette from "@/components/command/CommandPalette";
 import {
@@ -48,7 +48,9 @@ export default function AppShell({
   onSelectWorkflow,
 }: AppShellProps) {
   const pathname = usePathname() ?? "/";
+  const router = useRouter();
   const sidebarCollapsed = useUiStore((s) => s.sidebarCollapsed);
+  const setSidebarCollapsed = useUiStore((s) => s.setSidebarCollapsed);
   const toggleSidebar = useUiStore((s) => s.toggleSidebar);
   const mobileNavOpen = useUiStore((s) => s.mobileNavOpen);
   const setMobileNavOpen = useUiStore((s) => s.setMobileNavOpen);
@@ -69,7 +71,29 @@ export default function AppShell({
     () => false,
   );
 
+  const gChordTimerRef = useRef<number | null>(null);
+  const gChordActiveRef = useRef(false);
+
   useEffect(() => {
+    try {
+      const saved = localStorage.getItem("orynx_sidebar_collapsed");
+      if (saved === "true") {
+        setSidebarCollapsed(true);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, [setSidebarCollapsed]);
+
+  useEffect(() => {
+    const clearChord = () => {
+      gChordActiveRef.current = false;
+      if (gChordTimerRef.current !== null) {
+        window.clearTimeout(gChordTimerRef.current);
+        gChordTimerRef.current = null;
+      }
+    };
+
     const handleKey = (e: globalThis.KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       const isInput =
@@ -80,6 +104,32 @@ export default function AppShell({
           target.isContentEditable);
       if (isInput) return;
 
+      const keyLower = e.key.toLowerCase();
+      if (gChordActiveRef.current && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        if (keyLower === "w") {
+          e.preventDefault();
+          clearChord();
+          router.push("/");
+          return;
+        }
+        if (keyLower === "o") {
+          e.preventDefault();
+          clearChord();
+          router.push("/observability");
+          return;
+        }
+        clearChord();
+      }
+
+      if (keyLower === "g" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        gChordActiveRef.current = true;
+        if (gChordTimerRef.current !== null) {
+          window.clearTimeout(gChordTimerRef.current);
+        }
+        gChordTimerRef.current = window.setTimeout(clearChord, 700);
+        return;
+      }
+
       if (e.key === "[" && !e.metaKey && !e.ctrlKey) {
         e.preventDefault();
         toggleSidebar();
@@ -89,8 +139,11 @@ export default function AppShell({
       }
     };
     window.addEventListener("keydown", handleKey);
-    return () => window.removeEventListener("keydown", handleKey);
-  }, [toggleSidebar, setShortcutsModalOpen]);
+    return () => {
+      clearChord();
+      window.removeEventListener("keydown", handleKey);
+    };
+  }, [toggleSidebar, setShortcutsModalOpen, router]);
 
   const routeContext = resolveRouteContext(pathname);
 
@@ -357,11 +410,14 @@ export default function AppShell({
         onClose={() => setShortcutsModalOpen(false)}
         maxWidth="xs"
         fullWidth
-        aria-label="Keyboard shortcuts"
+        aria-labelledby="orynx-shortcuts-dialog-title"
       >
         <div className="bg-[#0F1116] p-4">
           <div className="flex items-center justify-between border-b border-white/[0.06] pb-2.5">
-            <h2 className="text-sm font-semibold text-[#EDEDEF]">
+            <h2
+              id="orynx-shortcuts-dialog-title"
+              className="text-sm font-semibold text-[#EDEDEF]"
+            >
               Keyboard Shortcuts
             </h2>
             <IconButton
@@ -374,6 +430,8 @@ export default function AppShell({
           <div className="mt-3 space-y-2 text-xs">
             {[
               { keys: "Ctrl / Cmd + K", desc: "Open Command Palette" },
+              { keys: "G then W", desc: "Go to Workspace" },
+              { keys: "G then O", desc: "Go to Observability & Traces" },
               { keys: "[", desc: "Toggle navigation sidebar" },
               { keys: "?", desc: "Show keyboard shortcuts" },
               { keys: "Esc", desc: "Close active modal or palette" },
