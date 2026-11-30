@@ -23,8 +23,10 @@ $project = "orynx-relverify-$ts"
 $gatewayUrl = "http://127.0.0.1:$GatewayPort"
 $frontendUrl = "http://127.0.0.1:$FrontendPort"
 
-# Disposable per-run random credentials (never read or modify .env; never logged)
-$randHex = -join ((1..32) | ForEach-Object { '{0:x}' -f (Get-Random -Maximum 16) })
+# Disposable per-run random credentials using CSPRNG (never read or modify .env; never logged)
+$rngBytes = New-Object byte[] 16
+[System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($rngBytes)
+$randHex = ($rngBytes | ForEach-Object { $_.ToString("x2") }) -join ""
 $env:POSTGRES_DB = "orynx_relverify"
 $env:POSTGRES_USER = "postgres"
 $env:POSTGRES_PASSWORD = "pg-$randHex"
@@ -105,7 +107,13 @@ try {
     try { Invoke-WebRequest -Uri "$gatewayUrl/api/v1/admin/outbox/orchestrator/summary" -Headers $hdrs -UseBasicParsing -TimeoutSec 5 | Out-Null }
     catch { if ($_.Exception.Response.StatusCode.value__ -eq 403) { $adminBlocked = $true } }
     if (-not $adminBlocked) { throw "Expected 403 for USER on /api/v1/admin/outbox/orchestrator/summary" }
-    Write-Output "[PASS] Security boundaries verified (anon=401, actuator/env blocked, USER->admin=403)"
+
+    # Malformed JWT -> 401
+    $malformedBlocked = $false
+    try { Invoke-WebRequest -Uri "$gatewayUrl/api/v1/workflows" -Headers @{ Authorization = "Bearer malformed.jwt.token" } -UseBasicParsing -TimeoutSec 5 | Out-Null }
+    catch { if ($_.Exception.Response.StatusCode.value__ -eq 401) { $malformedBlocked = $true } }
+    if (-not $malformedBlocked) { throw "Expected 401 for malformed JWT on /api/v1/workflows" }
+    Write-Output "[PASS] Security boundaries verified (anon=401, malformed=401, actuator/env blocked, USER->admin=403)"
 
     Write-Output "[4/5] Running live end-to-end DAG workflow creation, execution, completion & ownership checks..."
     $wfReq = @{
@@ -149,12 +157,23 @@ try {
         & docker compose @composeArgs logs --tail 300 orchestrator-service execution-service execution-service-2 |
             Select-String -Pattern "workflow-completed|ExecutionEventConsumer|Outbox|ERROR|WARN|Workflow 2|COMPLETED|FAILED" |
             Select-Object -Last 60
-        throw "Workflow $wfId did not complete within 60s (last status=$finalStatus)"
+        throw "Workflow $wfId did not complete within 90s (last status=$finalStatus)"
     }
 
     $tasksPage = Invoke-RestMethod -Uri "$gatewayUrl/api/v1/workflows/$wfId/tasks" -Headers $hdrs
     $execPage = Invoke-RestMethod -Uri "$gatewayUrl/api/v1/workflows/$wfId/executions" -Headers $hdrs
-    Write-Output "[PASS] Diamond DAG workflow id=$wfId COMPLETED (tasks=$($tasksPage.content.Count), executions=$($execPage.content.Count), ownership=enforced)"
+    if ($tasksPage.content.Count -ne 4) { throw "Expected 4 tasks for diamond DAG $wfId, got $($tasksPage.content.Count)" }
+    $incompleteTasks = $tasksPage.content | Where-Object { $_.status -ne "COMPLETED" }
+    if ($incompleteTasks) { throw "Not all tasks in diamond DAG $wfId reached COMPLETED" }
+    if ($execPage.content.Count -lt 1) { throw "Expected >= 1 execution record for $wfId" }
+
+    # Control-plane cancellation state transition check
+    $cancelReq = @{ name = "relverify-cancel-$ts"; goal = "Verify cancel transition"; tasks = @(@{ taskKey = "c1"; name = "Cancel Task"; taskType = "NOOP" }) } | ConvertTo-Json -Depth 4
+    $cancelWf = Invoke-RestMethod -Uri "$gatewayUrl/api/v1/workflows" -Method Post -Headers $hdrs -ContentType "application/json" -Body $cancelReq
+    Invoke-RestMethod -Uri "$gatewayUrl/api/v1/workflows/$($cancelWf.id)/cancel" -Method Patch -Headers $hdrs | Out-Null
+    $cancelCheck = Invoke-RestMethod -Uri "$gatewayUrl/api/v1/workflows/$($cancelWf.id)" -Headers $hdrs
+    if ($cancelCheck.status -ne "CANCELLED") { throw "Expected CANCELLED status for workflow $($cancelWf.id), got $($cancelCheck.status)" }
+    Write-Output "[PASS] Diamond DAG workflow id=$wfId COMPLETED (tasks=4/4 COMPLETED, executions=$($execPage.content.Count), ownership=enforced, cancel=CANCELLED)"
 
     Write-Output "[5/5] Controlled multi-instance execution failover & recovery experiment..."
     & docker compose @composeArgs stop execution-service-2 | Out-Null

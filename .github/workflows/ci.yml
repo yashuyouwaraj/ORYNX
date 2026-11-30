@@ -59,6 +59,8 @@ jobs:
           distribution: temurin
           java-version: "21"
           cache: maven
+      - name: Verify Docker daemon available for Testcontainers
+        run: docker info >/dev/null
       - name: Compile & test auth-service (including PostgreSQL 17 Testcontainers)
         working-directory: services/auth-service
         env:
@@ -137,6 +139,8 @@ jobs:
           distribution: temurin
           java-version: "21"
           cache: maven
+      - name: Verify Docker daemon available for Testcontainers
+        run: docker info >/dev/null
       - name: Compile & test execution-service (including PostgreSQL 17 Testcontainers)
         working-directory: services/execution-service
         env:
@@ -163,6 +167,8 @@ jobs:
           distribution: temurin
           java-version: "21"
           cache: maven
+      - name: Verify Docker daemon available for Testcontainers
+        run: docker info >/dev/null
       - name: Compile & test orchestrator-service (including PostgreSQL 17 Testcontainers)
         working-directory: services/orchestrator-service
         env:
