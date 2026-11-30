@@ -23,6 +23,7 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
     public static final String HEADER_USER_ID = "X-User-Id";
     public static final String HEADER_USER_EMAIL = "X-User-Email";
     public static final String HEADER_USER_ROLE = "X-Role";
+    public static final String HEADER_SERVICE_AUTH = "X-Service-Auth";
 
     private static final List<String> PUBLIC_PATH_PREFIXES = List.of(
             "/api/v1/auth",
@@ -103,6 +104,7 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
                     httpHeaders.remove(HEADER_USER_ID);
                     httpHeaders.remove(HEADER_USER_EMAIL);
                     httpHeaders.remove(HEADER_USER_ROLE);
+                    httpHeaders.remove(HEADER_SERVICE_AUTH);
                 });
 
         // Whitelist public endpoints

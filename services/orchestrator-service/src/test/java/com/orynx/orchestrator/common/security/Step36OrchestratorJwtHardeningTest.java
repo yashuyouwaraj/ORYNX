@@ -175,4 +175,41 @@ class Step36OrchestratorJwtHardeningTest {
         assertThatThrownBy(() -> revJwtService.requireAdminPrincipal("Bearer " + adminTok))
                 .isInstanceOf(OrchestratorJwtService.RevocationUnavailableException.class);
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void auditS39Aud03_activeWebSocketSessionTerminatedWhenTokenRevoked() {
+        StringRedisTemplate redisTemplate = mock(StringRedisTemplate.class);
+        ValueOperations<String, String> valueOps = mock(ValueOperations.class);
+        when(redisTemplate.opsForValue()).thenReturn(valueOps);
+        OrchestratorRedisRevocationService revSvc = new OrchestratorRedisRevocationService(
+                redisTemplate, null, true, true, "orynx:auth:revoked:"
+        );
+
+        WebSocketSessionRegistry registry = new WebSocketSessionRegistry();
+        WebSocketPrincipal principal = new WebSocketPrincipal(
+                10L, "alice@orynx.io", java.time.Instant.now().plusSeconds(600),
+                "ws-jti-1", java.time.Instant.now().minusSeconds(5)
+        );
+        registry.registerPrincipal("sess-1", principal);
+
+        WebSocketOutboundAuthChannelInterceptor outbound =
+                new WebSocketOutboundAuthChannelInterceptor(registry, revSvc);
+
+        var accessor = org.springframework.messaging.simp.stomp.StompHeaderAccessor.create(
+                org.springframework.messaging.simp.stomp.StompCommand.MESSAGE);
+        accessor.setSessionId("sess-1");
+        accessor.setDestination("/user/queue/workflows");
+        var msg = org.springframework.messaging.support.MessageBuilder.createMessage(
+                "payload", accessor.getMessageHeaders());
+
+        // Not revoked -> delivered
+        when(redisTemplate.hasKey(anyString())).thenReturn(false);
+        assertThat(outbound.preSend(msg, mock(org.springframework.messaging.MessageChannel.class))).isNotNull();
+
+        // Revoked -> suppressed and session terminated
+        when(redisTemplate.hasKey(anyString())).thenReturn(true);
+        assertThat(outbound.preSend(msg, mock(org.springframework.messaging.MessageChannel.class))).isNull();
+        assertThat(registry.getPrincipal("sess-1")).isNull();
+    }
 }

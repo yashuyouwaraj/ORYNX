@@ -50,7 +50,7 @@ class Step39PlanningAuthFilterTest {
         PlanningRedisRevocationService revSvc = new PlanningRedisRevocationService(
                 redisTemplate, null, true, true, "orynx:auth:revoked:"
         );
-        PlanningAuthFilter filter = new PlanningAuthFilter(resolver, revSvc, "internal-svc-secret-token");
+        PlanningAuthFilter filter = new PlanningAuthFilter(resolver, revSvc, "internal-svc-secret-token-at-least-32-bytes!!");
 
         // 1. Anonymous request to /api/v1/plans -> 401
         MockHttpServletResponse anonResp = new MockHttpServletResponse();
@@ -95,12 +95,20 @@ class Step39PlanningAuthFilterTest {
         filter.doFilter(validReq, outageResp, new MockFilterChain());
         assertThat(outageResp.getStatus()).isEqualTo(503);
 
-        // 6. Valid X-Service-Auth -> 200; wrong X-Service-Auth -> 401
+        // 6. Valid X-Service-Auth (>= 32 bytes) -> 200; wrong X-Service-Auth -> 401
         MockHttpServletRequest svcOk = new MockHttpServletRequest("POST", "/api/v1/plans");
-        svcOk.addHeader("X-Service-Auth", "internal-svc-secret-token");
+        svcOk.addHeader("X-Service-Auth", "internal-svc-secret-token-at-least-32-bytes!!");
         MockHttpServletResponse svcOkResp = new MockHttpServletResponse();
         filter.doFilter(svcOk, svcOkResp, new MockFilterChain());
         assertThat(svcOkResp.getStatus()).isEqualTo(200);
+
+        // S39-AUD-04: Short (< 32 bytes) X-Service-Auth secret is rejected even if it matches
+        PlanningAuthFilter shortSecretFilter = new PlanningAuthFilter(resolver, revSvc, "too-short");
+        MockHttpServletRequest shortSvcReq = new MockHttpServletRequest("POST", "/api/v1/plans");
+        shortSvcReq.addHeader("X-Service-Auth", "too-short");
+        MockHttpServletResponse shortSvcResp = new MockHttpServletResponse();
+        shortSecretFilter.doFilter(shortSvcReq, shortSvcResp, new MockFilterChain());
+        assertThat(shortSvcResp.getStatus()).isEqualTo(401);
 
         MockHttpServletRequest svcBad = new MockHttpServletRequest("POST", "/api/v1/plans");
         svcBad.addHeader("X-Service-Auth", "wrong-secret");

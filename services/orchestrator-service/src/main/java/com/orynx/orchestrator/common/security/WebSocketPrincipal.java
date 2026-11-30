@@ -13,11 +13,19 @@ public class WebSocketPrincipal implements Principal {
     private final Long userId;
     private final String email;
     private final Instant expiresAt;
+    private final String jti;
+    private final Instant issuedAt;
 
     public WebSocketPrincipal(Long userId, String email, Instant expiresAt) {
+        this(userId, email, expiresAt, null, null);
+    }
+
+    public WebSocketPrincipal(Long userId, String email, Instant expiresAt, String jti, Instant issuedAt) {
         this.userId = userId;
         this.email = email;
         this.expiresAt = expiresAt;
+        this.jti = jti;
+        this.issuedAt = issuedAt;
     }
 
     @Override
@@ -35,6 +43,14 @@ public class WebSocketPrincipal implements Principal {
 
     public Instant getExpiresAt() {
         return expiresAt;
+    }
+
+    public String getJti() {
+        return jti;
+    }
+
+    public Instant getIssuedAt() {
+        return issuedAt;
     }
 
     public boolean isExpired() {

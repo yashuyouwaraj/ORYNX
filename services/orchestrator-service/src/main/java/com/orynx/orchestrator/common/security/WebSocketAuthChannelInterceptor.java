@@ -36,6 +36,12 @@ public class WebSocketAuthChannelInterceptor implements ChannelInterceptor {
     private final OrchestratorJwtService jwtService;
     private final WorkflowRepository workflowRepository;
     private final WebSocketSessionRegistry sessionRegistry;
+    private OrchestratorRedisRevocationService revocationService;
+
+    @Autowired(required = false)
+    public void setRevocationService(OrchestratorRedisRevocationService revocationService) {
+        this.revocationService = revocationService;
+    }
 
     public WebSocketAuthChannelInterceptor(
             OrchestratorJwtService jwtService,
@@ -98,7 +104,9 @@ public class WebSocketAuthChannelInterceptor implements ChannelInterceptor {
             String email = claims.getSubject();
             Date exp = claims.getExpiration();
             Instant expiresAt = exp != null ? exp.toInstant() : null;
-            WebSocketPrincipal principal = new WebSocketPrincipal(userId, email, expiresAt);
+            Date iat = claims.getIssuedAt();
+            Instant issuedAt = iat != null ? iat.toInstant() : null;
+            WebSocketPrincipal principal = new WebSocketPrincipal(userId, email, expiresAt, claims.getId(), issuedAt);
             accessor.setUser(principal);
             if (sessionRegistry != null) {
                 sessionRegistry.registerPrincipal(accessor.getSessionId(), principal);
@@ -151,6 +159,16 @@ public class WebSocketAuthChannelInterceptor implements ChannelInterceptor {
                 sessionRegistry.terminateSession(accessor.getSessionId());
             }
             throw new MessageDeliveryException("WebSocket authentication expired");
+        }
+        if (revocationService != null) {
+            OrchestratorRedisRevocationService.Status status = revocationService.checkRevocation(
+                    principal.getJti(), principal.getUserId(), principal.getIssuedAt());
+            if (status != OrchestratorRedisRevocationService.Status.VALID) {
+                if (sessionRegistry != null) {
+                    sessionRegistry.terminateSession(accessor.getSessionId());
+                }
+                throw new MessageDeliveryException("WebSocket authentication revoked or unavailable");
+            }
         }
         return principal;
     }

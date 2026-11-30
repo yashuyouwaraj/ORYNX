@@ -185,7 +185,22 @@ try {
     try { Invoke-WebRequest -Uri "$gatewayUrl/api/v1/workflows" -Headers $revHdrs -UseBasicParsing -TimeoutSec 5 | Out-Null }
     catch { if ($_.Exception.Response.StatusCode.value__ -eq 401) { $revokedRejected = $true } }
     if (-not $revokedRejected) { throw "Expected revoked JWT to be rejected with 401 on /api/v1/workflows" }
-    Write-Output "[PASS] Security boundaries & Step 39 RS256/JWKS/Redis-revocation verified (anon=401, malformed=401, actuator/env blocked, USER->admin=403, kid=$($jwk0.kid), distributed-logout=401)"
+
+    # Step 39 Prompt 2 adversarial checks: alg=none and HS256 downgrade rejected with 401
+    $algNoneHdr = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes('{"alg":"none","typ":"JWT"}')).TrimEnd('=').Replace('+','-').Replace('/','_')
+    $algNoneBody = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes('{"sub":"attacker@orynx.local","userId":1,"role":"ADMIN","iss":"orynx-auth","aud":"orynx-platform","exp":4102444800}')).TrimEnd('=').Replace('+','-').Replace('/','_')
+    $algNoneRejected = $false
+    try { Invoke-WebRequest -Uri "$gatewayUrl/api/v1/workflows" -Headers @{ Authorization = "Bearer $algNoneHdr.$algNoneBody." } -UseBasicParsing -TimeoutSec 5 | Out-Null }
+    catch { if ($_.Exception.Response.StatusCode.value__ -eq 401) { $algNoneRejected = $true } }
+    if (-not $algNoneRejected) { throw "Expected alg=none JWT to be rejected with 401" }
+
+    $hsHdr = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes('{"alg":"HS256","typ":"JWT"}')).TrimEnd('=').Replace('+','-').Replace('/','_')
+    $hsRejected = $false
+    try { Invoke-WebRequest -Uri "$gatewayUrl/api/v1/workflows" -Headers @{ Authorization = "Bearer $hsHdr.$algNoneBody.fakesig" } -UseBasicParsing -TimeoutSec 5 | Out-Null }
+    catch { if ($_.Exception.Response.StatusCode.value__ -eq 401) { $hsRejected = $true } }
+    if (-not $hsRejected) { throw "Expected HS256 downgrade JWT to be rejected with 401" }
+
+    Write-Output "[PASS] Security boundaries & Step 39 RS256/JWKS/Redis-revocation verified (anon=401, malformed=401, alg=none/HS256=401, actuator/env blocked, USER->admin=403, kid=$($jwk0.kid), distributed-logout=401)"
 
     Write-Output "[4/5] Running live end-to-end DAG workflow creation, execution, completion & ownership checks..."
     $wfReq = @{

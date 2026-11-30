@@ -235,8 +235,13 @@ public class PlanningAuthFilter extends OncePerRequestFilter {
         if (internalServiceAuthToken == null || internalServiceAuthToken.isBlank()) {
             return false;
         }
+        byte[] expectedBytes = internalServiceAuthToken.trim().getBytes(StandardCharsets.UTF_8);
+        if (expectedBytes.length < 32) {
+            log.error("Configured internal service-auth token is shorter than 32 bytes; rejecting (fail-closed)");
+            return false;
+        }
         return MessageDigest.isEqual(
-                internalServiceAuthToken.trim().getBytes(StandardCharsets.UTF_8),
+                expectedBytes,
                 candidate.getBytes(StandardCharsets.UTF_8)
         );
     }

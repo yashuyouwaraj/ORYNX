@@ -153,7 +153,10 @@ public class PlanningJwksKeyResolver {
         if (host.isBlank()) {
             throw new IllegalStateException("JWKS URI must contain a valid host");
         }
-        if (!allowedHosts.isEmpty() && !allowedHosts.contains(host)) {
+        if (allowedHosts.isEmpty()) {
+            throw new IllegalStateException("JWKS allowed-hosts must not be empty when jwks-uri is configured");
+        }
+        if (!allowedHosts.contains(host)) {
             throw new IllegalStateException("JWKS URI host '" + host + "' is not in allowed hosts");
         }
         return uri;

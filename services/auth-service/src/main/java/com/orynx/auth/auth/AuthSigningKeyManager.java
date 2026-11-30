@@ -51,8 +51,16 @@ public class AuthSigningKeyManager {
     private final AuthSecurityMetrics metrics;
 
     public AuthSigningKeyManager(AuthSecurityProperties securityProperties, AuthSecurityMetrics metrics) {
+        this(securityProperties, metrics, false);
+    }
+
+    public AuthSigningKeyManager(
+            AuthSecurityProperties securityProperties,
+            AuthSecurityMetrics metrics,
+            boolean productionProfileActive
+    ) {
         this.metrics = metrics;
-        initialize(securityProperties != null ? securityProperties.getJwt() : new AuthSecurityProperties.Jwt());
+        initialize(securityProperties != null ? securityProperties.getJwt() : new AuthSecurityProperties.Jwt(), productionProfileActive);
     }
 
     /**
@@ -63,7 +71,7 @@ public class AuthSigningKeyManager {
         setActiveKeyInternal(kid, privateKey, publicKey);
     }
 
-    private void initialize(AuthSecurityProperties.Jwt jwtCfg) {
+    private void initialize(AuthSecurityProperties.Jwt jwtCfg, boolean productionProfileActive) {
         String configuredKid = (jwtCfg.getActiveKeyId() != null && !jwtCfg.getActiveKeyId().isBlank())
                 ? jwtCfg.getActiveKeyId().trim()
                 : "orynx-key-1";
@@ -80,6 +88,11 @@ public class AuthSigningKeyManager {
             setActiveKeyInternal(configuredKid, privKey, pubKey);
             log.info("Initialized RS256 signing key (kid={}, bits={})", configuredKid, pubKey.getModulus().bitLength());
         } else if (jwtCfg.isEphemeralDevKeyEnabled()) {
+            if (productionProfileActive) {
+                throw new IllegalStateException(
+                        "Ephemeral dev RS256 key generation is prohibited when production profile is active"
+                );
+            }
             KeyPair kp = generateRsaKeyPair();
             setActiveKeyInternal(configuredKid, (RSAPrivateKey) kp.getPrivate(), (RSAPublicKey) kp.getPublic());
             log.warn("Initialized ephemeral dev-only RS256 signing key (kid={}, bits={}); do NOT use in production",

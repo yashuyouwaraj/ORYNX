@@ -41,6 +41,7 @@ public class TokenRevocationService {
     private final JdbcTemplate jdbcTemplate;
     private StringRedisTemplate redisTemplate;
     private AuthSecurityProperties securityProperties = new AuthSecurityProperties();
+    private long jwtExpirationMs = 3_600_000L;
 
     @Autowired(required = false)
     public void setRedisTemplate(StringRedisTemplate redisTemplate) {
@@ -51,6 +52,13 @@ public class TokenRevocationService {
     public void setSecurityProperties(AuthSecurityProperties securityProperties) {
         if (securityProperties != null) {
             this.securityProperties = securityProperties;
+        }
+    }
+
+    @org.springframework.beans.factory.annotation.Value("${jwt.expiration:3600000}")
+    public void setJwtExpirationMs(long jwtExpirationMs) {
+        if (jwtExpirationMs > 0) {
+            this.jwtExpirationMs = jwtExpirationMs;
         }
     }
 
@@ -149,7 +157,10 @@ public class TokenRevocationService {
             return;
         }
         AuthSecurityProperties.Revocation revCfg = securityProperties.getRevocation();
-        long ttlSeconds = Math.max(60L, revCfg.getUserValidAfterTtlSeconds());
+        long minTtlFromJwt = (jwtExpirationMs / 1000L)
+                + Math.max(0L, securityProperties.getJwt().getClockSkewSeconds())
+                + 60L;
+        long ttlSeconds = Math.max(60L, Math.max(revCfg.getUserValidAfterTtlSeconds(), minTtlFromJwt));
         String key = revCfg.getRedisKeyPrefix() + "user:" + userId + ":valid_after";
         try {
             redisTemplate.opsForValue().set(
@@ -258,6 +269,36 @@ public class TokenRevocationService {
             return revokedTokenRepository.deleteExpired(clock.instant());
         } catch (DataAccessException ex) {
             log.warn("Failed to purge expired revoked tokens: {}", ex.getMessage());
+            return 0;
+        }
+    }
+
+    /**
+     * Step 39 (S39-AUD-01): Periodically reconciles active single-token revocations from PostgreSQL
+     * into Redis so Redis restarts/evictions cannot silently re-enable revoked tokens.
+     */
+    @Scheduled(fixedDelayString = "${orynx.auth.revocation.reconcile-interval-ms:60000}")
+    @Transactional(readOnly = true)
+    public int reconcileActiveRevocationsToRedis() {
+        if (!isRedisRevocationActive()) {
+            return 0;
+        }
+        Instant now = clock.instant();
+        try {
+            var active = revokedTokenRepository.findByExpiresAtAfter(now);
+            int synced = 0;
+            for (AuthRevokedToken token : active) {
+                if (token.getJti() != null && token.getExpiresAt() != null && token.getExpiresAt().isAfter(now)) {
+                    long ttlSeconds = Math.max(1L, Duration.between(now, token.getExpiresAt()).getSeconds());
+                    String key = securityProperties.getRevocation().getRedisKeyPrefix()
+                            + "jti:" + sha256Hex(token.getJti().trim());
+                    redisTemplate.opsForValue().set(key, "1", Duration.ofSeconds(ttlSeconds));
+                    synced++;
+                }
+            }
+            return synced;
+        } catch (RuntimeException ex) {
+            log.warn("Failed to reconcile active revocations to Redis: {}", ex.getMessage());
             return 0;
         }
     }

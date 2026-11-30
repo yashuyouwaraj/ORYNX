@@ -146,4 +146,56 @@ class Step39AuthRs256JwksRotationRevocationTest {
         assertThatThrownBy(() -> svc.revokeSingleToken("jti-fail", 42L, exp, "USER_LOGOUT"))
                 .isInstanceOf(AuthSecurityExceptions.AuthInfrastructureUnavailableException.class);
     }
+
+    @Test
+    void auditRemediations_userValidAfterTtlTracksJwtExpiration_reconcileWarmsRedis_andProdBlocksEphemeralKey() {
+        // S39-AUD-05: Ephemeral dev key prohibited when production profile is active
+        AuthSecurityProperties prodProps = new AuthSecurityProperties();
+        prodProps.getJwt().setEphemeralDevKeyEnabled(true);
+        assertThatThrownBy(() -> new AuthSigningKeyManager(prodProps, null, true))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("prohibited when production profile is active");
+
+        // S39-AUD-01: userValidAfter TTL scales with jwt.expiration when > default 3660s
+        AuthRevokedTokenRepository revokedRepo = mock(AuthRevokedTokenRepository.class);
+        UserRepository userRepo = mock(UserRepository.class);
+        StringRedisTemplate redisTemplate = mock(StringRedisTemplate.class);
+        @SuppressWarnings("unchecked")
+        ValueOperations<String, String> valueOps = mock(ValueOperations.class);
+        when(redisTemplate.opsForValue()).thenReturn(valueOps);
+
+        Instant fixedNow = Instant.parse("2026-11-30T12:00:00Z");
+        TokenRevocationService svc = new TokenRevocationService(
+                revokedRepo, userRepo, null, Clock.fixed(fixedNow, ZoneOffset.UTC), null);
+        svc.setRedisTemplate(redisTemplate);
+        svc.setSecurityProperties(new AuthSecurityProperties());
+        svc.setJwtExpirationMs(86_400_000L); // 24 hours
+
+        User user = User.builder().id(99L).email("bob@orynx.io").role("USER").enabled(true).build();
+        when(userRepo.findById(99L)).thenReturn(Optional.of(user));
+        svc.revokeAllUserTokens(99L, "admin:1", "LONG_TTL_CHECK");
+
+        verify(valueOps).set(
+                eq("orynx:auth:revoked:user:99:valid_after"),
+                eq(Long.toString(fixedNow.toEpochMilli())),
+                eq(Duration.ofSeconds(86_460L))
+        );
+
+        // S39-AUD-01: Reconciliation re-warms active revocations into Redis
+        var activeRecord = com.orynx.auth.security.AuthRevokedToken.builder()
+                .jti("jti-reconcile-1")
+                .userId(99L)
+                .revokedAt(fixedNow.minusSeconds(10))
+                .expiresAt(fixedNow.plusSeconds(600))
+                .reason("USER_LOGOUT")
+                .build();
+        when(revokedRepo.findByExpiresAtAfter(fixedNow)).thenReturn(List.of(activeRecord));
+        int synced = svc.reconcileActiveRevocationsToRedis();
+        assertThat(synced).isEqualTo(1);
+        verify(valueOps).set(
+                eq("orynx:auth:revoked:jti:" + TokenRevocationService.sha256Hex("jti-reconcile-1")),
+                eq("1"),
+                eq(Duration.ofSeconds(600))
+        );
+    }
 }
