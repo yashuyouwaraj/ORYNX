@@ -15,6 +15,13 @@ export const PRIMARY_NAV_ITEMS: NavItem[] = [
     description: "Workflow execution, DAG topology, and live timeline",
   },
   {
+    id: "designer",
+    label: "Designer",
+    href: "/designer",
+    shortcut: "G D",
+    description: "Visual workflow DAG authoring, validation, and task config",
+  },
+  {
     id: "observability",
     label: "Observability",
     href: "/observability",
@@ -27,6 +34,12 @@ export function resolveRouteContext(pathname: string): {
   title: string;
   section: string;
 } {
+  if (pathname.startsWith("/designer")) {
+    return {
+      title: "Workflow Designer",
+      section: "Authoring",
+    };
+  }
   if (pathname.startsWith("/observability")) {
     return {
       title: "Observability & Traces",
