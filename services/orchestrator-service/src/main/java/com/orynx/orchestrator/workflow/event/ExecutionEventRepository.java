@@ -26,4 +26,31 @@ public interface ExecutionEventRepository extends JpaRepository<ExecutionEvent, 
 
     @Query("SELECT COUNT(e) FROM ExecutionEvent e, Workflow w WHERE e.workflowId = w.id AND w.userId = :userId")
     long countByWorkflowUserId(@Param("userId") Long userId);
+
+    @Query("""
+            SELECT e FROM ExecutionEvent e
+            WHERE e.workflowId = :workflowId
+              AND (:taskId IS NULL OR e.taskId = :taskId)
+              AND (:executionId IS NULL OR e.executionId = :executionId)
+              AND (:eventType IS NULL OR e.eventType = :eventType)
+              AND (:eventCategory IS NULL OR e.eventCategory = :eventCategory)
+              AND (:outcome IS NULL OR e.outcome = :outcome)
+              AND (:fromTs IS NULL OR e.timestamp >= :fromTs)
+              AND (:toTs IS NULL OR e.timestamp <= :toTs)
+              AND (:cursorTs IS NULL OR e.timestamp < :cursorTs OR (e.timestamp = :cursorTs AND e.id < :cursorId))
+            ORDER BY e.timestamp DESC, e.id DESC
+            """)
+    List<ExecutionEvent> findTimelineEvents(
+            @Param("workflowId") Long workflowId,
+            @Param("taskId") Long taskId,
+            @Param("executionId") Long executionId,
+            @Param("eventType") String eventType,
+            @Param("eventCategory") String eventCategory,
+            @Param("outcome") String outcome,
+            @Param("fromTs") Long fromTs,
+            @Param("toTs") Long toTs,
+            @Param("cursorTs") Long cursorTs,
+            @Param("cursorId") Long cursorId,
+            Pageable pageable
+    );
 }

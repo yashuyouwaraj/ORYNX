@@ -39,6 +39,13 @@ public class ExecutionEventConsumer {
     @Autowired(required = false)
     private com.orynx.orchestrator.coordination.admission.WorkflowAdmissionController workflowAdmissionController;
 
+    @Autowired(required = false)
+    private com.orynx.orchestrator.workflow.event.WorkflowEventRecorder workflowEventRecorder;
+
+    public void setWorkflowEventRecorder(com.orynx.orchestrator.workflow.event.WorkflowEventRecorder workflowEventRecorder) {
+        this.workflowEventRecorder = workflowEventRecorder;
+    }
+
     public void setWorkflowAdmissionController(com.orynx.orchestrator.coordination.admission.WorkflowAdmissionController workflowAdmissionController) {
         this.workflowAdmissionController = workflowAdmissionController;
     }
@@ -141,6 +148,22 @@ public class ExecutionEventConsumer {
         task.setStartedAt(System.currentTimeMillis());
 
         workflowTaskRepository.save(task);
+        recordConsumerEvent(com.orynx.orchestrator.workflow.event.WorkflowEventRecorder.RecordRequest.builder()
+                .workflowId(event.getWorkflowId())
+                .taskId(task.getId())
+                .executionId(executionOptional.map(WorkflowExecution::getId).orElse(null))
+                .taskName(task.getName())
+                .generation(event.getGeneration())
+                .eventId(event.getEventId())
+                .eventType("TASK_STARTED")
+                .eventCategory("TASK")
+                .sourceService("execution-service")
+                .actorType("WORKER")
+                .previousState(TaskStatus.PENDING.name())
+                .newState(TaskStatus.RUNNING.name())
+                .outcome("INFO")
+                .message("Task started execution: " + task.getName())
+                .build());
 
         log.info("Task {} marked RUNNING", task.getName());
         }
@@ -262,6 +285,43 @@ public class ExecutionEventConsumer {
             if (workflowMetrics != null) {
                 workflowMetrics.recordTaskExecuted(targetStatus.name());
             }
+            String taskEvtType = switch (targetStatus) {
+                case COMPLETED -> "TASK_COMPLETED";
+                case FAILED -> "TASK_FAILED";
+                case SKIPPED -> "TASK_SKIPPED";
+                case CANCELLED -> "TASK_CANCELLED";
+                default -> "TASK_UPDATED";
+            };
+            String taskOutcome = switch (targetStatus) {
+                case COMPLETED -> "SUCCESS";
+                case FAILED -> "FAILURE";
+                case CANCELLED -> "CANCELLED";
+                case SKIPPED -> "INFO";
+                default -> "INFO";
+            };
+            recordConsumerEvent(com.orynx.orchestrator.workflow.event.WorkflowEventRecorder.RecordRequest.builder()
+                    .workflowId(event.getWorkflowId())
+                    .taskId(task.getId())
+                    .executionId(execution != null ? execution.getId() : null)
+                    .taskName(task.getName())
+                    .generation(event.getGeneration())
+                    .eventId(event.getEventId())
+                    .eventType(taskEvtType)
+                    .eventCategory("TASK")
+                    .sourceService("execution-service")
+                    .actorType("WORKER")
+                    .previousState(TaskStatus.RUNNING.name())
+                    .newState(targetStatus.name())
+                    .outcome(taskOutcome)
+                    .attemptNumber(event.getAttempts() > 0 ? event.getAttempts() : 1)
+                    .errorCode(targetStatus == TaskStatus.FAILED ? "TASK_EXECUTION_FAILED" : null)
+                    .message(targetStatus == TaskStatus.FAILED && task.getErrorMessage() != null
+                            ? task.getErrorMessage()
+                            : "Task " + task.getName() + " transitioned to " + targetStatus)
+                    .metadata(event.getAttempts() > 1
+                            ? java.util.Map.of("attempts", event.getAttempts(), "retried", true)
+                            : null)
+                    .build());
             if (targetStatus == TaskStatus.SKIPPED && event.getSkipReason() != null && !event.getSkipReason().isBlank()) {
                 String safeSkipReason = switch (event.getSkipReason().trim().toUpperCase(java.util.Locale.ROOT)) {
                     case "BRANCH_SKIPPED", "DEPENDENCY_SKIPPED", "DEPENDENCY_FAILED" -> event.getSkipReason().trim().toUpperCase(java.util.Locale.ROOT);
@@ -444,6 +504,25 @@ public class ExecutionEventConsumer {
                 workflow.getStatus()
         );
 
+        recordConsumerEvent(com.orynx.orchestrator.workflow.event.WorkflowEventRecorder.RecordRequest.builder()
+                .workflowId(workflow.getId())
+                .executionId(executionOptional.map(WorkflowExecution::getId).orElse(null))
+                .generation(event.getGeneration())
+                .eventId(event.getEventId())
+                .eventType(targetStatus == WorkflowStatus.COMPLETED ? "WORKFLOW_COMPLETED" : "WORKFLOW_FAILED")
+                .eventCategory("WORKFLOW")
+                .sourceService("execution-service")
+                .actorType("WORKER")
+                .previousState(WorkflowStatus.RUNNING.name())
+                .newState(targetStatus.name())
+                .outcome(targetStatus == WorkflowStatus.COMPLETED ? "SUCCESS" : "FAILURE")
+                .errorCode(targetStatus == WorkflowStatus.FAILED ? "WORKFLOW_EXECUTION_FAILED" : null)
+                .message("Workflow " + workflow.getName() + " " + targetStatus.name().toLowerCase(java.util.Locale.ROOT))
+                .metadata(executionOptional.map(WorkflowExecution::getDurationMs)
+                        .map(d -> java.util.Map.<String, Object>of("durationMs", d))
+                        .orElse(null))
+                .build());
+
         if (workflowMetrics != null) {
             long dur = executionOptional
                     .map(WorkflowExecution::getDurationMs)
@@ -615,11 +694,29 @@ public class ExecutionEventConsumer {
         if (eventGeneration < currentGen) {
             log.warn("Suppressing stale {} event for workflow {}: eventGen={} < activeExecutionGen={}",
                     eventType, workflowId, eventGeneration, currentGen);
+            recordConsumerEvent(com.orynx.orchestrator.workflow.event.WorkflowEventRecorder.RecordRequest.builder()
+                    .workflowId(workflowId)
+                    .executionId(execution.getId())
+                    .generation(eventGeneration)
+                    .eventType("EXECUTION_FENCING_REJECTED")
+                    .eventCategory("EXECUTION")
+                    .sourceService("orchestrator-service")
+                    .actorType("SYSTEM")
+                    .outcome("WARNING")
+                    .message("Rejected stale " + eventType + " event (eventGen=" + eventGeneration + " < activeGen=" + currentGen + ")")
+                    .metadata(java.util.Map.of("eventGen", eventGeneration, "activeGen", currentGen, "rejectedType", eventType))
+                    .build());
             return true;
         }
         if (eventGeneration > currentGen) {
             execution.setExecutionGeneration(eventGeneration);
         }
         return false;
+    }
+
+    private void recordConsumerEvent(com.orynx.orchestrator.workflow.event.WorkflowEventRecorder.RecordRequest req) {
+        if (workflowEventRecorder != null) {
+            workflowEventRecorder.record(req);
+        }
     }
 }

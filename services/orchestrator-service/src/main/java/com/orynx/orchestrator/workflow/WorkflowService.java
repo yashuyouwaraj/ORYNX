@@ -75,6 +75,13 @@ public class WorkflowService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.orynx.orchestrator.outbox.OutboxWriter outboxWriter;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.orynx.orchestrator.workflow.event.WorkflowEventRecorder workflowEventRecorder;
+
+    public void setWorkflowEventRecorder(com.orynx.orchestrator.workflow.event.WorkflowEventRecorder workflowEventRecorder) {
+        this.workflowEventRecorder = workflowEventRecorder;
+    }
+
     private final DagValidator dagValidator = new DagValidator();
     private final ObjectMapper dagObjectMapper = new ObjectMapper();
 
@@ -145,6 +152,25 @@ public class WorkflowService {
                     .build();
 
             workflowEventPublisher.publishWorkflowUpdate(executionEvent);
+
+            recordLifecycleEvent(
+                    savedWorkflow.getId(), null, null, null,
+                    "WORKFLOW_CREATED", "WORKFLOW", "USER",
+                    null, savedWorkflow.getStatus().name(), "SUCCESS",
+                    null, null,
+                    "Workflow created: " + savedWorkflow.getName(),
+                    java.util.Map.of("scheduled", Boolean.TRUE.equals(savedWorkflow.getScheduled()))
+            );
+            if (Boolean.TRUE.equals(savedWorkflow.getScheduled())) {
+                recordLifecycleEvent(
+                        savedWorkflow.getId(), null, null, null,
+                        "WORKFLOW_SCHEDULED", "WORKFLOW", "USER",
+                        null, savedWorkflow.getStatus().name(), "INFO",
+                        null, null,
+                        "Workflow scheduled for deferred execution",
+                        null
+                );
+            }
         }
 
         if (workflowMetrics != null) {
@@ -253,6 +279,23 @@ public class WorkflowService {
                         .build();
 
                 workflowEventPublisher.publishWorkflowUpdate(event);
+
+                recordLifecycleEvent(
+                        updatedWorkflow.getId(), savedExecution.getId(), 1L, executionEventId,
+                        "WORKFLOW_STARTED", "WORKFLOW", "USER",
+                        WorkflowStatus.CREATED.name(), WorkflowStatus.RUNNING.name(), "INFO",
+                        null, null,
+                        "Workflow execution started (" + taskRequests.size() + " tasks)",
+                        java.util.Map.of("taskCount", taskRequests.size(), "executionMode", "INITIAL")
+                );
+                recordLifecycleEvent(
+                        updatedWorkflow.getId(), savedExecution.getId(), 1L, null,
+                        "EXECUTION_ATTEMPT_STARTED", "EXECUTION", "SYSTEM",
+                        null, WorkflowStatus.RUNNING.name(), "INFO",
+                        1, executionEventId,
+                        "Execution attempt #" + savedExecution.getId() + " dispatched",
+                        java.util.Map.of("executionMode", "INITIAL")
+                );
             }
 
             if (workflowMetrics != null) {
@@ -747,6 +790,15 @@ public class WorkflowService {
 
             workflowEventPublisher.publishWorkflowUpdate(event);
 
+            recordLifecycleEvent(
+                    updatedWorkflow.getId(), activeExecutionId, effectiveGeneration, cancelEventId,
+                    "WORKFLOW_CANCELLED", "CONTROL", "USER",
+                    null, WorkflowStatus.CANCELLED.name(), "CANCELLED",
+                    null, null,
+                    "Workflow cancellation requested and applied",
+                    null
+            );
+
             if (workflowMetrics != null) {
                 workflowMetrics.recordWorkflowCancelled();
             }
@@ -813,6 +865,15 @@ public class WorkflowService {
                     .build();
 
             workflowEventPublisher.publishWorkflowUpdate(event);
+
+            recordLifecycleEvent(
+                    updatedWorkflow.getId(), activeExecutionId, effectiveGeneration, pauseEventId,
+                    "WORKFLOW_PAUSE_REQUESTED", "CONTROL", "USER",
+                    WorkflowStatus.RUNNING.name(), WorkflowStatus.PAUSED.name(), "WARNING",
+                    null, null,
+                    "Workflow pause requested",
+                    null
+            );
 
             log.info(
                     "Workflow {} paused.",
@@ -970,6 +1031,15 @@ public class WorkflowService {
 
                 workflowEventPublisher.publishWorkflowUpdate(event);
 
+                recordLifecycleEvent(
+                        updatedWorkflow.getId(), execution.getId(), nextExecutionGeneration, resumeEventId,
+                        "WORKFLOW_RESUMED", "CONTROL", "USER",
+                        WorkflowStatus.PAUSED.name(), WorkflowStatus.RUNNING.name(), "INFO",
+                        null, null,
+                        "Workflow resumed with " + remainingIncompleteCount + " remaining tasks",
+                        java.util.Map.of("remainingTasks", remainingIncompleteCount, "dag", isDagWorkflow)
+                );
+
                 log.info(
                         "Workflow {} resumed (dag={}). Remaining incomplete tasks: {}",
                         updatedWorkflow.getName(),
@@ -1096,6 +1166,23 @@ public class WorkflowService {
 
                 workflowEventPublisher.publishWorkflowUpdate(event);
 
+                recordLifecycleEvent(
+                        updatedWorkflow.getId(), savedExecution.getId(), nextExecutionGeneration, retryEventId,
+                        "WORKFLOW_RETRIED", "CONTROL", "USER",
+                        WorkflowStatus.FAILED.name(), WorkflowStatus.RUNNING.name(), "RETRY",
+                        null, null,
+                        "Failed workflow retried with " + taskRequests.size() + " tasks",
+                        java.util.Map.of("taskCount", taskRequests.size())
+                );
+                recordLifecycleEvent(
+                        updatedWorkflow.getId(), savedExecution.getId(), nextExecutionGeneration, null,
+                        "EXECUTION_ATTEMPT_STARTED", "EXECUTION", "SYSTEM",
+                        null, WorkflowStatus.RUNNING.name(), "INFO",
+                        null, retryEventId,
+                        "Retry execution attempt #" + savedExecution.getId() + " dispatched",
+                        java.util.Map.of("executionMode", "RETRY")
+                );
+
                 if (workflowMetrics != null) {
                     workflowMetrics.recordWorkflowRetried();
                     workflowMetrics.recordWorkflowStarted();
@@ -1120,6 +1207,44 @@ public class WorkflowService {
             }
             throw e;
         }
+    }
+
+    private void recordLifecycleEvent(
+            Long workflowId,
+            Long executionId,
+            Long generation,
+            String eventId,
+            String eventType,
+            String eventCategory,
+            String actorType,
+            String previousState,
+            String newState,
+            String outcome,
+            Integer attemptNumber,
+            String causationId,
+            String message,
+            java.util.Map<String, Object> metadata
+    ) {
+        if (workflowEventRecorder == null || workflowId == null) {
+            return;
+        }
+        workflowEventRecorder.record(com.orynx.orchestrator.workflow.event.WorkflowEventRecorder.RecordRequest.builder()
+                .workflowId(workflowId)
+                .executionId(executionId)
+                .generation(generation)
+                .eventId(eventId)
+                .eventType(eventType)
+                .eventCategory(eventCategory)
+                .sourceService("orchestrator-service")
+                .actorType(actorType)
+                .previousState(previousState)
+                .newState(newState)
+                .outcome(outcome)
+                .attemptNumber(attemptNumber)
+                .causationId(causationId)
+                .message(message)
+                .metadata(metadata)
+                .build());
     }
 
     private void dispatchExecutionRequest(WorkflowExecutionRequestEvent event) {

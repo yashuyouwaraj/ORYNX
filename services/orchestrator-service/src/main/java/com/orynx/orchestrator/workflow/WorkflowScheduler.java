@@ -15,6 +15,9 @@ public class WorkflowScheduler {
     private final WorkflowRepository workflowRepository;
     private final WorkflowService workflowService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.orynx.orchestrator.workflow.event.WorkflowEventRecorder workflowEventRecorder;
+
     @Scheduled(fixedDelay = 10000)
     public void executeScheduledWorkflows() {
 
@@ -54,6 +57,21 @@ public class WorkflowScheduler {
                     workflow.getName(),
                     workflow.getId()
             );
+
+            if (workflowEventRecorder != null) {
+                workflowEventRecorder.record(com.orynx.orchestrator.workflow.event.WorkflowEventRecorder.RecordRequest.builder()
+                        .workflowId(workflow.getId())
+                        .eventType("WORKFLOW_TRIGGER_ACTIVATED")
+                        .eventCategory("WORKFLOW")
+                        .sourceService("orchestrator-service")
+                        .actorType("SCHEDULER")
+                        .actorId("scheduler:orchestrator")
+                        .previousState(WorkflowStatus.CREATED.name())
+                        .newState(WorkflowStatus.CREATED.name())
+                        .outcome("INFO")
+                        .message("Scheduled trigger activated for workflow " + workflow.getName())
+                        .build());
+            }
 
             workflowService.startWorkflow(workflow.getId());
 
