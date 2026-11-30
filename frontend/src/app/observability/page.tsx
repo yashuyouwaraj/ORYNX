@@ -6,7 +6,7 @@ export default function ObservabilityPage() {
   return (
     <Suspense
       fallback={
-        <main className="min-h-screen bg-[#080808] p-8 text-sm text-zinc-400">
+        <main className="flex min-h-screen items-center justify-center bg-[#090A0D] p-8 text-xs text-zinc-400">
           Loading observability console...
         </main>
       }
