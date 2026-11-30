@@ -527,6 +527,7 @@ export default function Home() {
 
           <aside className="min-w-0">
             <WorkflowTimeline
+              key={selectedWorkflowId ?? "none"}
               workflowId={selectedWorkflowId}
               tasks={workflowTasks}
               initialEvents={timeline}

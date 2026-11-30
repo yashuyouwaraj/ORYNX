@@ -116,6 +116,9 @@ class Step40WorkflowEventHistoryPostgreSqlTest {
     @Autowired
     private JdbcTemplate jdbcTemplate;
 
+    @Autowired
+    private org.springframework.transaction.support.TransactionTemplate transactionTemplate;
+
     @AfterEach
     void tearDown() {
         UserContext.clear();
@@ -164,17 +167,46 @@ class Step40WorkflowEventHistoryPostgreSqlTest {
                 .timestamp(1000L)
                 .build());
 
-        // Duplicate eventId is ignored idempotently
-        ExecutionEvent dup = workflowEventRecorder.record(WorkflowEventRecorder.RecordRequest.builder()
-                .eventId("step40-evt-1")
+        // Duplicate eventId inside an active SQL transaction does NOT abort PostgreSQL (no 25P02)
+        Boolean txCompletedCleanly = transactionTemplate.execute(status -> {
+            ExecutionEvent second = workflowEventRecorder.record(WorkflowEventRecorder.RecordRequest.builder()
+                    .eventId("step40-evt-1")
+                    .workflowId(wf1.getId())
+                    .eventType("WORKFLOW_CREATED")
+                    .eventCategory("WORKFLOW")
+                    .outcome("SUCCESS")
+                    .timestamp(1000L)
+                    .build());
+            assertThat(second).isNull();
+            // Subsequent SQL in the same transaction must succeed
+            Integer count = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM execution_events WHERE workflow_id = ?",
+                    Integer.class,
+                    wf1.getId()
+            );
+            assertThat(count).isEqualTo(1);
+            return true;
+        });
+        assertThat(txCompletedCleanly).isTrue();
+
+        // Timestamp collision tie-breaking: two events with identical timestamp=2000L
+        workflowEventRecorder.record(WorkflowEventRecorder.RecordRequest.builder()
+                .eventId("step40-evt-2a")
                 .workflowId(wf1.getId())
-                .eventType("WORKFLOW_CREATED")
-                .eventCategory("WORKFLOW")
-                .outcome("SUCCESS")
-                .timestamp(1000L)
+                .taskId(11L)
+                .executionId(55L)
+                .taskName("fetch-data")
+                .eventType("TASK_STARTED")
+                .eventCategory("TASK")
+                .sourceService("execution-service")
+                .actorType("SERVICE")
+                .actorId("execution-service")
+                .previousState("PENDING")
+                .newState("RUNNING")
+                .outcome("INFO")
+                .attemptNumber(1)
+                .timestamp(2000L)
                 .build());
-        assertThat(e1).isNotNull();
-        assertThat(dup).isNull();
 
         workflowEventRecorder.record(WorkflowEventRecorder.RecordRequest.builder()
                 .eventId("step40-evt-2")

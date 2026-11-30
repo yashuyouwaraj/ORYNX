@@ -28,6 +28,9 @@ public class TaskEventConsumer {
     private final WorkflowExecutionRepository workflowExecutionRepository;
     private final WorkflowRepository workflowRepository;
 
+    @Autowired(required = false)
+    private com.orynx.orchestrator.workflow.event.WorkflowEventRecorder workflowEventRecorder;
+
     public TaskEventConsumer(
             SimpMessagingTemplate messagingTemplate,
             ExecutionEventRepository executionEventRepository
@@ -134,25 +137,68 @@ public class TaskEventConsumer {
 
         log.info("Task Event Received: {} (status={}, gen={})", event.getTaskName(), event.getStatus(), effectiveGen);
 
-        ExecutionEvent executionEvent = ExecutionEvent.builder()
-                .workflowId(event.getWorkflowId())
-                .taskId(event.getTaskId())
-                .taskName(event.getTaskName())
-                .status(event.getStatus())
-                .timestamp(System.currentTimeMillis())
-                .generation(effectiveGen)
-                .eventId(event.getEventId())
-                .eventType("TASK_" + (event.getStatus() != null ? event.getStatus().trim().toUpperCase(java.util.Locale.ROOT) : "EVENT"))
-                .eventCategory("TASK")
-                .sourceService("orchestrator-service")
-                .actorType("SYSTEM")
-                .newState(event.getStatus())
-                .outcome("FAILED".equalsIgnoreCase(event.getStatus()) ? "FAILURE"
-                        : "COMPLETED".equalsIgnoreCase(event.getStatus()) ? "SUCCESS" : "INFO")
-                .schemaVersion(1)
-                .build();
+        long now = System.currentTimeMillis();
+        String statusUpper = event.getStatus() != null
+                ? event.getStatus().trim().toUpperCase(java.util.Locale.ROOT)
+                : "EVENT";
+        String outcome = switch (statusUpper) {
+            case "COMPLETED" -> "SUCCESS";
+            case "FAILED" -> "FAILURE";
+            case "RETRYING" -> "RETRY";
+            case "CANCELLED" -> "CANCELLED";
+            case "SKIPPED" -> "WARNING";
+            default -> "INFO";
+        };
+        Long activeExecutionId = activeExecution.map(WorkflowExecution::getId).orElse(null);
+        String previousState = latestOpt.map(ExecutionEvent::getStatus).orElse(null);
 
-        executionEventRepository.save(executionEvent);
+        ExecutionEvent executionEvent = null;
+        if (workflowEventRecorder != null) {
+            executionEvent = workflowEventRecorder.record(
+                    com.orynx.orchestrator.workflow.event.WorkflowEventRecorder.RecordRequest.builder()
+                            .workflowId(event.getWorkflowId())
+                            .taskId(event.getTaskId())
+                            .executionId(activeExecutionId)
+                            .taskName(event.getTaskName())
+                            .status(event.getStatus())
+                            .timestamp(now)
+                            .generation(effectiveGen)
+                            .eventId(event.getEventId())
+                            .eventType("TASK_" + statusUpper)
+                            .eventCategory("TASK")
+                            .sourceService("execution-service")
+                            .actorType("SYSTEM")
+                            .actorId("system:task-consumer")
+                            .previousState(previousState)
+                            .newState(event.getStatus())
+                            .outcome(outcome)
+                            .build()
+            );
+            if (executionEvent == null) {
+                return;
+            }
+        } else {
+            executionEvent = ExecutionEvent.builder()
+                    .workflowId(event.getWorkflowId())
+                    .taskId(event.getTaskId())
+                    .executionId(activeExecutionId)
+                    .taskName(event.getTaskName())
+                    .status(event.getStatus())
+                    .timestamp(now)
+                    .generation(effectiveGen)
+                    .eventId(event.getEventId())
+                    .eventType("TASK_" + statusUpper)
+                    .eventCategory("TASK")
+                    .sourceService("execution-service")
+                    .actorType("SYSTEM")
+                    .actorId("system:task-consumer")
+                    .previousState(previousState)
+                    .newState(event.getStatus())
+                    .outcome(outcome)
+                    .schemaVersion(1)
+                    .build();
+            executionEventRepository.save(executionEvent);
+        }
 
         event.setGeneration(effectiveGen);
         event.setTimestamp(executionEvent.getTimestamp());
