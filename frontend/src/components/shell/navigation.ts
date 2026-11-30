@@ -1,0 +1,40 @@
+export interface NavItem {
+  id: string;
+  label: string;
+  href: string;
+  shortcut?: string;
+  description: string;
+}
+
+export const PRIMARY_NAV_ITEMS: NavItem[] = [
+  {
+    id: "workspace",
+    label: "Workspace",
+    href: "/",
+    shortcut: "G W",
+    description: "Workflow execution, DAG topology, and live timeline",
+  },
+  {
+    id: "observability",
+    label: "Observability",
+    href: "/observability",
+    shortcut: "G O",
+    description: "Telemetry overview, trace correlation, and Grafana links",
+  },
+];
+
+export function resolveRouteContext(pathname: string): {
+  title: string;
+  section: string;
+} {
+  if (pathname.startsWith("/observability")) {
+    return {
+      title: "Observability & Traces",
+      section: "Telemetry",
+    };
+  }
+  return {
+    title: "Control Plane",
+    section: "Workspace",
+  };
+}

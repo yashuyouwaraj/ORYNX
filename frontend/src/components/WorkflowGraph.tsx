@@ -40,25 +40,25 @@ const getStatusColor = (status?: string) => {
 const getStatusClasses = (status?: string) => {
   switch (status) {
     case "RUNNING":
-      return "border-cyan-400/70 bg-cyan-400/10 shadow-[0_0_30px_rgba(34,211,238,0.18)]";
+      return "border-cyan-500/45 bg-[#121820]";
 
     case "COMPLETED":
-      return "border-emerald-400/60 bg-emerald-400/10 shadow-[0_0_24px_rgba(52,211,153,0.14)]";
+      return "border-emerald-500/40 bg-[#111916]";
 
     case "FAILED":
-      return "border-rose-400/60 bg-rose-400/10 shadow-[0_0_24px_rgba(251,113,133,0.14)]";
+      return "border-rose-500/45 bg-[#1B1215]";
 
     case "RETRYING":
-      return "border-orange-400/60 bg-orange-400/10 shadow-[0_0_24px_rgba(251,146,60,0.14)]";
+      return "border-amber-500/45 bg-[#1A1611]";
 
     case "SKIPPED":
-      return "border-zinc-600/60 bg-zinc-800/40 opacity-75";
+      return "border-zinc-700/60 bg-[#13151B] opacity-75";
 
     case "CANCELLED":
-      return "border-purple-400/60 bg-purple-400/10";
+      return "border-indigo-400/40 bg-[#141522]";
 
     default:
-      return "border-amber-300/50 bg-amber-300/10 shadow-[0_0_20px_rgba(252,211,77,0.1)]";
+      return "border-amber-400/35 bg-[#161512]";
   }
 };
 
@@ -84,6 +84,21 @@ const getProgress = (status?: string) => {
 };
 
 export default function WorkflowGraph({ nodes, connections }: Props) {
+  if (nodes.length === 0) {
+    return (
+      <div className="relative flex h-[520px] w-full items-center justify-center overflow-hidden rounded-lg border border-white/[0.08] bg-[#0F1116]">
+        <div className="absolute inset-0 bg-[linear-gradient(to_right,rgba(255,255,255,0.03)_1px,transparent_1px),linear-gradient(to_bottom,rgba(255,255,255,0.03)_1px,transparent_1px)] bg-[size:32px_32px]" />
+        <div className="relative px-6 text-center">
+          <div className="mx-auto mb-3 h-1.5 w-16 rounded-full bg-white/[0.08]" />
+          <h3 className="text-sm font-semibold text-[#EDEDEF]">No workflows loaded</h3>
+          <p className="mt-1 text-xs text-zinc-500">
+            Orchestration runs and task DAG topologies will appear here once available.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   const nodeMap = new Map<number, GraphNode>();
   for (const n of nodes) {
     nodeMap.set(n.id, n);
@@ -95,21 +110,8 @@ export default function WorkflowGraph({ nodes, connections }: Props) {
   const canvasWidth = maxNodeX + NODE_WIDTH + CANVAS_PADDING;
   const canvasHeight = maxNodeY + NODE_HEIGHT + CANVAS_PADDING;
 
-  if (nodes.length === 0) {
-    return (
-      <div className="relative flex h-[560px] w-full items-center justify-center overflow-hidden rounded-lg border border-zinc-800 bg-[#101010]">
-        <div className="absolute inset-0 bg-[linear-gradient(to_right,rgba(255,255,255,0.045)_1px,transparent_1px),linear-gradient(to_bottom,rgba(255,255,255,0.045)_1px,transparent_1px)] bg-[size:36px_36px]" />
-        <div className="relative text-center">
-          <div className="mx-auto mb-4 h-2 w-24 rounded-full bg-zinc-800" />
-          <h3 className="text-lg font-semibold text-zinc-100">No workflows yet</h3>
-          <p className="mt-2 text-sm text-zinc-500">New orchestration runs will appear here automatically.</p>
-        </div>
-      </div>
-    );
-  }
-
   return (
-    <div className="h-[620px] w-full overflow-auto rounded-lg border border-zinc-800 bg-[#101010]">
+    <div className="h-[560px] w-full overflow-auto rounded-lg border border-white/[0.08] bg-[#0F1116]">
       <div
         className="relative min-h-full min-w-full"
         style={{
@@ -117,8 +119,7 @@ export default function WorkflowGraph({ nodes, connections }: Props) {
           width: canvasWidth,
         }}
       >
-        <div className="absolute inset-0 bg-[linear-gradient(to_right,rgba(255,255,255,0.05)_1px,transparent_1px),linear-gradient(to_bottom,rgba(255,255,255,0.05)_1px,transparent_1px)] bg-[size:36px_36px]" />
-        <div className="absolute inset-0 bg-[radial-gradient(circle_at_30%_20%,rgba(6,182,212,0.12),transparent_32%),radial-gradient(circle_at_75%_65%,rgba(34,197,94,0.08),transparent_30%)]" />
+        <div className="absolute inset-0 bg-[linear-gradient(to_right,rgba(255,255,255,0.035)_1px,transparent_1px),linear-gradient(to_bottom,rgba(255,255,255,0.035)_1px,transparent_1px)] bg-[size:32px_32px]" />
 
         <svg className="absolute inset-0 h-full w-full">
           <defs>

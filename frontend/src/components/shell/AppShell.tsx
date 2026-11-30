@@ -1,0 +1,396 @@
+"use client";
+
+import Dialog from "@mui/material/Dialog";
+import Drawer from "@mui/material/Drawer";
+import IconButton from "@mui/material/IconButton";
+import Tooltip from "@mui/material/Tooltip";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import {
+  Activity,
+  ChevronRight,
+  Keyboard,
+  LayoutGrid,
+  Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Search,
+  ShieldCheck,
+  X,
+} from "lucide-react";
+import { useEffect, useSyncExternalStore, type ReactNode } from "react";
+
+import CommandPalette from "@/components/command/CommandPalette";
+import {
+  PRIMARY_NAV_ITEMS,
+  resolveRouteContext,
+} from "@/components/shell/navigation";
+import { StatusBadge } from "@/components/ui/StatusBadge";
+import { useUiStore } from "@/store/ui-store";
+
+export interface AppShellProps {
+  children: ReactNode;
+  headerActions?: ReactNode;
+  onSelectWorkflow?: (workflowId: number) => void;
+}
+
+const WS_LABEL_MAP = {
+  idle: "Stream idle",
+  connecting: "Connecting",
+  connected: "Stream live",
+  reconnecting: "Reconnecting",
+  unauthenticated: "Auth required",
+} as const;
+
+export default function AppShell({
+  children,
+  headerActions,
+  onSelectWorkflow,
+}: AppShellProps) {
+  const pathname = usePathname() ?? "/";
+  const sidebarCollapsed = useUiStore((s) => s.sidebarCollapsed);
+  const toggleSidebar = useUiStore((s) => s.toggleSidebar);
+  const mobileNavOpen = useUiStore((s) => s.mobileNavOpen);
+  const setMobileNavOpen = useUiStore((s) => s.setMobileNavOpen);
+  const setCommandPaletteOpen = useUiStore((s) => s.setCommandPaletteOpen);
+  const shortcutsModalOpen = useUiStore((s) => s.shortcutsModalOpen);
+  const setShortcutsModalOpen = useUiStore((s) => s.setShortcutsModalOpen);
+  const wsStatus = useUiStore((s) => s.wsStatus);
+
+  const hasToken = useSyncExternalStore(
+    (onStoreChange) => {
+      window.addEventListener("storage", onStoreChange);
+      return () => window.removeEventListener("storage", onStoreChange);
+    },
+    () =>
+      Boolean(
+        localStorage.getItem("orynx_token") ?? localStorage.getItem("token"),
+      ),
+    () => false,
+  );
+
+  useEffect(() => {
+    const handleKey = (e: globalThis.KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isInput =
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable);
+      if (isInput) return;
+
+      if (e.key === "[" && !e.metaKey && !e.ctrlKey) {
+        e.preventDefault();
+        toggleSidebar();
+      } else if (e.key === "?" && !e.metaKey && !e.ctrlKey) {
+        e.preventDefault();
+        setShortcutsModalOpen(true);
+      }
+    };
+    window.addEventListener("keydown", handleKey);
+    return () => window.removeEventListener("keydown", handleKey);
+  }, [toggleSidebar, setShortcutsModalOpen]);
+
+  const routeContext = resolveRouteContext(pathname);
+
+  const renderNavIcon = (id: string, active: boolean) => {
+    const cls = `h-4 w-4 shrink-0 ${
+      active ? "text-[#6E7BF2]" : "text-zinc-400 group-hover:text-zinc-200"
+    }`;
+    if (id === "observability") {
+      return <Activity className={cls} aria-hidden="true" />;
+    }
+    return <LayoutGrid className={cls} aria-hidden="true" />;
+  };
+
+  const renderSidebarContent = (collapsed: boolean, isMobile = false) => (
+    <div className="flex h-full flex-col justify-between bg-[#0F1116]">
+      <div>
+        {/* Brand & Workspace Context */}
+        <div
+          className={`flex h-12 items-center border-b border-white/[0.06] px-3 ${
+            collapsed && !isMobile ? "justify-center" : "justify-between"
+          }`}
+        >
+          <Link
+            href="/"
+            onClick={() => isMobile && setMobileNavOpen(false)}
+            className="flex min-w-0 items-center gap-2.5 focus-visible:outline-none"
+          >
+            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[#5E6AD2]/40 bg-[#5E6AD2]/15 font-mono text-xs font-semibold text-[#EDEDEF]">
+              OX
+            </div>
+            {(!collapsed || isMobile) && (
+              <div className="min-w-0">
+                <p className="truncate text-[13px] font-semibold leading-none tracking-tight text-[#EDEDEF]">
+                  OrynX
+                </p>
+                <p className="mt-0.5 truncate text-[11px] leading-none text-zinc-500">
+                  Control Plane
+                </p>
+              </div>
+            )}
+          </Link>
+
+          {isMobile && (
+            <IconButton
+              aria-label="Close navigation menu"
+              onClick={() => setMobileNavOpen(false)}
+            >
+              <X className="h-4 w-4" />
+            </IconButton>
+          )}
+        </div>
+
+        {/* Navigation Links */}
+        <nav aria-label="Primary navigation" className="space-y-0.5 p-2">
+          {!collapsed || isMobile ? (
+            <p className="px-2 pb-1 pt-1 text-[10px] font-semibold uppercase tracking-[0.06em] text-zinc-500">
+              Platform
+            </p>
+          ) : null}
+
+          {PRIMARY_NAV_ITEMS.map((item) => {
+            const active =
+              item.href === "/"
+                ? pathname === "/"
+                : pathname.startsWith(item.href);
+            const linkEl = (
+              <Link
+                key={item.id}
+                href={item.href}
+                onClick={() => isMobile && setMobileNavOpen(false)}
+                aria-current={active ? "page" : undefined}
+                className={`group flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-[13px] font-medium transition-colors ${
+                  collapsed && !isMobile ? "justify-center px-0" : ""
+                } ${
+                  active
+                    ? "bg-[#1D212D] text-[#EDEDEF]"
+                    : "text-zinc-400 hover:bg-[#161922] hover:text-zinc-200"
+                }`}
+              >
+                {renderNavIcon(item.id, active)}
+                {(!collapsed || isMobile) && (
+                  <span className="truncate">{item.label}</span>
+                )}
+              </Link>
+            );
+
+            if (collapsed && !isMobile) {
+              return (
+                <Tooltip key={item.id} title={item.label} placement="right">
+                  {linkEl}
+                </Tooltip>
+              );
+            }
+            return linkEl;
+          })}
+        </nav>
+      </div>
+
+      {/* Footer: Auth Context, Shortcuts & Collapse */}
+      <div className="border-t border-white/[0.06] p-2">
+        <div
+          className={`mb-1.5 flex items-center gap-2 rounded-md border border-white/[0.06] bg-[#090A0D] px-2.5 py-2 ${
+            collapsed && !isMobile ? "justify-center px-1" : ""
+          }`}
+        >
+          <ShieldCheck
+            aria-hidden="true"
+            className={`h-3.5 w-3.5 shrink-0 ${
+              hasToken ? "text-emerald-400" : "text-zinc-500"
+            }`}
+          />
+          {(!collapsed || isMobile) && (
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-[11px] font-medium text-zinc-300">
+                {hasToken ? "Session Active" : "Guest / Unauthenticated"}
+              </p>
+              <p className="truncate font-mono text-[10px] text-zinc-500">
+                {hasToken ? "Bearer JWT" : "No local token"}
+              </p>
+            </div>
+          )}
+        </div>
+
+        <div
+          className={`flex items-center ${
+            collapsed && !isMobile ? "flex-col gap-1" : "justify-between"
+          }`}
+        >
+          <Tooltip title="Keyboard shortcuts (?)">
+            <IconButton
+              aria-label="Keyboard shortcuts"
+              onClick={() => setShortcutsModalOpen(true)}
+            >
+              <Keyboard className="h-3.5 w-3.5" />
+            </IconButton>
+          </Tooltip>
+
+          {!isMobile && (
+            <Tooltip
+              title={collapsed ? "Expand sidebar ([)" : "Collapse sidebar ([)"}
+            >
+              <IconButton
+                aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+                onClick={toggleSidebar}
+              >
+                {collapsed ? (
+                  <PanelLeftOpen className="h-3.5 w-3.5" />
+                ) : (
+                  <PanelLeftClose className="h-3.5 w-3.5" />
+                )}
+              </IconButton>
+            </Tooltip>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="flex min-h-screen bg-[#090A0D] text-[#EDEDEF]">
+      {/* Skip to content link for keyboard accessibility */}
+      <a
+        href="#orynx-main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-md focus:bg-[#5E6AD2] focus:px-3 focus:py-1.5 focus:text-xs focus:font-medium focus:text-white"
+      >
+        Skip to main content
+      </a>
+
+      {/* Desktop Sidebar */}
+      <aside
+        aria-label="Sidebar"
+        className={`hidden shrink-0 border-r border-white/[0.06] bg-[#0F1116] transition-[width] duration-150 ease-out lg:sticky lg:top-0 lg:block lg:h-screen ${
+          sidebarCollapsed ? "lg:w-[56px]" : "lg:w-[228px]"
+        }`}
+      >
+        {renderSidebarContent(sidebarCollapsed, false)}
+      </aside>
+
+      {/* Mobile Navigation Drawer */}
+      <Drawer
+        open={mobileNavOpen}
+        onClose={() => setMobileNavOpen(false)}
+        ModalProps={{ keepMounted: true }}
+        sx={{
+          display: { xs: "block", lg: "none" },
+          "& .MuiDrawer-paper": { width: 248 },
+        }}
+      >
+        {renderSidebarContent(false, true)}
+      </Drawer>
+
+      {/* Main Column */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        {/* Top Bar */}
+        <header className="sticky top-0 z-20 flex h-12 shrink-0 items-center justify-between gap-3 border-b border-white/[0.06] bg-[#090A0D]/90 px-4 backdrop-blur-sm sm:px-6">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <IconButton
+              aria-label="Open navigation menu"
+              onClick={() => setMobileNavOpen(true)}
+              sx={{ display: { xs: "inline-flex", lg: "none" } }}
+            >
+              <Menu className="h-4 w-4" />
+            </IconButton>
+
+            <div className="flex min-w-0 items-center gap-1.5 text-xs">
+              <span className="hidden text-zinc-500 sm:inline">OrynX</span>
+              <ChevronRight
+                aria-hidden="true"
+                className="hidden h-3 w-3 text-zinc-600 sm:inline"
+              />
+              <span className="truncate font-medium text-zinc-300">
+                {routeContext.section}
+              </span>
+              <ChevronRight
+                aria-hidden="true"
+                className="h-3 w-3 text-zinc-600"
+              />
+              <span className="truncate text-zinc-400">
+                {routeContext.title}
+              </span>
+            </div>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => setCommandPaletteOpen(true)}
+              aria-label="Open command palette"
+              className="flex h-7 items-center gap-2 rounded-md border border-white/[0.08] bg-[#0F1116] px-2.5 text-xs text-zinc-400 transition-colors hover:border-white/[0.15] hover:bg-[#161922] hover:text-zinc-200"
+            >
+              <Search className="h-3.5 w-3.5 text-zinc-500" aria-hidden="true" />
+              <span className="hidden sm:inline">Search or jump...</span>
+              <kbd className="rounded border border-white/10 bg-white/[0.04] px-1 font-mono text-[10px] text-zinc-500">
+                Ctrl K
+              </kbd>
+            </button>
+
+            <div className="hidden sm:block">
+              <StatusBadge
+                status={wsStatus}
+                label={WS_LABEL_MAP[wsStatus]}
+              />
+            </div>
+
+            {headerActions}
+          </div>
+        </header>
+
+        {/* Main Content Area */}
+        <main
+          id="orynx-main-content"
+          className="mx-auto w-full max-w-[1440px] flex-1 px-4 py-5 sm:px-6"
+        >
+          {children}
+        </main>
+      </div>
+
+      {/* Command Palette */}
+      <CommandPalette onSelectWorkflow={onSelectWorkflow} />
+
+      {/* Keyboard Shortcuts Reference Dialog */}
+      <Dialog
+        open={shortcutsModalOpen}
+        onClose={() => setShortcutsModalOpen(false)}
+        maxWidth="xs"
+        fullWidth
+        aria-label="Keyboard shortcuts"
+      >
+        <div className="bg-[#0F1116] p-4">
+          <div className="flex items-center justify-between border-b border-white/[0.06] pb-2.5">
+            <h2 className="text-sm font-semibold text-[#EDEDEF]">
+              Keyboard Shortcuts
+            </h2>
+            <IconButton
+              aria-label="Close shortcuts dialog"
+              onClick={() => setShortcutsModalOpen(false)}
+            >
+              <X className="h-3.5 w-3.5" />
+            </IconButton>
+          </div>
+          <div className="mt-3 space-y-2 text-xs">
+            {[
+              { keys: "Ctrl / Cmd + K", desc: "Open Command Palette" },
+              { keys: "[", desc: "Toggle navigation sidebar" },
+              { keys: "?", desc: "Show keyboard shortcuts" },
+              { keys: "Esc", desc: "Close active modal or palette" },
+            ].map((item) => (
+              <div
+                key={item.keys}
+                className="flex items-center justify-between py-1"
+              >
+                <span className="text-zinc-400">{item.desc}</span>
+                <kbd className="rounded border border-white/10 bg-[#161922] px-2 py-0.5 font-mono text-[11px] text-zinc-200">
+                  {item.keys}
+                </kbd>
+              </div>
+            ))}
+          </div>
+        </div>
+      </Dialog>
+    </div>
+  );
+}

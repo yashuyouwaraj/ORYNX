@@ -1,85 +1,58 @@
 "use client";
 
+import Button from "@mui/material/Button";
+import Tab from "@mui/material/Tab";
+import Tabs from "@mui/material/Tabs";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Activity, RefreshCw } from "lucide-react";
 
+import AppShell from "@/components/shell/AppShell";
 import WorkflowGraph from "@/components/WorkflowGraph";
 import WorkflowTimeline from "@/components/WorkflowTimeline";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { SectionHeader } from "@/components/ui/SectionHeader";
+import { StatStrip, StatTile } from "@/components/ui/StatTile";
+import {
+  EmptyState,
+  ErrorState,
+  LoadingSkeleton,
+} from "@/components/ui/StateViews";
+import { StatusBadge } from "@/components/ui/StatusBadge";
+import { animateEntranceStagger } from "@/lib/motion";
 import {
   getAnalytics,
   getPerformance,
-  getTimeline,
-  getWorkflows,
-  getWorkflowTasks,
   getPerformanceSummary,
+  getTimeline,
   getWorkflowHealth,
+  getWorkflowTasks,
+  getWorkflows,
 } from "@/services/api";
 import { connectWebSocket } from "@/services/websocket";
 import { useTaskStore } from "@/store/task-store";
+import { useUiStore } from "@/store/ui-store";
 import type { Analytics } from "@/types/analytics";
+import type { WorkflowTaskNode } from "@/types/graph";
+import type { WorkflowPerformance } from "@/types/performance";
+import type { PerformanceSummary } from "@/types/performance-summary";
 import type { TimelineEvent } from "@/types/timeline";
 import type { Workflow, WorkflowEvent } from "@/types/workflow";
-import type { WorkflowTaskNode } from "@/types/graph";
+import type { WorkflowHealth } from "@/types/workflow-health";
 import {
   resolveWorkflowGraphView,
   type GraphViewMode,
 } from "@/utils/graphMapper";
 import { createWorkflowSelectionGuard } from "@/utils/workflowSelectionGuard";
-import { WorkflowPerformance } from "@/types/performance";
-import type { PerformanceSummary } from "@/types/performance-summary";
-import type { WorkflowHealth } from "@/types/workflow-health";
 
-const getStatusTone = (status?: string) => {
-  switch (status) {
-    case "RUNNING":
-      return "text-cyan-300";
+type InspectorTab = "timeline" | "health" | "performance" | "activity";
 
-    case "COMPLETED":
-      return "text-emerald-300";
-
-    case "FAILED":
-      return "text-rose-300";
-
-    default:
-      return "text-amber-300";
-  }
-};
-
-interface MetricCardProps {
-  title: string;
-  value: string | number;
-  valueClassName?: string;
-}
-
-function MetricCard({
-  title,
-  value,
-  valueClassName = "text-white",
-}: MetricCardProps) {
-  return (
-    <div className="rounded-2xl border border-zinc-800 bg-zinc-900 p-6">
-      <p className="text-sm text-zinc-500">{title}</p>
-
-      <h2 className={`mt-3 text-4xl font-bold ${valueClassName}`}>{value}</h2>
-    </div>
-  );
-}
-
-const getHealthColor = (health: string) => {
-  switch (health) {
-    case "HEALTHY":
-      return "text-emerald-400";
-
-    case "WARNING":
-      return "text-yellow-400";
-
-    case "CRITICAL":
-      return "text-red-400";
-
-    default:
-      return "text-zinc-400";
-  }
-};
+const getStoredToken = (): string | undefined =>
+  typeof window !== "undefined"
+    ? (localStorage.getItem("orynx_token") ??
+      localStorage.getItem("token") ??
+      undefined)
+    : undefined;
 
 export default function Home() {
   const [workflows, setWorkflows] = useState<Workflow[]>([]);
@@ -95,166 +68,188 @@ export default function Home() {
   );
   const [workflowTasks, setWorkflowTasks] = useState<WorkflowTaskNode[]>([]);
   const [graphViewMode, setGraphViewMode] = useState<GraphViewMode>("overview");
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>("timeline");
+  const [loading, setLoading] = useState<boolean>(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const authToken = useSyncExternalStore(
+    (onStoreChange) => {
+      window.addEventListener("storage", onStoreChange);
+      return () => window.removeEventListener("storage", onStoreChange);
+    },
+    () => getStoredToken(),
+    () => undefined,
+  );
+
   const selectionGuardRef = useRef(createWorkflowSelectionGuard());
+  const containerRef = useRef<HTMLDivElement | null>(null);
 
   const updateTaskStatus = useTaskStore((state) => state.updateTaskStatus);
   const taskStatuses = useTaskStore((state) => state.taskStatuses);
+  const setWsStatus = useUiStore((state) => state.setWsStatus);
+  const setWorkspaceWorkflows = useUiStore(
+    (state) => state.setWorkspaceWorkflows,
+  );
 
   useEffect(() => {
-    const token =
-      typeof window !== "undefined"
-        ? (localStorage.getItem("orynx_token") ??
-          localStorage.getItem("token") ??
-          undefined)
-        : undefined;
+    return animateEntranceStagger(containerRef.current);
+  }, []);
 
-    const loadData = async () => {
-      try {
-        const workflowData = await getWorkflows(token);
-        const analyticsData = await getAnalytics(token);
-        const performanceData = await getPerformance(token);
-        const summary = await getPerformanceSummary(token);
-        const healthData = await getWorkflowHealth(token);
+  const loadData = useCallback(async () => {
+    const token = getStoredToken();
+    setLoading(true);
+    setLoadError(null);
 
-        setWorkflowHealth(healthData);
-        setWorkflows(workflowData);
-        setPerformance(performanceData);
-        setAnalytics(analyticsData);
-        setPerformanceSummary(summary);
+    try {
+      const [
+        workflowData,
+        analyticsData,
+        performanceData,
+        summary,
+        healthData,
+      ] = await Promise.all([
+        getWorkflows(token),
+        getAnalytics(token),
+        getPerformance(token),
+        getPerformanceSummary(token),
+        getWorkflowHealth(token),
+      ]);
 
-        if (workflowData.length > 0) {
-          const activeId =
-            selectionGuardRef.current.getSelectedWorkflowId() ??
-            workflowData[0].id;
-          const fetchToken =
-            selectionGuardRef.current.getSelectedWorkflowId() === null
-              ? selectionGuardRef.current.selectWorkflow(activeId)
-              : selectionGuardRef.current.beginFetchForCurrentSelection(activeId);
+      setWorkflowHealth(healthData);
+      setWorkflows(workflowData);
+      setWorkspaceWorkflows(workflowData);
+      setPerformance(performanceData);
+      setAnalytics(analyticsData);
+      setPerformanceSummary(summary);
 
-          if (fetchToken) {
-            setSelectedWorkflowId(activeId);
-            const [timelineData, tasksData] = await Promise.all([
-              getTimeline(activeId, token),
-              getWorkflowTasks(activeId, token).catch(() => []),
-            ]);
+      if (workflowData.length > 0) {
+        const activeId =
+          selectionGuardRef.current.getSelectedWorkflowId() ??
+          workflowData[0].id;
+        const fetchToken =
+          selectionGuardRef.current.getSelectedWorkflowId() === null
+            ? selectionGuardRef.current.selectWorkflow(activeId)
+            : selectionGuardRef.current.beginFetchForCurrentSelection(activeId);
 
-            if (selectionGuardRef.current.shouldApplyFetchResult(fetchToken)) {
-              setTimeline(timelineData);
-              setWorkflowTasks(tasksData);
-              if (
-                tasksData.some(
-                  (t) => Array.isArray(t.dependsOn) && t.dependsOn.length > 0,
-                )
-              ) {
-                setGraphViewMode("dag");
-              }
+        if (fetchToken) {
+          setSelectedWorkflowId(activeId);
+          const [timelineData, tasksData] = await Promise.all([
+            getTimeline(activeId, token),
+            getWorkflowTasks(activeId, token).catch(() => []),
+          ]);
+
+          if (selectionGuardRef.current.shouldApplyFetchResult(fetchToken)) {
+            setTimeline(timelineData);
+            setWorkflowTasks(tasksData);
+            if (
+              tasksData.some(
+                (t) => Array.isArray(t.dependsOn) && t.dependsOn.length > 0,
+              )
+            ) {
+              setGraphViewMode("dag");
             }
           }
         }
-      } catch (error) {
-        console.error(error);
       }
-    };
+    } catch (error) {
+      setLoadError(
+        error instanceof Error
+          ? error.message
+          : "Failed to load orchestration workspace data",
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, [setWorkspaceWorkflows]);
 
-    void loadData();
+  useEffect(() => {
+    const token = getStoredToken();
+    const timer = window.setTimeout(() => {
+      void loadData();
+    }, 0);
 
+    if (!token) {
+      setWsStatus("unauthenticated");
+      return () => window.clearTimeout(timer);
+    }
+
+    setWsStatus("connecting");
     const disconnect = connectWebSocket(
-      async (event) => {
-        setActivityFeed((prev) => {
-          if (
-            event.eventId &&
-            prev.some((existing) => existing.eventId === event.eventId)
-          ) {
-            return prev;
-          }
-          return [event, ...prev];
-        });
-
+      (event) => {
+        setWsStatus("connected");
+        setActivityFeed((prev) => [event, ...prev.slice(0, 19)]);
         setWorkflows((prev) => {
-          const exists = prev.find(
-            (workflow) => workflow.id === event.workflowId,
+          const updated = prev.map((wf) =>
+            wf.id === event.workflowId
+              ? { ...wf, status: event.status }
+              : wf,
           );
-
-          if (!exists) {
-            return [
-              {
-                id: event.workflowId,
-                name: event.workflowName,
-                goal: event.goal ?? "AI Generated Workflow",
-                status: event.status,
-              },
-              ...prev,
-            ];
-          }
-
-          return prev.map((workflow) =>
-            workflow.id === event.workflowId
-              ? {
-                  ...workflow,
-                  status: event.status,
-                }
-              : workflow,
-          );
+          setWorkspaceWorkflows(updated);
+          return updated;
         });
 
         try {
-          const [analyticsData, performanceData, healthData] =
-            await Promise.all([
-              getAnalytics(token),
-              getPerformance(token),
-              getWorkflowHealth(token),
-            ]);
+          if (event.status === "COMPLETED" || event.status === "FAILED") {
+            void getAnalytics(token).then(setAnalytics).catch(() => {});
+            void getPerformance(token).then(setPerformance).catch(() => {});
+            void getPerformanceSummary(token)
+              .then(setPerformanceSummary)
+              .catch(() => {});
+            void getWorkflowHealth(token)
+              .then(setWorkflowHealth)
+              .catch(() => {});
 
-          setWorkflowHealth(healthData);
-          setAnalytics(analyticsData);
-          setPerformance(performanceData);
-
-          // Only refresh workflow-specific Task DAG and Timeline when the event
-          // matches the currently selected workflow and no newer selection superseded it.
-          const fetchToken =
-            selectionGuardRef.current.beginFetchForCurrentSelection(
-              event.workflowId,
-            );
-          if (fetchToken) {
-            const [timelineData, tasksData] = await Promise.all([
-              getTimeline(event.workflowId, token),
-              getWorkflowTasks(event.workflowId, token).catch(() => null),
-            ]);
-
-            if (selectionGuardRef.current.shouldApplyFetchResult(fetchToken)) {
-              setTimeline(timelineData);
-              if (tasksData) {
-                setWorkflowTasks(tasksData);
-              }
+            const activeSelectedId =
+              selectionGuardRef.current.getSelectedWorkflowId();
+            const fetchToken =
+              activeSelectedId === event.workflowId
+                ? selectionGuardRef.current.beginFetchForCurrentSelection(
+                    event.workflowId,
+                  )
+                : null;
+            if (fetchToken) {
+              void Promise.all([
+                getTimeline(event.workflowId, token),
+                getWorkflowTasks(event.workflowId, token).catch(() => []),
+              ])
+                .then(([timelineData, tasksData]) => {
+                  if (
+                    selectionGuardRef.current.shouldApplyFetchResult(fetchToken)
+                  ) {
+                    setTimeline(timelineData);
+                    setWorkflowTasks(tasksData);
+                  }
+                })
+                .catch(() => {});
             }
           }
-        } catch (error) {
-          console.error(error);
+        } catch {
+          // Handled silently on background telemetry refresh
         }
       },
       (taskEvent) => {
+        setWsStatus("connected");
         updateTaskStatus(taskEvent.taskId, taskEvent.status);
       },
       {
         token,
         onReconnect: () => {
+          setWsStatus("reconnecting");
           void loadData();
         },
       },
     );
 
-    return disconnect;
-  }, [updateTaskStatus]);
+    return () => {
+      window.clearTimeout(timer);
+      setWsStatus("idle");
+      disconnect();
+    };
+  }, [loadData, updateTaskStatus, setWsStatus, setWorkspaceWorkflows]);
 
-  const handleSelectWorkflow = async (workflowId: number) => {
+  const handleSelectWorkflow = useCallback(async (workflowId: number) => {
     const fetchToken = selectionGuardRef.current.selectWorkflow(workflowId);
     setSelectedWorkflowId(workflowId);
-    const token =
-      typeof window !== "undefined"
-        ? (localStorage.getItem("orynx_token") ??
-          localStorage.getItem("token") ??
-          undefined)
-        : undefined;
+    const token = getStoredToken();
     try {
       const [tasksData, timelineData] = await Promise.all([
         getWorkflowTasks(workflowId, token),
@@ -265,10 +260,10 @@ export default function Home() {
         setTimeline(timelineData);
         setGraphViewMode("dag");
       }
-    } catch (error) {
-      console.error(error);
+    } catch {
+      // Keep current view if workflow fetch fails
     }
-  };
+  }, []);
 
   const resolvedGraph = resolveWorkflowGraphView(
     graphViewMode,
@@ -279,457 +274,333 @@ export default function Home() {
   const { nodes, connections } = resolvedGraph;
 
   return (
-    <main className="min-h-screen bg-[#080808] text-zinc-100">
-      <div className="mx-auto flex w-full max-w-7xl flex-col gap-8 px-5 py-6 sm:px-8 lg:px-10">
-        <header className="flex flex-col gap-6 border-b border-zinc-800 pb-6 lg:flex-row lg:items-end lg:justify-between">
-          <div>
-            <div className="mb-3 flex items-center gap-3">
-              <div className="grid h-9 w-9 place-items-center rounded-lg border border-cyan-300/30 bg-cyan-300/10 text-sm font-bold text-cyan-200">
-                OX
+    <AppShell onSelectWorkflow={(id) => void handleSelectWorkflow(id)}>
+      <div ref={containerRef} className="flex flex-col gap-5">
+        <div data-animate="stagger">
+          <PageHeader
+            title="Orchestration Control Plane"
+            subtitle="Real-time workflow topology, DAG task state, and lifecycle event auditability."
+            breadcrumbs={[{ label: "OrynX" }, { label: "Workspace" }]}
+            actions={
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="outlined"
+                  onClick={() => void loadData()}
+                  startIcon={<RefreshCw className="h-3.5 w-3.5" />}
+                >
+                  Refresh
+                </Button>
+                <Button
+                  component={Link}
+                  href="/observability"
+                  variant="contained"
+                  startIcon={<Activity className="h-3.5 w-3.5" />}
+                >
+                  Observability
+                </Button>
               </div>
+            }
+          />
+        </div>
 
-              <span className="rounded-full border border-zinc-800 bg-zinc-900 px-3 py-1 text-xs font-medium uppercase tracking-wide text-zinc-400">
-                Live Control Plane
-              </span>
-            </div>
-
-            <h1 className="text-3xl font-semibold tracking-normal text-white sm:text-4xl">
-              ORYNX
-            </h1>
-
-            <p className="mt-2 max-w-2xl text-sm leading-6 text-zinc-400">
-              Distributed orchestration, workflow state, and execution activity
-              in one operational view.
-            </p>
+        {loadError && (
+          <div data-animate="stagger">
+            <ErrorState
+              title="Control plane data unavailable"
+              message={loadError}
+              onRetry={() => void loadData()}
+              compact
+            />
           </div>
+        )}
 
-          <nav aria-label="Primary navigation" className="flex items-center gap-3">
-            <Link
-              href="/observability"
-              className="rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-4 py-2 text-xs font-medium text-cyan-300 transition hover:bg-cyan-500/20"
-            >
-              Observability &amp; Traces
-            </Link>
-          </nav>
-        </header>
-
-        <section className="space-y-8">
-          <div>
-            <h2 className="text-lg font-semibold text-white">
-              Platform Metrics
-            </h2>
-
-            <p className="mt-1 text-sm text-zinc-500">
-              Workflow execution statistics
-            </p>
-
-            <div className="mt-4 grid grid-cols-1 gap-6 md:grid-cols-2 xl:grid-cols-4">
-              <MetricCard
-                title="Workflows"
+        {/* Cohesive Operational Metrics Strip */}
+        <section data-animate="stagger" aria-label="Operational summary">
+          {loading && !analytics ? (
+            <LoadingSkeleton rows={1} height={64} />
+          ) : (
+            <StatStrip>
+              <StatTile
+                label="Workflows"
                 value={analytics?.totalWorkflows ?? 0}
+                meta={`${analytics?.runningWorkflows ?? 0} active`}
               />
-
-              <MetricCard
-                title="Completed"
+              <StatTile
+                label="Completed"
                 value={analytics?.completedWorkflows ?? 0}
-                valueClassName="text-emerald-400"
+                tone="success"
               />
-
-              <MetricCard
-                title="Running"
-                value={analytics?.runningWorkflows ?? 0}
-                valueClassName="text-cyan-400"
-              />
-
-              <MetricCard
-                title="Avg Execution"
-                value={`${Math.floor((analytics?.averageExecutionTime ?? 0) / 1000)}s`}
-                valueClassName="text-orange-400"
-              />
-            </div>
-          </div>
-
-          <div>
-            <h2 className="text-lg font-semibold text-white">
-              Platform Health
-            </h2>
-
-            <p className="mt-1 text-sm text-zinc-500">
-              Operational telemetry and execution health
-            </p>
-
-            <div className="mt-4 grid grid-cols-1 gap-6 md:grid-cols-2 xl:grid-cols-4">
-              <MetricCard
-                title="Success Rate"
+              <StatTile
+                label="Success Rate"
                 value={`${(analytics?.workflowSuccessRate ?? 0).toFixed(1)}%`}
-                valueClassName="text-emerald-400"
+                tone="success"
+                meta={`${(analytics?.workflowFailureRate ?? 0).toFixed(1)}% fail`}
               />
-
-              <MetricCard
-                title="Failure Rate"
-                value={`${(analytics?.workflowFailureRate ?? 0).toFixed(1)}%`}
-                valueClassName="text-rose-400"
+              <StatTile
+                label="Avg Duration"
+                value={
+                  performanceSummary
+                    ? `${(performanceSummary.averageDuration / 1000).toFixed(2)}s`
+                    : `${Math.floor((analytics?.averageExecutionTime ?? 0) / 1000)}s`
+                }
+                tone="info"
               />
-
-              <MetricCard
-                title="Executed Tasks"
+              <StatTile
+                label="Executed Tasks"
                 value={analytics?.executedTaskCount ?? 0}
-                valueClassName="text-cyan-400"
               />
-
-              <MetricCard
-                title="Event Volume"
+              <StatTile
+                label="Event Volume"
                 value={analytics?.eventCount ?? 0}
-                valueClassName="text-orange-400"
+                meta={`${activityFeed.length} live`}
               />
-            </div>
-
-            <section className="space-y-4">
-              <div>
-                <h2 className="text-lg font-semibold text-white">
-                  Performance Intelligence
-                </h2>
-
-                <p className="mt-1 text-sm text-zinc-500">
-                  Runtime execution insights
-                </p>
-              </div>
-
-              <div className="grid grid-cols-1 gap-6 md:grid-cols-2 xl:grid-cols-4">
-                <MetricCard
-                  title="Fastest"
-                  value={
-                    performanceSummary
-                      ? `${(performanceSummary.fastestDuration / 1000).toFixed(
-                          2,
-                        )}s`
-                      : "-"
-                  }
-                  valueClassName="text-emerald-400"
-                />
-
-                <MetricCard
-                  title="Slowest"
-                  value={
-                    performanceSummary
-                      ? `${(performanceSummary.slowestDuration / 1000).toFixed(
-                          2,
-                        )}s`
-                      : "-"
-                  }
-                  valueClassName="text-rose-400"
-                />
-
-                <MetricCard
-                  title="Average"
-                  value={
-                    performanceSummary
-                      ? `${(performanceSummary.averageDuration / 1000).toFixed(
-                          2,
-                        )}s`
-                      : "-"
-                  }
-                  valueClassName="text-cyan-400"
-                />
-
-                <MetricCard
-                  title="Completed"
-                  value={performanceSummary?.completedWorkflowCount ?? 0}
-                  valueClassName="text-orange-400"
-                />
-              </div>
-              <div className="rounded-2xl border border-zinc-800 bg-zinc-900 p-6">
-                <h3 className="text-lg font-semibold">Performance Summary</h3>
-
-                <div className="mt-4 space-y-2 text-sm">
-                  <p>
-                    ⚡ Fastest:{" "}
-                    <span className="text-emerald-400">
-                      {performanceSummary?.fastestWorkflow ?? "-"}
-                    </span>
-                  </p>
-
-                  <p>
-                    🐢 Slowest:{" "}
-                    <span className="text-rose-400">
-                      {performanceSummary?.slowestWorkflow ?? "-"}
-                    </span>
-                  </p>
-                </div>
-              </div>
-            </section>
-          </div>
+            </StatStrip>
+          )}
         </section>
 
-        <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_360px]">
-          <section className="min-w-0">
-            <div className="mb-4 flex items-center justify-between gap-4">
-              <div>
-                <h2 className="text-lg font-semibold text-white">
-                  {resolvedGraph.mode === "dag"
-                    ? "Task DAG Graph"
-                    : "Orchestration Graph"}
-                </h2>
+        {/* Main Operational Split View */}
+        <div
+          data-animate="stagger"
+          className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1fr)_400px]"
+        >
+          {/* Topology / DAG Graph */}
+          <section className="min-w-0 space-y-3">
+            <SectionHeader
+              title={
+                resolvedGraph.mode === "dag"
+                  ? "Task DAG Topology"
+                  : "Orchestration Graph"
+              }
+              count={nodes.length}
+              subtitle={
+                resolvedGraph.mode === "dag"
+                  ? `${connections.length} dependencies · ${resolvedGraph.isDagStructure ? "DAG" : "Linear"}`
+                  : `${connections.length} workflow dependencies`
+              }
+              actions={
+                <div className="flex flex-wrap items-center gap-2">
+                  {workflows.length > 0 && (
+                    <select
+                      aria-label="Select workflow for DAG view"
+                      className="h-[30px] rounded-md border border-white/[0.09] bg-[#0F1116] px-2.5 text-xs text-zinc-200 focus:border-[#5E6AD2] focus:outline-none"
+                      value={selectedWorkflowId ?? ""}
+                      onChange={(e) => {
+                        const id = Number(e.target.value);
+                        if (!Number.isNaN(id)) {
+                          void handleSelectWorkflow(id);
+                        }
+                      }}
+                    >
+                      {workflows.map((wf) => (
+                        <option key={wf.id} value={wf.id}>
+                          #{wf.id} {wf.name}
+                        </option>
+                      ))}
+                    </select>
+                  )}
 
-                <p className="mt-1 text-sm text-zinc-500">
-                  {resolvedGraph.mode === "dag"
-                    ? `${nodes.length} tasks - ${connections.length} dependencies${resolvedGraph.isDagStructure ? " (DAG)" : " (Linear)"}`
-                    : `${nodes.length} workflows - ${connections.length} dependencies`}
-                </p>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                {workflows.length > 0 && (
-                  <select
-                    aria-label="Select workflow for DAG view"
-                    className="rounded-lg border border-zinc-800 bg-[#111111] px-2.5 py-1.5 text-xs text-zinc-200"
-                    value={selectedWorkflowId ?? ""}
-                    onChange={(e) => {
-                      const id = Number(e.target.value);
-                      if (!Number.isNaN(id)) {
-                        void handleSelectWorkflow(id);
-                      }
-                    }}
+                  <div
+                    role="group"
+                    aria-label="Graph view mode"
+                    className="inline-flex overflow-hidden rounded-md border border-white/[0.09] bg-[#0F1116] p-0.5 text-xs"
                   >
-                    {workflows.map((wf) => (
-                      <option key={wf.id} value={wf.id}>
-                        #{wf.id} {wf.name}
-                      </option>
-                    ))}
-                  </select>
-                )}
-
-                <div className="flex overflow-hidden rounded-lg border border-zinc-800 bg-[#111111] text-xs">
-                  <button
-                    type="button"
-                    onClick={() => setGraphViewMode("overview")}
-                    className={`px-3 py-1.5 transition ${
-                      graphViewMode === "overview"
-                        ? "bg-cyan-500/20 text-cyan-200"
-                        : "text-zinc-400 hover:text-zinc-200"
-                    }`}
-                  >
-                    Overview
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setGraphViewMode("dag")}
-                    disabled={workflowTasks.length === 0}
-                    className={`px-3 py-1.5 transition disabled:opacity-40 ${
-                      graphViewMode === "dag"
-                        ? "bg-cyan-500/20 text-cyan-200"
-                        : "text-zinc-400 hover:text-zinc-200"
-                    }`}
-                  >
-                    Task DAG
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => setGraphViewMode("overview")}
+                      className={`rounded px-2.5 py-1 text-xs font-medium transition-colors ${
+                        graphViewMode === "overview"
+                          ? "bg-[#1D212D] text-[#EDEDEF]"
+                          : "text-zinc-400 hover:text-zinc-200"
+                      }`}
+                    >
+                      Overview
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setGraphViewMode("dag")}
+                      disabled={workflowTasks.length === 0}
+                      className={`rounded px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-40 ${
+                        graphViewMode === "dag"
+                          ? "bg-[#1D212D] text-[#EDEDEF]"
+                          : "text-zinc-400 hover:text-zinc-200"
+                      }`}
+                    >
+                      Task DAG
+                    </button>
+                  </div>
                 </div>
-
-                <div className="hidden items-center gap-2 rounded-lg border border-zinc-800 bg-[#111111] px-3 py-2 text-xs text-zinc-400 sm:flex">
-                  <span className="h-2 w-2 rounded-full bg-cyan-300" />
-                  Streaming updates
-                </div>
-              </div>
-            </div>
-
-            <WorkflowGraph nodes={nodes} connections={connections} />
-          </section>
-
-          <aside className="min-w-0">
-            <WorkflowTimeline
-              key={selectedWorkflowId ?? "none"}
-              workflowId={selectedWorkflowId}
-              tasks={workflowTasks}
-              initialEvents={timeline}
-              token={
-                typeof window !== "undefined"
-                  ? (localStorage.getItem("orynx_token") ??
-                    localStorage.getItem("token") ??
-                    undefined)
-                  : undefined
               }
             />
 
-            <div className="mb-8">
-              <h2 className="mb-6 text-2xl font-semibold">
-                Performance Leaderboard
-              </h2>
+            {loading && workflows.length === 0 ? (
+              <LoadingSkeleton rows={6} height={74} />
+            ) : (
+              <WorkflowGraph nodes={nodes} connections={connections} />
+            )}
+          </section>
 
-              {performance.length === 0 ? (
-                <p className="text-zinc-500">No completed workflows yet</p>
-              ) : (
-                <div className="space-y-3">
-                  {performance.map((workflow, index) => (
-                    <div
-                      key={index}
-                      className="
-                      rounded-xl
-                      border
-                      border-zinc-800
-                      bg-zinc-900
-                      p-4
-          "
-                    >
-                      <div
-                        className="
-                        flex
-                        items-center
-                        justify-between
-                      "
-                      >
-                        <p
-                          className="
-                        text-sm
-                        font-medium
-                        text-zinc-200
-                      "
-                        >
-                          {workflow.workflowName}
-                        </p>
+          {/* Right Rail: Tabbed Inspector */}
+          <aside className="min-w-0">
+            <div className="overflow-hidden rounded-lg border border-white/[0.08] bg-[#0F1116]">
+              <Tabs
+                value={inspectorTab}
+                onChange={(_e, val: InspectorTab) => setInspectorTab(val)}
+                variant="scrollable"
+                scrollButtons="auto"
+                aria-label="Workspace inspector tabs"
+              >
+                <Tab value="timeline" label="Timeline" />
+                <Tab
+                  value="health"
+                  label={`Health (${workflowHealth.length})`}
+                />
+                <Tab
+                  value="performance"
+                  label={`Latency (${performance.length})`}
+                />
+                <Tab
+                  value="activity"
+                  label={`Activity (${activityFeed.length})`}
+                />
+              </Tabs>
 
-                        <span
-                          className="
-                        text-cyan-400
-                        font-semibold
-              "
-                        >
-                          {(workflow.durationMs / 1000).toFixed(2)}s
-                        </span>
+              <div className="p-3">
+                {inspectorTab === "timeline" && (
+                  <WorkflowTimeline
+                    key={selectedWorkflowId ?? "none"}
+                    workflowId={selectedWorkflowId}
+                    tasks={workflowTasks}
+                    initialEvents={timeline}
+                    token={authToken}
+                  />
+                )}
+
+                {inspectorTab === "health" && (
+                  <div className="space-y-2">
+                    {workflowHealth.length === 0 ? (
+                      <EmptyState
+                        compact
+                        title="No health records"
+                        description="Workflow health classifications appear once executions run."
+                      />
+                    ) : (
+                      <div className="max-h-[460px] space-y-2 overflow-y-auto">
+                        {workflowHealth.map((wf, index) => (
+                          <div
+                            key={`${wf.workflowName}-${index}`}
+                            className="rounded-md border border-white/[0.07] bg-[#090A0D] p-3"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <p className="truncate text-xs font-medium text-[#EDEDEF]">
+                                {wf.workflowName}
+                              </p>
+                              <StatusBadge status={wf.health} />
+                            </div>
+                            <p className="mt-1.5 text-[11px] text-zinc-500">
+                              {wf.reason}
+                            </p>
+                            <p className="mt-1 font-mono text-[11px] tabular-nums text-cyan-400">
+                              {(wf.durationMs / 1000).toFixed(2)}s
+                            </p>
+                          </div>
+                        ))}
                       </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            <div className="mb-8">
-              <h2 className="mb-6 text-2xl font-semibold">Workflow Health</h2>
-
-              <div className="max-h-[260px] space-y-3 overflow-y-auto">
-                {workflowHealth.map((workflow, index) => (
-                  <div
-                    key={index}
-                    className="
-            rounded-xl
-            border
-            border-zinc-800
-            bg-zinc-900
-            p-4
-          "
-                  >
-                    <div
-                      className="
-              flex
-              items-center
-              justify-between
-            "
-                    >
-                      <p
-                        className="
-                truncate
-                text-sm
-                font-medium
-                text-zinc-100
-              "
-                      >
-                        {workflow.workflowName}
-                      </p>
-
-                      <span
-                        className={`
-                text-xs
-                font-bold
-                ${getHealthColor(workflow.health)}
-              `}
-                      >
-                        {workflow.health}
-                      </span>
-                    </div>
-
-                    <p
-                      className="
-              mt-2
-              text-xs
-              text-zinc-500
-            "
-                    >
-                      {workflow.reason}
-                    </p>
-
-                    <p
-                      className="
-              mt-2
-              text-xs
-              text-cyan-400
-            "
-                    >
-                      {(workflow.durationMs / 1000).toFixed(2)} s
-                    </p>
+                    )}
                   </div>
-                ))}
-              </div>
-            </div>
+                )}
 
-            <div className="mb-4 flex items-center justify-between">
-              <div>
-                <h2 className="text-lg font-semibold text-white">
-                  Live Activity
-                </h2>
-                <p className="mt-1 text-sm text-zinc-500">
-                  Recent workflow events
-                </p>
-              </div>
-
-              <span className="rounded-full border border-zinc-800 bg-[#111111] px-3 py-1 text-xs text-zinc-400">
-                {activityFeed.length}
-              </span>
-            </div>
-
-            <div className="h-[420px] overflow-hidden rounded-lg border border-zinc-800 bg-[#101010]">
-              {activityFeed.length === 0 ? (
-                <div className="flex h-full items-center justify-center px-8 text-center">
-                  <div>
-                    <div className="mx-auto mb-4 h-2 w-20 rounded-full bg-zinc-800" />
-
-                    <p className="font-medium text-zinc-200">
-                      Waiting for events
-                    </p>
-
-                    <p className="mt-2 text-sm leading-6 text-zinc-500">
-                      Workflow status updates will stream into this panel.
-                    </p>
-                  </div>
-                </div>
-              ) : (
-                <div className="max-h-full space-y-3 overflow-y-auto p-4">
-                  {activityFeed.map((event, index) => (
-                    <div
-                      key={index}
-                      className="rounded-lg border border-zinc-800 bg-[#151515] p-4 transition hover:border-zinc-700"
-                    >
-                      <div className="flex items-start justify-between gap-3">
-                        <p className="min-w-0 truncate text-sm font-medium text-zinc-100">
-                          {event.workflowName}
-                        </p>
-
-                        <span
-                          className={`shrink-0 text-xs font-semibold uppercase tracking-wide ${getStatusTone(event.status)}`}
-                        >
-                          {event.status}
-                        </span>
+                {inspectorTab === "performance" && (
+                  <div className="space-y-3">
+                    {performanceSummary && (
+                      <div className="grid grid-cols-2 gap-2 rounded-md border border-white/[0.07] bg-[#090A0D] p-3 text-xs">
+                        <div>
+                          <p className="text-[11px] text-zinc-500">Fastest</p>
+                          <p className="mt-0.5 truncate font-medium text-emerald-400">
+                            {performanceSummary.fastestWorkflow ?? "-"}
+                          </p>
+                          <p className="font-mono text-[11px] tabular-nums text-zinc-400">
+                            {(performanceSummary.fastestDuration / 1000).toFixed(
+                              2,
+                            )}
+                            s
+                          </p>
+                        </div>
+                        <div>
+                          <p className="text-[11px] text-zinc-500">Slowest</p>
+                          <p className="mt-0.5 truncate font-medium text-rose-400">
+                            {performanceSummary.slowestWorkflow ?? "-"}
+                          </p>
+                          <p className="font-mono text-[11px] tabular-nums text-zinc-400">
+                            {(performanceSummary.slowestDuration / 1000).toFixed(
+                              2,
+                            )}
+                            s
+                          </p>
+                        </div>
                       </div>
+                    )}
 
-                      <p className="mt-3 text-xs text-zinc-500">
-                        Workflow #{event.workflowId}
-                      </p>
-                    </div>
-                  ))}
-                </div>
-              )}
+                    {performance.length === 0 ? (
+                      <EmptyState
+                        compact
+                        title="No completed runs"
+                        description="Duration benchmarks populate after workflows finish."
+                      />
+                    ) : (
+                      <div className="max-h-[380px] divide-y divide-white/[0.06] overflow-y-auto rounded-md border border-white/[0.07] bg-[#090A0D]">
+                        {performance.map((wf, index) => (
+                          <div
+                            key={`${wf.workflowName}-${index}`}
+                            className="flex items-center justify-between gap-2 px-3 py-2 text-xs"
+                          >
+                            <span className="truncate text-zinc-200">
+                              {wf.workflowName}
+                            </span>
+                            <span className="shrink-0 font-mono text-[11px] font-medium tabular-nums text-cyan-400">
+                              {(wf.durationMs / 1000).toFixed(2)}s
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {inspectorTab === "activity" && (
+                  <div className="space-y-2">
+                    {activityFeed.length === 0 ? (
+                      <EmptyState
+                        compact
+                        title="Waiting for live events"
+                        description="Real-time WebSocket workflow updates will stream here."
+                      />
+                    ) : (
+                      <div className="max-h-[460px] space-y-2 overflow-y-auto">
+                        {activityFeed.map((event, index) => (
+                          <div
+                            key={`${event.workflowId}-${index}`}
+                            className="rounded-md border border-white/[0.07] bg-[#090A0D] p-3"
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <p className="min-w-0 truncate text-xs font-medium text-[#EDEDEF]">
+                                {event.workflowName}
+                              </p>
+                              <StatusBadge status={event.status} />
+                            </div>
+                            <p className="mt-1.5 font-mono text-[11px] text-zinc-500">
+                              Workflow #{event.workflowId}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
           </aside>
         </div>
       </div>
-    </main>
+    </AppShell>
   );
 }
