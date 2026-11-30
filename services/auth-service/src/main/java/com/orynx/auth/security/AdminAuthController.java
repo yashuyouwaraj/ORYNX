@@ -1,5 +1,6 @@
 package com.orynx.auth.security;
 
+import com.orynx.auth.auth.AuthSigningKeyManager;
 import com.orynx.auth.common.response.ApiResponse;
 import com.orynx.auth.user.User;
 import com.orynx.auth.user.UserRepository;
@@ -46,6 +47,9 @@ public class AdminAuthController {
     @Autowired(required = false)
     private AuthSecurityMetrics metrics;
 
+    @Autowired(required = false)
+    private AuthSigningKeyManager signingKeyManager;
+
     @PostMapping("/users/{userId}/role")
     @PreAuthorize("hasRole('ADMIN')")
     @Transactional
@@ -81,9 +85,11 @@ public class AdminAuthController {
                 ? "admin:" + authentication.getName()
                 : "admin:unknown";
 
+        Instant validAfter = Instant.now();
         target.setRole(normalizedRole);
-        target.setTokensValidAfter(Instant.now());
+        target.setTokensValidAfter(validAfter);
         userRepository.saveAndFlush(target);
+        tokenRevocationService.publishUserValidAfterToRedis(target.getId(), validAfter);
 
         AuthRoleAudit audit = roleAuditRepository.saveAndFlush(AuthRoleAudit.builder()
                 .targetUserId(target.getId())
@@ -141,6 +147,73 @@ public class AdminAuthController {
                 .message("Role audit history retrieved")
                 .data(roleAuditRepository.findByTargetUserIdOrderByCreatedAtAsc(userId))
                 .build();
+    }
+
+    @GetMapping("/keys")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ApiResponse<Map<String, Object>> getSigningKeyMetadata() {
+        if (signingKeyManager == null) {
+            throw new AuthSecurityExceptions.AuthInfrastructureUnavailableException("Signing key manager unavailable", null);
+        }
+        return ApiResponse.<Map<String, Object>>builder()
+                .success(true)
+                .message("Signing key metadata retrieved")
+                .data(signingKeyManager.getKeyMetadata())
+                .build();
+    }
+
+    @PostMapping("/keys/rotate")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ApiResponse<Map<String, Object>> rotateSigningKey(
+            @RequestBody(required = false) KeyRotateRequest request,
+            Authentication authentication
+    ) {
+        if (signingKeyManager == null) {
+            throw new AuthSecurityExceptions.AuthInfrastructureUnavailableException("Signing key manager unavailable", null);
+        }
+        String requestedKid = request != null ? request.getKid() : null;
+        String newKid = signingKeyManager.rotateSigningKey(requestedKid);
+        String actor = authentication != null && authentication.getName() != null
+                ? "admin:" + authentication.getName()
+                : "admin:unknown";
+        log.info("ADMIN rotated RS256 signing key to kid={} by actor={}", newKid, actor);
+        return ApiResponse.<Map<String, Object>>builder()
+                .success(true)
+                .message("Signing key rotated")
+                .data(signingKeyManager.getKeyMetadata())
+                .build();
+    }
+
+    @PostMapping("/keys/{kid}/retire")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ApiResponse<Map<String, Object>> retireVerificationKey(
+            @PathVariable("kid") String kid,
+            @RequestParam(name = "emergency", defaultValue = "false") boolean emergency,
+            Authentication authentication
+    ) {
+        if (signingKeyManager == null) {
+            throw new AuthSecurityExceptions.AuthInfrastructureUnavailableException("Signing key manager unavailable", null);
+        }
+        String replacementKid = signingKeyManager.retireVerificationKey(kid, emergency);
+        String actor = authentication != null && authentication.getName() != null
+                ? "admin:" + authentication.getName()
+                : "admin:unknown";
+        log.warn("ADMIN retired RS256 key kid={} (emergency={}, replacementKid={}) by actor={}",
+                kid, emergency, replacementKid, actor);
+        return ApiResponse.<Map<String, Object>>builder()
+                .success(true)
+                .message("Verification key retired")
+                .data(signingKeyManager.getKeyMetadata())
+                .build();
+    }
+
+    @Getter
+    @Setter
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class KeyRotateRequest {
+        @Size(max = 64, message = "Key id must not exceed 64 characters")
+        private String kid;
     }
 
     @Getter
