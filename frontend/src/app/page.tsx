@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import WorkflowGraph from "@/components/WorkflowGraph";
+import WorkflowTimeline from "@/components/WorkflowTimeline";
 import {
   getAnalytics,
   getPerformance,
@@ -41,19 +42,6 @@ const getStatusTone = (status?: string) => {
     default:
       return "text-amber-300";
   }
-};
-
-const formatTimelineTime = (timestamp?: number) => {
-  if (!timestamp) {
-    return "No timestamp";
-  }
-
-  return new Intl.DateTimeFormat("en-US", {
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    timeZone: "UTC",
-  }).format(new Date(timestamp));
 };
 
 interface MetricCardProps {
@@ -538,26 +526,18 @@ export default function Home() {
           </section>
 
           <aside className="min-w-0">
-            <div className="mb-8">
-              <h2 className="mb-6 text-2xl font-semibold">
-                Execution Timeline
-              </h2>
-
-              <div className="max-h-[420px] overflow-y-auto space-y-4">
-                {timeline.map((event, index) => (
-                  <div
-                    key={index}
-                    className="rounded-xl border border-zinc-800 bg-zinc-900 p-4"
-                  >
-                    <p className="text-cyan-400">{event.taskName}</p>
-                    <p className="mt-1 text-sm text-zinc-400">{event.status}</p>
-                    <p className="mt-2 text-xs text-zinc-500">
-                      {formatTimelineTime(event.timestamp)}
-                    </p>
-                  </div>
-                ))}
-              </div>
-            </div>
+            <WorkflowTimeline
+              workflowId={selectedWorkflowId}
+              tasks={workflowTasks}
+              initialEvents={timeline}
+              token={
+                typeof window !== "undefined"
+                  ? (localStorage.getItem("orynx_token") ??
+                    localStorage.getItem("token") ??
+                    undefined)
+                  : undefined
+              }
+            />
 
             <div className="mb-8">
               <h2 className="mb-6 text-2xl font-semibold">

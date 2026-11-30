@@ -1,5 +1,9 @@
 import type { Workflow } from "@/types/workflow";
 import type { WorkflowTaskNode } from "@/types/graph";
+import type {
+  TimelineCursorPage,
+  TimelineQueryFilters,
+} from "@/types/timeline";
 import {
   createSafeApiErrorContext,
   generateTraceContext,
@@ -174,6 +178,29 @@ export const getTimeline = async (
 ) => {
   const pageData = await getTimelinePage(workflowId, token, page, size);
   return pageData.content;
+};
+
+export const getTimelineEvents = async (
+  workflowId: number,
+  filters: TimelineQueryFilters = {},
+  token?: string
+): Promise<TimelineCursorPage> => {
+  const params = new URLSearchParams();
+  if (filters.taskId !== undefined) params.set("taskId", String(filters.taskId));
+  if (filters.executionId !== undefined) params.set("executionId", String(filters.executionId));
+  if (filters.eventType) params.set("eventType", filters.eventType);
+  if (filters.category) params.set("category", filters.category);
+  if (filters.outcome) params.set("outcome", filters.outcome);
+  if (filters.cursorTs !== undefined) params.set("cursorTs", String(filters.cursorTs));
+  if (filters.cursorId !== undefined) params.set("cursorId", String(filters.cursorId));
+  params.set("size", String(filters.size ?? DEFAULT_PAGE_SIZE));
+
+  const response = await fetchWithCorrelation(
+    `${API_BASE_URL}/api/v1/timeline/${workflowId}/events?${params.toString()}`,
+    token,
+    "Failed to fetch workflow timeline events",
+  );
+  return response.json();
 };
 
 export const getPerformance = async (token?: string) => {
