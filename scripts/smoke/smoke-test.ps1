@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     OrynX Live Multi-Container Smoke Test Framework (Step 37 — Hardened).
 .DESCRIPTION
@@ -55,7 +55,13 @@ $headers = @{ Authorization = "Bearer $token" }
 Invoke-RestMethod -Uri "$GatewayUrl/api/v1/users/profile" -Headers $headers | Out-Null
 Write-Output "[PASS] Authenticated /api/v1/users/profile succeeded"
 
-$wfPayload = @{ name = "smoke-wf-$ts"; description = "Step 37 smoke test" } | ConvertTo-Json
+$wfPayload = @{
+    name  = "smoke-wf-$ts"
+    goal  = "Step 37 smoke test"
+    tasks = @(
+        @{ taskKey = "smoke-step"; name = "Smoke Step" }
+    )
+} | ConvertTo-Json -Depth 4
 Invoke-RestMethod -Uri "$GatewayUrl/api/v1/workflows" -Method Post -Headers $headers -ContentType "application/json" -Body $wfPayload | Out-Null
 Invoke-RestMethod -Uri "$GatewayUrl/api/v1/workflows" -Headers $headers | Out-Null
 Write-Output "[PASS] Workflow create and list succeeded via Gateway -> Orchestrator"
