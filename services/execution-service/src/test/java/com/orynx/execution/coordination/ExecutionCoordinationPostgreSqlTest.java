@@ -6,6 +6,9 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.sql.Timestamp;
 import java.time.Instant;
@@ -17,12 +20,19 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Real PostgreSQL Distributed Execution Coordination Integration Tests (Phase A, Step 15.1 Review).
+ * Real PostgreSQL Distributed Execution Coordination Integration Tests.
  * Validates distributed row locking, fencing tokens/generations, lease heartbeat ownership checks,
- * stale worker rejection, and checkpoint storage on PostgreSQL 17 at localhost:5439.
+ * stale worker rejection, and checkpoint storage on an isolated PostgreSQL 17 Testcontainers instance.
  */
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
+@Testcontainers(disabledWithoutDocker = true)
 public class ExecutionCoordinationPostgreSqlTest {
+
+    @Container
+    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:17")
+            .withDatabaseName("orynx_exec_coord_test")
+            .withUsername("testuser")
+            .withPassword("testpass");
 
     static {
         TimeZone.setDefault(TimeZone.getTimeZone("UTC"));
@@ -38,9 +48,9 @@ public class ExecutionCoordinationPostgreSqlTest {
     static void setUpAll() {
         dataSource = new DriverManagerDataSource();
         dataSource.setDriverClassName("org.postgresql.Driver");
-        dataSource.setUrl("jdbc:postgresql://localhost:5439/orynx_test?options=-c%20timezone=UTC");
-        dataSource.setUsername("testuser");
-        dataSource.setPassword("testpass");
+        dataSource.setUrl(POSTGRES.getJdbcUrl());
+        dataSource.setUsername(POSTGRES.getUsername());
+        dataSource.setPassword(POSTGRES.getPassword());
 
         jdbcTemplate = new JdbcTemplate(dataSource);
         transactionManager = new DataSourceTransactionManager(dataSource);

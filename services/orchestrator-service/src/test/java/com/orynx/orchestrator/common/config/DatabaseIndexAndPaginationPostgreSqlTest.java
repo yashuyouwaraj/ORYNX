@@ -6,9 +6,13 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.util.List;
 import java.util.Set;
+import java.util.TimeZone;
 import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -24,7 +28,18 @@ import static org.mockito.Mockito.when;
  * workflow indexes, fail-fast error handling, and planner index selection.
  */
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
+@Testcontainers(disabledWithoutDocker = true)
 class DatabaseIndexAndPaginationPostgreSqlTest {
+
+    static {
+        TimeZone.setDefault(TimeZone.getTimeZone("UTC"));
+    }
+
+    @Container
+    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:17")
+            .withDatabaseName("orynx_orch_idx_test")
+            .withUsername("testuser")
+            .withPassword("testpass");
 
     private static JdbcTemplate jdbcTemplate;
     private static TransactionTemplate transactionTemplate;
@@ -33,12 +48,9 @@ class DatabaseIndexAndPaginationPostgreSqlTest {
     static void setUpAll() {
         DriverManagerDataSource dataSource = new DriverManagerDataSource();
         dataSource.setDriverClassName("org.postgresql.Driver");
-        dataSource.setUrl(System.getenv().getOrDefault(
-                "SPRING_DATASOURCE_URL",
-                "jdbc:postgresql://localhost:5439/orynx_test"
-        ));
-        dataSource.setUsername(System.getenv().getOrDefault("SPRING_DATASOURCE_USERNAME", "testuser"));
-        dataSource.setPassword(System.getenv().getOrDefault("SPRING_DATASOURCE_PASSWORD", "testpass"));
+        dataSource.setUrl(POSTGRES.getJdbcUrl());
+        dataSource.setUsername(POSTGRES.getUsername());
+        dataSource.setPassword(POSTGRES.getPassword());
 
         jdbcTemplate = new JdbcTemplate(dataSource);
         transactionTemplate = new TransactionTemplate(new DataSourceTransactionManager(dataSource));

@@ -5,6 +5,9 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.sql.SQLException;
 import java.util.List;
@@ -16,11 +19,18 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
- * Real PostgreSQL Integration Tests for WorkflowStatusConstraintMigration (Phase A, Step 9).
- * Tests against real PostgreSQL 17 test instance at localhost:5439.
+ * Real PostgreSQL Integration Tests for WorkflowStatusConstraintMigration.
+ * Tests against an isolated PostgreSQL 17 Testcontainers instance.
  */
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
+@Testcontainers(disabledWithoutDocker = true)
 public class WorkflowStatusConstraintMigrationPostgreSqlTest {
+
+    @Container
+    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:17")
+            .withDatabaseName("orynx_wf_status_test")
+            .withUsername("testuser")
+            .withPassword("testpass");
 
     static {
         TimeZone.setDefault(TimeZone.getTimeZone("UTC"));
@@ -36,9 +46,9 @@ public class WorkflowStatusConstraintMigrationPostgreSqlTest {
         System.setProperty("user.timezone", "UTC");
         DriverManagerDataSource dataSource = new DriverManagerDataSource();
         dataSource.setDriverClassName("org.postgresql.Driver");
-        dataSource.setUrl("jdbc:postgresql://localhost:5439/orynx_test?options=-c%20timezone=UTC");
-        dataSource.setUsername("testuser");
-        dataSource.setPassword("testpass");
+        dataSource.setUrl(POSTGRES.getJdbcUrl());
+        dataSource.setUsername(POSTGRES.getUsername());
+        dataSource.setPassword(POSTGRES.getPassword());
 
         jdbcTemplate = new JdbcTemplate(dataSource);
         transactionManager = new DataSourceTransactionManager(dataSource);
