@@ -5,14 +5,20 @@ import com.orynx.auth.user.UserRepository;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataAccessException;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.sql.Timestamp;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
+import java.util.HexFormat;
 import java.util.Locale;
 import java.util.Optional;
 
@@ -33,6 +39,20 @@ public class TokenRevocationService {
     private final AuthSecurityMetrics metrics;
     private final Clock clock;
     private final JdbcTemplate jdbcTemplate;
+    private StringRedisTemplate redisTemplate;
+    private AuthSecurityProperties securityProperties = new AuthSecurityProperties();
+
+    @Autowired(required = false)
+    public void setRedisTemplate(StringRedisTemplate redisTemplate) {
+        this.redisTemplate = redisTemplate;
+    }
+
+    @Autowired(required = false)
+    public void setSecurityProperties(AuthSecurityProperties securityProperties) {
+        if (securityProperties != null) {
+            this.securityProperties = securityProperties;
+        }
+    }
 
     @Autowired
     public TokenRevocationService(
@@ -105,6 +125,7 @@ public class TokenRevocationService {
         if (metrics != null) {
             metrics.recordTokenRevoked("single");
         }
+        publishJtiRevocationToRedis(trimmedJti, now, safeExpiry);
         log.info("Revoked single JWT for userId={} (reason={})", userId, finalReason);
     }
 
@@ -118,8 +139,74 @@ public class TokenRevocationService {
         if (metrics != null) {
             metrics.recordTokenRevoked("user_all");
         }
+        publishUserValidAfterToRedis(targetUserId, now);
         log.info("Revoked all prior JWTs for userId={} by actor={} (reason={})", targetUserId, initiatedBy, reason);
         return now;
+    }
+
+    public void publishUserValidAfterToRedis(Long userId, Instant validAfter) {
+        if (userId == null || validAfter == null || !isRedisRevocationActive()) {
+            return;
+        }
+        AuthSecurityProperties.Revocation revCfg = securityProperties.getRevocation();
+        long ttlSeconds = Math.max(60L, revCfg.getUserValidAfterTtlSeconds());
+        String key = revCfg.getRedisKeyPrefix() + "user:" + userId + ":valid_after";
+        try {
+            redisTemplate.opsForValue().set(
+                    key,
+                    Long.toString(validAfter.toEpochMilli()),
+                    Duration.ofSeconds(ttlSeconds)
+            );
+            if (metrics != null) {
+                metrics.recordRevocationRedisOperation("write_ok");
+            }
+        } catch (RuntimeException ex) {
+            handleRedisRevocationWriteFailure(ex);
+        }
+    }
+
+    private void publishJtiRevocationToRedis(String jti, Instant now, Instant expiresAt) {
+        if (!isRedisRevocationActive()) {
+            return;
+        }
+        AuthSecurityProperties.Revocation revCfg = securityProperties.getRevocation();
+        long ttlSeconds = Math.max(1L, Duration.between(now, expiresAt).getSeconds());
+        String key = revCfg.getRedisKeyPrefix() + "jti:" + sha256Hex(jti);
+        try {
+            redisTemplate.opsForValue().set(key, "1", Duration.ofSeconds(ttlSeconds));
+            if (metrics != null) {
+                metrics.recordRevocationRedisOperation("write_ok");
+            }
+        } catch (RuntimeException ex) {
+            handleRedisRevocationWriteFailure(ex);
+        }
+    }
+
+    private boolean isRedisRevocationActive() {
+        return redisTemplate != null && securityProperties != null && securityProperties.getRevocation().isRedisEnabled();
+    }
+
+    private void handleRedisRevocationWriteFailure(RuntimeException ex) {
+        if (metrics != null) {
+            metrics.recordRevocationRedisOperation("write_error");
+            metrics.recordSecurityInfraError("redis_revocation");
+        }
+        log.error("Failed to propagate JWT revocation to Redis: {}", ex.getMessage());
+        if (securityProperties.getRevocation().isRedisFailClosed()) {
+            throw new AuthSecurityExceptions.AuthInfrastructureUnavailableException(
+                    "Distributed token revocation temporarily unavailable", ex
+            );
+        }
+    }
+
+    public static String sha256Hex(String value) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] digest = md.digest(value.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(digest);
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("SHA-256 unavailable", ex);
+        }
     }
 
     @Transactional(readOnly = true)

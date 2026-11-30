@@ -23,7 +23,9 @@ class SecurityConfigurationPropertiesTest {
         assertThat(properties.getProperty("spring.datasource.password"))
                 .isEqualTo("${SPRING_DATASOURCE_PASSWORD}");
         assertThat(properties.getProperty("jwt.secret"))
-                .isEqualTo("${JWT_SECRET}");
+                .isEqualTo("${JWT_SECRET:}");
+        assertThat(properties.getProperty("orynx.auth.jwt.private-key-pem"))
+                .isEqualTo("${ORYNX_AUTH_JWT_PRIVATE_KEY_PEM:}");
         assertThat(properties.getProperty("jwt.expiration"))
                 .isEqualTo("${JWT_EXPIRATION:3600000}");
     }

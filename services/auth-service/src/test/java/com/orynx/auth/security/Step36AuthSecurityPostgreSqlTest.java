@@ -73,7 +73,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "orynx.auth.abuse.enabled=true",
         "orynx.auth.abuse.max-failed-attempts=3",
         "orynx.auth.abuse.base-lockout-seconds=30",
-        "orynx.auth.abuse.max-lockout-seconds=120"
+        "orynx.auth.abuse.max-lockout-seconds=120",
+        "orynx.auth.jwt.ephemeral-dev-key-enabled=true",
+        "orynx.auth.revocation.redis-enabled=false"
 })
 @AutoConfigureMockMvc
 @Testcontainers(disabledWithoutDocker = true)
@@ -117,6 +119,9 @@ class Step36AuthSecurityPostgreSqlTest {
 
     @Autowired
     private MockMvc mockMvc;
+
+    @Autowired
+    private com.orynx.auth.auth.AuthSigningKeyManager signingKeyManager;
 
     @Autowired
     private UserRepository userRepository;
@@ -435,13 +440,16 @@ class Step36AuthSecurityPostgreSqlTest {
                 .andExpect(status().isUnauthorized());
 
         // S36-AUD-03: Token without userId claim MUST still enforce tokens_valid_after revocation via email
+        var activeKey = signingKeyManager.getActiveSigningKey();
         String noUserIdToken = Jwts.builder()
+                .setHeaderParam("kid", activeKey.kid())
+                .setId(java.util.UUID.randomUUID().toString())
                 .setSubject("dave@orynx.local")
                 .setIssuer("orynx-auth")
                 .setAudience("orynx-platform")
                 .setIssuedAt(new Date(System.currentTimeMillis() - 5_000L))
                 .setExpiration(new Date(System.currentTimeMillis() + 60_000L))
-                .signWith(Keys.hmacShaKeyFor(SECRET.getBytes(StandardCharsets.UTF_8)), SignatureAlgorithm.HS256)
+                .signWith(activeKey.privateKey(), SignatureAlgorithm.RS256)
                 .compact();
         mockMvc.perform(get("/api/v1/users/profile").header(HttpHeaders.AUTHORIZATION, "Bearer " + noUserIdToken))
                 .andExpect(status().isOk());

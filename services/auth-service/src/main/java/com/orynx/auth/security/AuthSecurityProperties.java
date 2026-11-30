@@ -17,6 +17,7 @@ public class AuthSecurityProperties {
     private Abuse abuse = new Abuse();
     private Password password = new Password();
     private Jwt jwt = new Jwt();
+    private Revocation revocation = new Revocation();
 
     @Getter
     @Setter
@@ -49,7 +50,25 @@ public class AuthSecurityProperties {
     public static class Jwt {
         private String issuer = "orynx-auth";
         private String audience = "orynx-platform";
-        private boolean requireIssuerAudience = false;
+        private boolean requireIssuerAudience = true;
         private long clockSkewSeconds = 0L;
+        private String activeKeyId = "orynx-key-1";
+        private String privateKeyPem = "";
+        private String privateKeyPath = "";
+        private String publicKeyPem = "";
+        private String publicKeyPath = "";
+        private java.util.Map<String, String> additionalPublicKeys = new java.util.LinkedHashMap<>();
+        private boolean ephemeralDevKeyEnabled = false;
+        private long jwksCacheMaxAgeSeconds = 300L;
+        private boolean legacyHs256Enabled = false;
+    }
+
+    @Getter
+    @Setter
+    public static class Revocation {
+        private boolean redisEnabled = true;
+        private boolean redisFailClosed = true;
+        private String redisKeyPrefix = "orynx:auth:revoked:";
+        private long userValidAfterTtlSeconds = 3660L;
     }
 }

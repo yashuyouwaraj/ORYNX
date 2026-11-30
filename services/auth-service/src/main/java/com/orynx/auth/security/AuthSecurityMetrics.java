@@ -79,12 +79,50 @@ public class AuthSecurityMetrics {
 
     public void recordSecurityInfraError(String component) {
         String safe = switch (component == null ? "" : component.trim().toLowerCase()) {
-            case "abuse_protection", "revocation" -> component.trim().toLowerCase();
+            case "abuse_protection", "revocation", "redis_revocation" -> component.trim().toLowerCase();
             default -> "other";
         };
         Counter.builder("orynx.auth.security.infra.errors")
                 .tag("component", safe)
                 .description("Total fail-closed security infrastructure errors")
+                .register(registry)
+                .increment();
+    }
+
+    public void recordKeyRotation(String outcome) {
+        String safe = switch (outcome == null ? "" : outcome.trim().toLowerCase()) {
+            case "rotated", "retired", "emergency_retired" -> outcome.trim().toLowerCase();
+            default -> "other";
+        };
+        Counter.builder("orynx.auth.key.rotations")
+                .tag("outcome", safe)
+                .description("Total signing key rotation and retirement events")
+                .register(registry)
+                .increment();
+    }
+
+    public void recordJwtValidationFailure(String reason) {
+        String safe = switch (reason == null ? "" : reason.trim().toLowerCase()) {
+            case "invalid_signature", "invalid_issuer", "invalid_audience", "expired",
+                 "unknown_kid", "unsupported_alg", "missing_claims", "malformed", "revoked" -> reason.trim().toLowerCase();
+            default -> "other";
+        };
+        Counter.builder("orynx.jwt.validation.failures")
+                .tag("service", "auth-service")
+                .tag("reason", safe)
+                .description("Total JWT validation failures by bounded reason")
+                .register(registry)
+                .increment();
+    }
+
+    public void recordRevocationRedisOperation(String outcome) {
+        String safe = switch (outcome == null ? "" : outcome.trim().toLowerCase()) {
+            case "write_ok", "write_error", "read_ok", "read_error" -> outcome.trim().toLowerCase();
+            default -> "other";
+        };
+        Counter.builder("orynx.auth.revocation.redis.operations")
+                .tag("outcome", safe)
+                .description("Total Redis revocation operations by outcome")
                 .register(registry)
                 .increment();
     }
