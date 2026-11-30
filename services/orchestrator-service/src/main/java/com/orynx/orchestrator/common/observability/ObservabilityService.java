@@ -14,6 +14,7 @@ import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -121,8 +122,17 @@ public class ObservabilityService {
 
         long startNanos = System.nanoTime();
         try {
-            List<ExecutionEvent> events = executionEventRepository
-                    .findByTraceIdAndUserIdOrderByTimestampAscIdAsc(traceId, userId);
+            final int maxCorrelatedEvents = 500;
+            List<ExecutionEvent> rawEvents = executionEventRepository
+                    .findByTraceIdAndUserIdOrderByTimestampAscIdAsc(
+                            traceId,
+                            userId,
+                            PageRequest.of(0, maxCorrelatedEvents + 1)
+                    );
+            boolean truncated = rawEvents.size() > maxCorrelatedEvents;
+            List<ExecutionEvent> events = truncated
+                    ? rawEvents.subList(0, maxCorrelatedEvents)
+                    : rawEvents;
 
             List<ExecutionTimelineResponse> mapped = events.stream()
                     .map(ExecutionTimelineService::toResponse)
@@ -167,6 +177,7 @@ public class ObservabilityService {
                     .taskIds(taskIds)
                     .servicesInvolved(servicesInvolved)
                     .eventCount(mapped.size())
+                    .truncated(truncated)
                     .errorCount(errorCount)
                     .startTimestamp(startTs)
                     .endTimestamp(endTs)

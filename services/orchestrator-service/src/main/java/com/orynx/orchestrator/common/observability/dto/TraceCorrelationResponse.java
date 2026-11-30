@@ -15,6 +15,7 @@ public class TraceCorrelationResponse {
     private final List<Long> taskIds;
     private final List<String> servicesInvolved;
     private final int eventCount;
+    private final boolean truncated;
     private final int errorCount;
     private final Long startTimestamp;
     private final Long endTimestamp;

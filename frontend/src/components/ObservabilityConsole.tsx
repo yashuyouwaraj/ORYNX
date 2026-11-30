@@ -400,6 +400,16 @@ export default function ObservabilityConsole() {
                 </span>
               </div>
 
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-500">
+                <span>
+                  Showing durable workflow lifecycle audit events correlated
+                  with this trace ID.
+                  {traceResult.truncated
+                    ? " (Showing first 500 events.)"
+                    : ""}
+                </span>
+              </div>
+
               {traceResult.correlatedEvents.length === 0 ? (
                 <div className="rounded-lg border border-zinc-800 bg-zinc-950/60 p-4 text-xs text-zinc-400">
                   No workflow lifecycle events owned by your account match this

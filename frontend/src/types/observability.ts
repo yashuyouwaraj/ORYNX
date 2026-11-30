@@ -28,6 +28,7 @@ export interface TraceCorrelationResponse {
   taskIds: number[];
   servicesInvolved: string[];
   eventCount: number;
+  truncated?: boolean;
   errorCount: number;
   startTimestamp: number | null;
   endTimestamp: number | null;

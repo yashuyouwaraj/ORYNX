@@ -2,8 +2,13 @@ package com.orynx.orchestrator.common.observability;
 
 import io.opentelemetry.api.trace.Span;
 import io.opentelemetry.api.trace.SpanContext;
+import io.opentelemetry.api.trace.propagation.W3CTraceContextPropagator;
+import io.opentelemetry.context.Context;
+import io.opentelemetry.context.propagation.TextMapGetter;
+import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.MDC;
 
+import java.util.Collections;
 import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -115,5 +120,31 @@ public final class TraceContextSupport {
                 ? "01"
                 : "00";
         return "00-" + traceId + "-" + spanId + "-" + flags;
+    }
+
+    private static final TextMapGetter<HttpServletRequest> HTTP_SERVLET_GETTER = new TextMapGetter<>() {
+        @Override
+        public Iterable<String> keys(HttpServletRequest carrier) {
+            return carrier != null ? Collections.list(carrier.getHeaderNames()) : Collections.emptyList();
+        }
+
+        @Override
+        public String get(HttpServletRequest carrier, String key) {
+            return carrier != null && key != null ? carrier.getHeader(key) : null;
+        }
+    };
+
+    /**
+     * Extracts a validated W3C Trace Context from incoming HTTP headers into an OpenTelemetry Context.
+     * Rejects malformed or all-zero traceparent headers before invoking W3CTraceContextPropagator.
+     */
+    public static Context extractValidHttpContext(HttpServletRequest request) {
+        if (request == null || parseTraceparent(request.getHeader(TRACEPARENT_HEADER)) == null) {
+            return null;
+        }
+        Context extracted = W3CTraceContextPropagator.getInstance()
+                .extract(Context.current(), request, HTTP_SERVLET_GETTER);
+        SpanContext sc = Span.fromContext(extracted).getSpanContext();
+        return (sc != null && sc.isValid()) ? extracted : null;
     }
 }
