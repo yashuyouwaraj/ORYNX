@@ -75,7 +75,7 @@ echo "[PASS] Authenticated /api/v1/users/profile succeeded"
 curl -sf -X POST "${GATEWAY_URL}/api/v1/workflows" \
   -H "Authorization: Bearer ${TOKEN}" \
   -H "Content-Type: application/json" \
-  -d "{\"name\":\"smoke-wf-${TS}\",\"description\":\"Step 37 smoke test\"}" >/dev/null
+  -d "{\"name\":\"smoke-wf-${TS}\",\"goal\":\"Step 37 smoke test\",\"tasks\":[{\"taskKey\":\"smoke-step\",\"name\":\"Smoke Step\"}]}" >/dev/null
 curl -sf "${GATEWAY_URL}/api/v1/workflows" \
   -H "Authorization: Bearer ${TOKEN}" >/dev/null
 echo "[PASS] Workflow create and list succeeded via Gateway -> Orchestrator"

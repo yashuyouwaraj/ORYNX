@@ -1,0 +1,26 @@
+# ==============================================================================
+# OrynX Isolated Live Release Verification Overlay (Step 38)
+# ==============================================================================
+# Layers on top of docker-compose.yml (+ docker-compose.multi-execution.yml)
+# with non-colliding host ports and a dedicated monitoring subnet so release
+# verification NEVER collides with or touches a developer's live OrynX stack.
+#
+# Always run with a unique project name:
+#   docker compose -p orynx-relverify-<id> \
+#     -f docker-compose.yml -f docker-compose.multi-execution.yml \
+#     -f docker-compose.release-verify.yml up -d
+# ==============================================================================
+networks:
+  orynx-monitoring:
+    ipam:
+      config:
+        - subnet: ${ORYNX_RELVERIFY_SUBNET:-172.29.38.0/24}
+
+services:
+  gateway-service:
+    ports: !override
+      - "127.0.0.1:${ORYNX_RELVERIFY_GATEWAY_PORT:-18080}:8080"
+
+  frontend:
+    ports: !override
+      - "127.0.0.1:${ORYNX_RELVERIFY_FRONTEND_PORT:-13000}:3000"
