@@ -256,6 +256,16 @@ public class ExecutionCoordinationService {
         boolean reclaimedExpiredLease = false;
         if (currentStatus == ExecutionCoordinationStatus.DISPATCHED ||
                 currentStatus == ExecutionCoordinationStatus.RUNNING) {
+            if (requestedGeneration != null && requestedGeneration < currentGen) {
+                log.warn(
+                        "Rejecting stale generation {} for active workflow {} (currentGen={}, status={}).",
+                        requestedGeneration,
+                        workflowId,
+                        currentGen,
+                        currentStatus
+                );
+                return ExecutionLeaseAcquisitionResult.duplicateActive(coordination);
+            }
             if (!higherAuthoritativeGeneration
                     && coordination.getLeaseExpiresAt() != null
                     && now.isBefore(coordination.getLeaseExpiresAt())) {

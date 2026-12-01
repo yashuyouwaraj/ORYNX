@@ -13,4 +13,6 @@ public interface WorkflowExecutionRepository extends JpaRepository<WorkflowExecu
     Page<WorkflowExecution> findByWorkflowId(Long workflowId, Pageable pageable);
 
     Optional<WorkflowExecution> findFirstByWorkflowIdOrderByStartedAtDesc(Long workflowId);
+
+    Optional<WorkflowExecution> findFirstByWorkflowIdOrderByStartedAtDescIdDesc(Long workflowId);
 }

@@ -69,6 +69,30 @@ class Step56ExecutionVersionPinningTest {
     }
 
     @Test
+    void staleGenerationDoesNotReclaimExpiredActiveLease() {
+        WorkflowExecutionCoordinationRepository repo = mock(WorkflowExecutionCoordinationRepository.class);
+        ExecutionCoordinationService service = new ExecutionCoordinationService(repo);
+
+        WorkflowExecutionCoordination activeGen2 = WorkflowExecutionCoordination.builder()
+                .workflowId(9L)
+                .status(ExecutionCoordinationStatus.RUNNING)
+                .generation(2L)
+                .versionId(20L)
+                .versionNumber(2)
+                .acquiredAt(Instant.now().minusSeconds(300))
+                .leaseExpiresAt(Instant.now().minusSeconds(30))
+                .build();
+        when(repo.findByWorkflowIdForUpdate(9L)).thenReturn(Optional.of(activeGen2));
+
+        ExecutionLeaseAcquisitionResult stale = service.tryAcquireLease(
+                9L, "wf", "exec-1", 120L, "{\"versionNumber\":1}", false, 1L, 10L, 1, false
+        );
+        assertThat(stale.isAcquired()).isFalse();
+        assertThat(stale.getStatus()).isEqualTo(ExecutionLeaseAcquisitionResult.Status.DUPLICATE_ACTIVE);
+        verify(repo, never()).save(any());
+    }
+
+    @Test
     void scenario4_recoveryScannerPreservesOriginalPinnedV1Payload() throws Exception {
         ExecutionCoordinationService coordinationService = mock(ExecutionCoordinationService.class);
         WorkflowExecutionDispatcher dispatcher = mock(WorkflowExecutionDispatcher.class);

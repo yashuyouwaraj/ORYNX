@@ -177,6 +177,8 @@ export default function WorkflowDetailView({
     setWorkflowLoading(true);
     setWorkflowError(null);
     setTasksError(null);
+    setInspectedVersionNumber(null);
+    setHistoricalTasks(null);
 
     const [wfRes, tasksRes, analyticsRes, timelineRes, versionsRes] =
       await Promise.allSettled([
