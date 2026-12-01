@@ -161,6 +161,16 @@ export default function CommandPalette({
           router.push("/observability");
         },
       },
+      {
+        id: "nav-organization",
+        group: "Navigation",
+        label: "Go to Tenant & Organization",
+        meta: "/organization",
+        onSelect: () => {
+          closePalette();
+          router.push("/organization");
+        },
+      },
     ];
 
     for (const item of navItems) {
