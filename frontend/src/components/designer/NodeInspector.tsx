@@ -40,10 +40,10 @@ const TASK_TYPES: DesignerTaskType[] = [
 const HTTP_METHODS: HttpMethod[] = ["GET", "POST", "PUT", "PATCH", "DELETE"];
 
 const inputClass =
-  "h-8 w-full rounded-md border border-white/[0.09] bg-[#090A0D] px-2.5 text-xs text-[#EDEDEF] placeholder:text-zinc-500 focus:border-[#5E6AD2] focus:outline-none";
+  "h-8 w-full rounded-md border border-[#30363D] bg-[#111418] px-2.5 text-xs text-[#E6E8EB] placeholder:text-zinc-500 focus:border-[#2F8F83] focus:outline-none";
 
 const textareaClass =
-  "w-full rounded-md border border-white/[0.09] bg-[#090A0D] p-2 font-mono text-[11px] text-[#EDEDEF] placeholder:text-zinc-500 focus:border-[#5E6AD2] focus:outline-none";
+  "w-full rounded-md border border-[#30363D] bg-[#111418] p-2 font-mono text-[11px] text-[#E6E8EB] placeholder:text-zinc-500 focus:border-[#2F8F83] focus:outline-none";
 
 export default function NodeInspector({
   draft,
@@ -61,12 +61,12 @@ export default function NodeInspector({
     const targetNode = draft.nodes.find((n) => n.id === selectedEdge.target);
 
     return (
-      <div className="flex h-full flex-col bg-[#0F1116]">
-        <div className="border-b border-white/[0.06] px-3.5 py-2.5">
+      <div className="flex h-full flex-col bg-[#161A1F]">
+        <div className="border-b border-[#252A31] px-3.5 py-2.5">
           <p className="text-[11px] font-semibold uppercase tracking-[0.05em] text-zinc-400">
             Dependency Edge
           </p>
-          <p className="mt-0.5 font-mono text-xs text-[#EDEDEF]">
+          <p className="mt-0.5 font-mono text-xs text-[#E6E8EB]">
             {sourceNode?.taskKey ?? selectedEdge.source} &rarr;{" "}
             {targetNode?.taskKey ?? selectedEdge.target}
           </p>
@@ -114,8 +114,8 @@ export default function NodeInspector({
     );
 
     return (
-      <div className="flex h-full flex-col bg-[#0F1116]">
-        <div className="flex items-center justify-between border-b border-white/[0.06] px-3.5 py-2.5">
+      <div className="flex h-full flex-col bg-[#161A1F]">
+        <div className="flex items-center justify-between border-b border-[#252A31] px-3.5 py-2.5">
           <div className="min-w-0">
             <p className="text-[11px] font-semibold uppercase tracking-[0.05em] text-zinc-400">
               Task Inspector
@@ -249,7 +249,7 @@ export default function NodeInspector({
 
           {/* Task Type Configuration */}
           {selectedNode.taskType === "HTTP_CALL" ? (
-            <div className="space-y-2.5 border-t border-white/[0.06] pt-3">
+            <div className="space-y-2.5 border-t border-[#252A31] pt-3">
               <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
                 HTTP Call Configuration
               </p>
@@ -345,7 +345,7 @@ export default function NodeInspector({
               </div>
             </div>
           ) : (
-            <div className="space-y-2 border-t border-white/[0.06] pt-3">
+            <div className="space-y-2 border-t border-[#252A31] pt-3">
               <label
                 htmlFor="inspector-raw-config"
                 className="block text-[11px] font-medium text-zinc-400"
@@ -368,7 +368,7 @@ export default function NodeInspector({
           )}
 
           {/* Timeout & Retry Policy */}
-          <div className="space-y-2.5 border-t border-white/[0.06] pt-3">
+          <div className="space-y-2.5 border-t border-[#252A31] pt-3">
             <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
               Execution &amp; Retry Policy
             </p>
@@ -502,7 +502,7 @@ export default function NodeInspector({
                         retryPolicy: { jitter: e.target.checked },
                       })
                     }
-                    className="h-3.5 w-3.5 rounded border-white/20 bg-[#090A0D] accent-[#5E6AD2]"
+                    className="h-3.5 w-3.5 rounded border-white/20 bg-[#111418] accent-[#2F8F83]"
                   />
                   Jitter
                 </label>
@@ -511,7 +511,7 @@ export default function NodeInspector({
           </div>
 
           {/* Conditional Execution */}
-          <div className="space-y-1.5 border-t border-white/[0.06] pt-3">
+          <div className="space-y-1.5 border-t border-[#252A31] pt-3">
             <label
               htmlFor="inspector-when"
               className="block text-[11px] font-medium text-zinc-400"
@@ -536,8 +536,8 @@ export default function NodeInspector({
 
   // Default: Workflow Metadata & Validation Summary
   return (
-    <div className="flex h-full flex-col bg-[#0F1116]">
-      <div className="flex items-center justify-between border-b border-white/[0.06] px-3.5 py-2.5">
+    <div className="flex h-full flex-col bg-[#161A1F]">
+      <div className="flex items-center justify-between border-b border-[#252A31] px-3.5 py-2.5">
         <p className="text-[11px] font-semibold uppercase tracking-[0.05em] text-zinc-400">
           Workflow &amp; Validation
         </p>
@@ -583,12 +583,12 @@ export default function NodeInspector({
               placeholder="Describe the orchestration objective..."
               value={draft.goal}
               onChange={(e) => onUpdateMeta({ goal: e.target.value })}
-              className="w-full rounded-md border border-white/[0.09] bg-[#090A0D] p-2 text-xs text-[#EDEDEF] placeholder:text-zinc-500 focus:border-[#5E6AD2] focus:outline-none"
+              className="w-full rounded-md border border-[#30363D] bg-[#111418] p-2 text-xs text-[#E6E8EB] placeholder:text-zinc-500 focus:border-[#2F8F83] focus:outline-none"
             />
           </div>
         </div>
 
-        <div className="border-t border-white/[0.06] pt-3">
+        <div className="border-t border-[#252A31] pt-3">
           <div className="mb-2 flex items-center justify-between text-[11px]">
             <span className="font-semibold uppercase tracking-wider text-zinc-400">
               Validation Issues ({validation.issues.length})

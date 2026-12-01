@@ -382,7 +382,7 @@ export default function Home() {
                   {workflows.length > 0 && (
                     <select
                       aria-label="Select workflow for DAG view"
-                      className="h-[30px] rounded-md border border-white/[0.09] bg-[#0F1116] px-2.5 text-xs text-zinc-200 focus:border-[#5E6AD2] focus:outline-none"
+                      className="h-[30px] rounded-md border border-[#30363D] bg-[#161A1F] px-2.5 text-xs text-zinc-200 focus:border-[#2F8F83] focus:outline-none"
                       value={selectedWorkflowId ?? ""}
                       onChange={(e) => {
                         const id = Number(e.target.value);
@@ -413,14 +413,14 @@ export default function Home() {
                   <div
                     role="group"
                     aria-label="Graph view mode"
-                    className="inline-flex overflow-hidden rounded-md border border-white/[0.09] bg-[#0F1116] p-0.5 text-xs"
+                    className="inline-flex overflow-hidden rounded-md border border-[#30363D] bg-[#161A1F] p-0.5 text-xs"
                   >
                     <button
                       type="button"
                       onClick={() => setGraphViewMode("overview")}
                       className={`rounded px-2.5 py-1 text-xs font-medium transition-colors ${
                         graphViewMode === "overview"
-                          ? "bg-[#1D212D] text-[#EDEDEF]"
+                          ? "bg-[#272D34] text-[#E6E8EB]"
                           : "text-zinc-400 hover:text-zinc-200"
                       }`}
                     >
@@ -432,7 +432,7 @@ export default function Home() {
                       disabled={workflowTasks.length === 0}
                       className={`rounded px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-40 ${
                         graphViewMode === "dag"
-                          ? "bg-[#1D212D] text-[#EDEDEF]"
+                          ? "bg-[#272D34] text-[#E6E8EB]"
                           : "text-zinc-400 hover:text-zinc-200"
                       }`}
                     >
@@ -452,7 +452,7 @@ export default function Home() {
 
           {/* Right Rail: Tabbed Inspector */}
           <aside className="min-w-0">
-            <div className="overflow-hidden rounded-lg border border-white/[0.08] bg-[#0F1116]">
+            <div className="overflow-hidden rounded-lg border border-[#30363D] bg-[#161A1F]">
               <Tabs
                 value={inspectorTab}
                 onChange={(_e, val: InspectorTab) => setInspectorTab(val)}
@@ -499,10 +499,10 @@ export default function Home() {
                         {workflowHealth.map((wf, index) => (
                           <div
                             key={`${wf.workflowName}-${index}`}
-                            className="rounded-md border border-white/[0.07] bg-[#090A0D] p-3"
+                            className="rounded-md border border-[#30363D] bg-[#111418] p-3"
                           >
                             <div className="flex items-center justify-between gap-2">
-                              <p className="truncate text-xs font-medium text-[#EDEDEF]">
+                              <p className="truncate text-xs font-medium text-[#E6E8EB]">
                                 {wf.workflowName}
                               </p>
                               <StatusBadge status={wf.health} />
@@ -523,7 +523,7 @@ export default function Home() {
                 {inspectorTab === "performance" && (
                   <div className="space-y-3">
                     {performanceSummary && (
-                      <div className="grid grid-cols-2 gap-2 rounded-md border border-white/[0.07] bg-[#090A0D] p-3 text-xs">
+                      <div className="grid grid-cols-2 gap-2 rounded-md border border-[#30363D] bg-[#111418] p-3 text-xs">
                         <div>
                           <p className="text-[11px] text-zinc-500">Fastest</p>
                           <p className="mt-0.5 truncate font-medium text-emerald-400">
@@ -558,7 +558,7 @@ export default function Home() {
                         description="Duration benchmarks populate after workflows finish."
                       />
                     ) : (
-                      <div className="max-h-[380px] divide-y divide-white/[0.06] overflow-y-auto rounded-md border border-white/[0.07] bg-[#090A0D]">
+                      <div className="max-h-[380px] divide-y divide-white/[0.06] overflow-y-auto rounded-md border border-[#30363D] bg-[#111418]">
                         {performance.map((wf, index) => (
                           <div
                             key={`${wf.workflowName}-${index}`}
@@ -590,10 +590,10 @@ export default function Home() {
                         {activityFeed.map((event, index) => (
                           <div
                             key={`${event.workflowId}-${index}`}
-                            className="rounded-md border border-white/[0.07] bg-[#090A0D] p-3"
+                            className="rounded-md border border-[#30363D] bg-[#111418] p-3"
                           >
                             <div className="flex items-start justify-between gap-2">
-                              <p className="min-w-0 truncate text-xs font-medium text-[#EDEDEF]">
+                              <p className="min-w-0 truncate text-xs font-medium text-[#E6E8EB]">
                                 {event.workflowName}
                               </p>
                               <StatusBadge status={event.status} />

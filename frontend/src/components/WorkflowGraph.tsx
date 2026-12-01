@@ -30,7 +30,7 @@ const getStatusColor = (status?: string) => {
       return "#71717a";
 
     case "CANCELLED":
-      return "#a855f7";
+      return "#737D88";
 
     default:
       return "#eab308";
@@ -55,7 +55,7 @@ const getStatusClasses = (status?: string) => {
       return "border-zinc-700/60 bg-[#13151B] opacity-75";
 
     case "CANCELLED":
-      return "border-indigo-400/40 bg-[#141522]";
+      return "border-[#414850] bg-[#20252B]";
 
     default:
       return "border-amber-400/35 bg-[#161512]";
@@ -86,11 +86,11 @@ const getProgress = (status?: string) => {
 export default function WorkflowGraph({ nodes, connections }: Props) {
   if (nodes.length === 0) {
     return (
-      <div className="relative flex h-[520px] w-full items-center justify-center overflow-hidden rounded-lg border border-white/[0.08] bg-[#0F1116]">
+      <div className="relative flex h-[520px] w-full items-center justify-center overflow-hidden rounded-lg border border-[#30363D] bg-[#161A1F]">
         <div className="absolute inset-0 bg-[linear-gradient(to_right,rgba(255,255,255,0.03)_1px,transparent_1px),linear-gradient(to_bottom,rgba(255,255,255,0.03)_1px,transparent_1px)] bg-[size:32px_32px]" />
         <div className="relative px-6 text-center">
-          <div className="mx-auto mb-3 h-1.5 w-16 rounded-full bg-white/[0.08]" />
-          <h3 className="text-sm font-semibold text-[#EDEDEF]">No workflows loaded</h3>
+          <div className="mx-auto mb-3 h-1.5 w-16 rounded-full bg-[#30363D]" />
+          <h3 className="text-sm font-semibold text-[#E6E8EB]">No workflows loaded</h3>
           <p className="mt-1 text-xs text-zinc-500">
             Orchestration runs and task DAG topologies will appear here once available.
           </p>
@@ -111,7 +111,7 @@ export default function WorkflowGraph({ nodes, connections }: Props) {
   const canvasHeight = maxNodeY + NODE_HEIGHT + CANVAS_PADDING;
 
   return (
-    <div className="h-[560px] w-full overflow-auto rounded-lg border border-white/[0.08] bg-[#0F1116]">
+    <div className="h-[560px] w-full overflow-auto rounded-lg border border-[#30363D] bg-[#161A1F]">
       <div
         className="relative min-h-full min-w-full"
         style={{

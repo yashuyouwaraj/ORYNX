@@ -18,7 +18,7 @@ function PaletteIcon({ type }: { type: DesignerTaskType }) {
     case "HTTP_CALL":
       return <Globe className={`${cls} text-cyan-400`} aria-hidden="true" />;
     case "TRANSFORM":
-      return <Layers className={`${cls} text-indigo-400`} aria-hidden="true" />;
+      return <Layers className={`${cls} text-[#4FB8A9]`} aria-hidden="true" />;
     case "ECHO":
       return <Terminal className={`${cls} text-emerald-400`} aria-hidden="true" />;
     case "SIMULATED":
@@ -51,8 +51,8 @@ export default function NodePalette({ onAddNode }: NodePaletteProps) {
   };
 
   return (
-    <div className="flex h-full flex-col bg-[#0F1116]">
-      <div className="border-b border-white/[0.06] px-3 py-2.5">
+    <div className="flex h-full flex-col bg-[#161A1F]">
+      <div className="border-b border-[#252A31] px-3 py-2.5">
         <p className="text-[11px] font-semibold uppercase tracking-[0.05em] text-zinc-400">
           Task Palette
         </p>
@@ -71,7 +71,7 @@ export default function NodePalette({ onAddNode }: NodePaletteProps) {
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Filter task types..."
             aria-label="Filter task types"
-            className="h-7 w-full rounded-md border border-white/[0.08] bg-[#090A0D] pl-7 pr-2 text-xs text-[#EDEDEF] placeholder:text-zinc-500 focus:border-[#5E6AD2] focus:outline-none"
+            className="h-7 w-full rounded-md border border-[#30363D] bg-[#111418] pl-7 pr-2 text-xs text-[#E6E8EB] placeholder:text-zinc-500 focus:border-[#2F8F83] focus:outline-none"
           />
         </div>
       </div>
@@ -89,12 +89,12 @@ export default function NodePalette({ onAddNode }: NodePaletteProps) {
               draggable
               onDragStart={(e) => handleDragStart(e, item.type)}
               onClick={() => onAddNode(item.type)}
-              className="group flex w-full flex-col rounded-md border border-white/[0.07] bg-[#090A0D] p-2.5 text-left transition-colors hover:border-white/[0.16] hover:bg-[#161922]"
+              className="group flex w-full flex-col rounded-md border border-[#30363D] bg-[#111418] p-2.5 text-left transition-colors hover:border-white/[0.16] hover:bg-[#20252B]"
             >
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <PaletteIcon type={item.type} />
-                  <span className="text-xs font-medium text-[#EDEDEF]">
+                  <span className="text-xs font-medium text-[#E6E8EB]">
                     {item.label}
                   </span>
                 </div>
@@ -114,7 +114,7 @@ export default function NodePalette({ onAddNode }: NodePaletteProps) {
         )}
       </div>
 
-      <div className="border-t border-white/[0.06] px-3 py-2 text-[10px] leading-4 text-zinc-500">
+      <div className="border-t border-[#252A31] px-3 py-2 text-[10px] leading-4 text-zinc-500">
         Root nodes (no incoming edge) start automatically. Branching uses{" "}
         <span className="font-mono text-zinc-400">when</span> predicates.
       </div>

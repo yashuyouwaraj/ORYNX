@@ -20,13 +20,13 @@ export const orynxTheme = createTheme({
     primary: {
       main: color.accent,
       light: color.accentHover,
-      dark: "#4B55B5",
+      dark: "#257369",
       contrastText: "#FFFFFF",
     },
     secondary: {
       main: color.info,
       light: color.infoText,
-      contrastText: "#090A0D",
+      contrastText: "#111418",
     },
     success: {
       main: color.success,

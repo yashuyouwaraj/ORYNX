@@ -84,7 +84,7 @@ export default function ExecutionHistoryPanel({
         />
       ) : (
         <div className="space-y-2.5">
-          <div className="overflow-x-auto rounded-lg border border-white/[0.08] bg-[#0F1116]">
+          <div className="overflow-x-auto rounded-lg border border-[#30363D] bg-[#161A1F]">
             <Table size="small" aria-label="Workflow execution history">
               <TableHead>
                 <TableRow>

@@ -1,16 +1,21 @@
 @import "tailwindcss";
 
 :root {
-  --orynx-canvas: #090a0d;
-  --orynx-surface: #0f1116;
-  --orynx-surface-elevated: #161922;
-  --orynx-surface-hover: #1d212d;
-  --orynx-border-subtle: rgba(255, 255, 255, 0.06);
-  --orynx-border-default: rgba(255, 255, 255, 0.09);
-  --orynx-text-primary: #ededef;
-  --orynx-text-secondary: #9ca3af;
-  --orynx-text-muted: #6b7280;
-  --orynx-accent: #5e6ad2;
+  --orynx-canvas: #111418;
+  --orynx-surface: #161a1f;
+  --orynx-surface-panel: #20252b;
+  --orynx-surface-elevated: #272d34;
+  --orynx-surface-hover: #272d34;
+  --orynx-border-subtle: #252a31;
+  --orynx-border-default: #30363d;
+  --orynx-border-strong: #414850;
+  --orynx-text-primary: #e6e8eb;
+  --orynx-text-secondary: #9aa3ad;
+  --orynx-text-muted: #737d88;
+  --orynx-accent: #2f8f83;
+  --orynx-accent-hover: #3aa394;
+  --orynx-warning: #d6a35d;
+  --orynx-error: #d96c6c;
 }
 
 @theme inline {
@@ -43,17 +48,17 @@ body {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.12);
+  background: #30363d;
   border-radius: 3px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.22);
+  background: #414850;
 }
 
-/* Accessible focus-visible indicator */
+/* Accessible focus-visible indicator (Teal) */
 :focus-visible {
-  outline: 2px solid rgba(110, 123, 242, 0.7);
+  outline: 2px solid rgba(58, 163, 148, 0.7);
   outline-offset: 2px;
 }
 
