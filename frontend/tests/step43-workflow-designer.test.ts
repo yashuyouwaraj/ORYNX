@@ -84,9 +84,14 @@ test("validateDesignerDraft enforces backend DagValidator rules and bounds", () 
   // Fix HTTP_CALL URL & connect n1 -> n2
   useDesignerStore.getState().updateNode(n1, {
     config: { method: "POST", url: "https://api.example.com/v1/sync" },
-    whenJson: '{"op":"EXISTS","path":"tasks.prev.output"}',
   });
   useDesignerStore.getState().addEdge(n1, n2);
+  const n1Key = useDesignerStore
+    .getState()
+    .draft.nodes.find((n) => n.id === n1)!.taskKey;
+  useDesignerStore.getState().updateNode(n2, {
+    whenJson: `{"operator":"EXISTS","left":"{{tasks.${n1Key}.output.statusCode}}"}`,
+  });
 
   const validReport = validateDesignerDraft(useDesignerStore.getState().draft);
   assert.equal(validReport.valid, true);
