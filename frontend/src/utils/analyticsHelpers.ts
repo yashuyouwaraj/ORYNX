@@ -162,11 +162,12 @@ export function mergePerformanceAndHealth(
   performance: WorkflowPerformanceItem[],
   healthItems: WorkflowHealthItem[],
 ): Array<WorkflowPerformanceItem & { health?: string; reason?: string }> {
-  const healthByName = new Map<string, WorkflowHealthItem>();
+  const healthByKey = new Map<string, WorkflowHealthItem[]>();
   for (const h of healthItems) {
-    if (!healthByName.has(h.workflowName)) {
-      healthByName.set(h.workflowName, h);
-    }
+    const key = `${h.workflowName}::${h.durationMs}`;
+    const list = healthByKey.get(key) ?? [];
+    list.push(h);
+    healthByKey.set(key, list);
   }
 
   return performance
@@ -177,7 +178,9 @@ export function mergePerformanceAndHealth(
         item.durationMs >= 0,
     )
     .map((item) => {
-      const h = healthByName.get(item.workflowName);
+      const key = `${item.workflowName}::${item.durationMs}`;
+      const list = healthByKey.get(key);
+      const h = list && list.length > 0 ? list.shift() : undefined;
       return {
         workflowName: item.workflowName,
         durationMs: item.durationMs,
@@ -220,7 +223,7 @@ export function deriveOperationalInsights(
 
   const failedCount = summary?.failedWorkflows ?? 0;
   const failRate = computeSafeRate(failedCount, total);
-  if (failRate !== null && failRate >= 20) {
+  if (total >= 5 && failRate !== null && failRate >= 20) {
     insights.push({
       id: "elevated-failure-rate",
       severity: failRate >= 40 ? "critical" : "warning",
