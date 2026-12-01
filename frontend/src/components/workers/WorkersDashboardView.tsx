@@ -90,6 +90,8 @@ export default function WorkersDashboardView() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [workloadError, setWorkloadError] = useState<string | null>(null);
+  const [partialFailures, setPartialFailures] = useState(0);
   const [autoRefresh, setAutoRefresh] = useState(false);
   const [lastUpdatedMs, setLastUpdatedMs] = useState<number | null>(null);
 
@@ -169,6 +171,7 @@ export default function WorkersDashboardView() {
           );
         }
         if (workloadRes.status === "fulfilled") {
+          setWorkloadError(null);
           const pageData = workloadRes.value;
           const nextTotalPages =
             pageData.totalPages ?? (pageData.content.length > 0 ? 1 : 0);
@@ -179,16 +182,33 @@ export default function WorkersDashboardView() {
           setWorkload(pageData.content);
           setTotalPages(nextTotalPages);
           setTotalElements(pageData.totalElements ?? pageData.content.length);
+        } else {
+          setWorkload([]);
+          setWorkloadError(
+            workloadRes.reason instanceof Error
+              ? workloadRes.reason.message
+              : "Unable to load workload queue.",
+          );
         }
 
-        const allFailed =
-          healthRes.status === "rejected" &&
-          overviewRes.status === "rejected" &&
-          summaryRes.status === "rejected" &&
-          workloadRes.status === "rejected";
+        const results = [
+          healthRes,
+          overviewRes,
+          summaryRes,
+          analyticsRes,
+          wfHealthRes,
+          workloadRes,
+        ];
+        const failedCount = results.filter((r) => r.status === "rejected").length;
+        setPartialFailures(failedCount);
 
-        if (allFailed) {
-          const reason = workloadRes.reason;
+        if (failedCount === results.length) {
+          setPlatformHealth(null);
+          setOverview(null);
+          setSummary(null);
+          setAnalytics(null);
+          setHealthSignals([]);
+          const reason = workloadRes.status === "rejected" ? workloadRes.reason : null;
           setError(
             reason instanceof Error
               ? reason.message
@@ -244,6 +264,7 @@ export default function WorkersDashboardView() {
             );
           }
           if (workloadRes.status === "fulfilled") {
+            setWorkloadError(null);
             const pageData = workloadRes.value;
             const nextTotalPages =
               pageData.totalPages ?? (pageData.content.length > 0 ? 1 : 0);
@@ -254,16 +275,35 @@ export default function WorkersDashboardView() {
             setWorkload(pageData.content);
             setTotalPages(nextTotalPages);
             setTotalElements(pageData.totalElements ?? pageData.content.length);
+          } else {
+            setWorkload([]);
+            setWorkloadError(
+              workloadRes.reason instanceof Error
+                ? workloadRes.reason.message
+                : "Unable to load workload queue.",
+            );
           }
 
-          const allFailed =
-            healthRes.status === "rejected" &&
-            overviewRes.status === "rejected" &&
-            summaryRes.status === "rejected" &&
-            workloadRes.status === "rejected";
+          const results = [
+            healthRes,
+            overviewRes,
+            summaryRes,
+            analyticsRes,
+            wfHealthRes,
+            workloadRes,
+          ];
+          const failedCount = results.filter(
+            (r) => r.status === "rejected",
+          ).length;
+          setPartialFailures(failedCount);
 
-          if (allFailed) {
-            const reason = workloadRes.reason;
+          if (failedCount === results.length) {
+            setPlatformHealth(null);
+            setOverview(null);
+            setSummary(null);
+            setAnalytics(null);
+            setHealthSignals([]);
+            const reason = workloadRes.status === "rejected" ? workloadRes.reason : null;
             setError(
               reason instanceof Error
                 ? reason.message
@@ -281,7 +321,7 @@ export default function WorkersDashboardView() {
           setLoading(false);
         }
       });
-  }, [workloadTab, page]);
+  }, [workloadTab, page, hasAuthToken]);
 
   useEffect(() => {
     if (!autoRefresh) return;
@@ -322,6 +362,11 @@ export default function WorkersDashboardView() {
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-mono text-[11px] text-[#9AA3AD]">
               Updated: {formatFreshnessTime(lastUpdatedMs)}
+              {partialFailures > 0 && (
+                <span className="ml-1.5 text-[#E4B87A]">
+                  ({partialFailures} source{partialFailures === 1 ? "" : "s"} failed)
+                </span>
+              )}
             </span>
             <Button
               variant={autoRefresh ? "contained" : "outlined"}
@@ -416,17 +461,17 @@ export default function WorkersDashboardView() {
           }
         />
         <StatTile
-          label="Running"
+          label="Running Workflows"
           value={summary ? summary.runningWorkflows : "—"}
           tone="info"
         />
         <StatTile
-          label="Paused"
+          label="Paused Workflows"
           value={summary ? summary.pausedWorkflows : "—"}
           tone="warning"
         />
         <StatTile
-          label="Failed"
+          label="Failed Workflows"
           value={summary ? summary.failedWorkflows : "—"}
           tone="error"
         />
@@ -435,14 +480,18 @@ export default function WorkersDashboardView() {
           value={analytics ? analytics.executedTaskCount : "—"}
         />
         <StatTile
-          label="Success Rate"
+          label="Workflow Success"
           value={
-            analytics
+            analytics &&
+            typeof analytics.workflowSuccessRate === "number" &&
+            Number.isFinite(analytics.workflowSuccessRate)
               ? `${analytics.workflowSuccessRate.toFixed(1)}%`
               : "—"
           }
           tone={
-            analytics && analytics.workflowSuccessRate >= 90
+            analytics &&
+            typeof analytics.workflowSuccessRate === "number" &&
+            analytics.workflowSuccessRate >= 90
               ? "success"
               : "default"
           }
@@ -633,6 +682,13 @@ export default function WorkersDashboardView() {
 
         {loading && workload.length === 0 ? (
           <LoadingSkeleton rows={4} height={44} />
+        ) : workloadError ? (
+          <ErrorState
+            compact
+            title="Unable to load workload queue"
+            message={workloadError}
+            onRetry={() => void loadDashboard(workloadTab, page, false)}
+          />
         ) : visibleWorkload.length === 0 ? (
           <EmptyState
             compact
@@ -700,6 +756,7 @@ export default function WorkersDashboardView() {
                 Page {page + 1}
                 {totalPages > 0 ? ` of ${totalPages}` : ""} ({totalElements}{" "}
                 {workloadTab.toLowerCase()} total)
+                {totalPages > 1 ? " · search & sort apply to current page" : ""}
               </span>
               <div className="flex items-center gap-1.5">
                 <Button

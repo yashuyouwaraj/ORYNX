@@ -179,3 +179,28 @@ test("getPlatformHealth calls /api/v1/platform/health with auth/correlation head
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test("computeWorkloadDistribution avoids NaN on zero workflows and sanitizeHealthReason scrubs inline secrets", () => {
+  const emptySummary: DashboardSummary = {
+    totalWorkflows: 0,
+    runningWorkflows: 0,
+    pausedWorkflows: 0,
+    createdWorkflows: 0,
+    completedWorkflows: 0,
+    failedWorkflows: 0,
+    cancelledWorkflows: 0,
+  };
+  const dist = computeWorkloadDistribution(emptySummary);
+  assert.ok(dist);
+  for (const seg of dist) {
+    assert.equal(seg.percent, 0);
+    assert.equal(Number.isFinite(seg.percent), true);
+  }
+
+  const scrubbed = sanitizeHealthReason(
+    "DB connect failed: password=dbpass99, api_key=ak_live_555",
+  );
+  assert.equal(scrubbed.includes("dbpass99"), false);
+  assert.equal(scrubbed.includes("ak_live_555"), false);
+});
