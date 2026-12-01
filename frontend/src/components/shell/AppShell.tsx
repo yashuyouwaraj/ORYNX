@@ -155,7 +155,7 @@ export default function AppShell({
   const routeContext = resolveRouteContext(pathname);
 
   const renderNavIcon = (id: string, active: boolean) => {
-    const cls = `h-4 w-4 shrink-0 ${active ? "text-[#6E7BF2]" : "text-zinc-400 group-hover:text-zinc-200"
+    const cls = `h-4 w-4 shrink-0 ${active ? "text-[#4FB8A9]" : "text-[#9AA3AD] group-hover:text-[#E6E8EB]"
       }`;
     if (id === "observability") {
       return <Activity className={cls} aria-hidden="true" />;
@@ -167,11 +167,11 @@ export default function AppShell({
   };
 
   const renderSidebarContent = (collapsed: boolean, isMobile = false) => (
-    <div className="flex h-full flex-col justify-between bg-[#0F1116]">
+    <div className="flex h-full flex-col justify-between bg-[#161A1F]">
       <div>
         {/* Brand & Workspace Context */}
         <div
-          className={`flex h-12 items-center border-b border-white/[0.06] px-3 ${collapsed && !isMobile ? "justify-center" : "justify-between"
+          className={`flex h-12 items-center border-b border-[#30363D] px-3 ${collapsed && !isMobile ? "justify-center" : "justify-between"
             }`}
         >
           <Link
@@ -179,15 +179,15 @@ export default function AppShell({
             onClick={() => isMobile && setMobileNavOpen(false)}
             className="flex min-w-0 items-center gap-2.5 focus-visible:outline-none"
           >
-            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[#5E6AD2]/40 bg-[#5E6AD2]/15 font-mono text-xs font-semibold text-[#EDEDEF]">
+            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[#2F8F83]/45 bg-[#2F8F83]/15 font-mono text-xs font-semibold text-[#E6E8EB]">
               OX
             </div>
             {(!collapsed || isMobile) && (
               <div className="min-w-0">
-                <p className="truncate text-[13px] font-semibold leading-none tracking-tight text-[#EDEDEF]">
+                <p className="truncate text-[13px] font-semibold leading-none tracking-tight text-[#E6E8EB]">
                   OrynX
                 </p>
-                <p className="mt-0.5 truncate text-[11px] leading-none text-zinc-500">
+                <p className="mt-0.5 truncate text-[11px] leading-none text-[#737D88]">
                   Control Plane
                 </p>
               </div>
@@ -225,8 +225,8 @@ export default function AppShell({
                 aria-current={active ? "page" : undefined}
                 className={`group flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-[13px] font-medium transition-colors ${collapsed && !isMobile ? "justify-center px-0" : ""
                   } ${active
-                    ? "bg-[#1D212D] text-[#EDEDEF]"
-                    : "text-zinc-400 hover:bg-[#161922] hover:text-zinc-200"
+                    ? "bg-[#272D34] text-[#E6E8EB]"
+                    : "text-[#9AA3AD] hover:bg-[#20252B] hover:text-[#E6E8EB]"
                   }`}
               >
                 {renderNavIcon(item.id, active)}
@@ -249,14 +249,14 @@ export default function AppShell({
       </div>
 
       {/* Footer: Auth Context, Shortcuts & Collapse */}
-      <div className="border-t border-white/[0.06] p-2">
+      <div className="border-t border-[#30363D] p-2">
         <div
-          className={`mb-1.5 flex items-center gap-2 rounded-md border border-white/[0.06] bg-[#090A0D] px-2.5 py-2 ${collapsed && !isMobile ? "justify-center px-1" : ""
+          className={`mb-1.5 flex items-center gap-2 rounded-md border border-[#30363D] bg-[#111418] px-2.5 py-2 ${collapsed && !isMobile ? "justify-center px-1" : ""
             }`}
         >
           <ShieldCheck
             aria-hidden="true"
-            className={`h-3.5 w-3.5 shrink-0 ${hasToken ? "text-emerald-400" : "text-zinc-500"
+            className={`h-3.5 w-3.5 shrink-0 ${hasToken ? "text-[#5CC293]" : "text-[#737D88]"
               }`}
           />
           {(!collapsed || isMobile) && (
@@ -306,11 +306,11 @@ export default function AppShell({
   );
 
   return (
-    <div className="flex min-h-screen bg-[#090A0D] text-[#EDEDEF]">
+    <div className="flex min-h-screen bg-[#111418] text-[#E6E8EB]">
       {/* Skip to content link for keyboard accessibility */}
       <a
         href="#orynx-main-content"
-        className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-md focus:bg-[#5E6AD2] focus:px-3 focus:py-1.5 focus:text-xs focus:font-medium focus:text-white"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-md focus:bg-[#2F8F83] focus:px-3 focus:py-1.5 focus:text-xs focus:font-medium focus:text-white"
       >
         Skip to main content
       </a>
@@ -318,7 +318,7 @@ export default function AppShell({
       {/* Desktop Sidebar */}
       <aside
         aria-label="Sidebar"
-        className={`hidden shrink-0 border-r border-white/[0.06] bg-[#0F1116] transition-[width] duration-150 ease-out lg:sticky lg:top-0 lg:block lg:h-screen ${sidebarCollapsed ? "lg:w-[56px]" : "lg:w-[228px]"
+        className={`hidden shrink-0 border-r border-[#30363D] bg-[#161A1F] transition-[width] duration-150 ease-out lg:sticky lg:top-0 lg:block lg:h-screen ${sidebarCollapsed ? "lg:w-[56px]" : "lg:w-[228px]"
           }`}
       >
         {renderSidebarContent(sidebarCollapsed, false)}
@@ -340,7 +340,7 @@ export default function AppShell({
       {/* Main Column */}
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Top Bar */}
-        <header className="sticky top-0 z-20 flex h-12 shrink-0 items-center justify-between gap-3 border-b border-white/[0.06] bg-[#090A0D]/90 px-4 backdrop-blur-sm sm:px-6">
+        <header className="sticky top-0 z-20 flex h-12 shrink-0 items-center justify-between gap-3 border-b border-[#30363D] bg-[#111418]/95 px-4 backdrop-blur-sm sm:px-6">
           <div className="flex min-w-0 items-center gap-2.5">
             <IconButton
               aria-label="Open navigation menu"
@@ -374,7 +374,7 @@ export default function AppShell({
               type="button"
               onClick={() => setCommandPaletteOpen(true)}
               aria-label="Open command palette"
-              className="flex h-7 items-center gap-2 rounded-md border border-white/[0.08] bg-[#0F1116] px-2.5 text-xs text-zinc-400 transition-colors hover:border-white/[0.15] hover:bg-[#161922] hover:text-zinc-200"
+              className="flex h-7 items-center gap-2 rounded-md border border-[#30363D] bg-[#161A1F] px-2.5 text-xs text-[#9AA3AD] transition-colors hover:border-[#414850] hover:bg-[#20252B] hover:text-[#E6E8EB]"
             >
               <Search className="h-3.5 w-3.5 text-zinc-500" aria-hidden="true" />
               <span className="hidden sm:inline">Search or jump...</span>
@@ -414,11 +414,11 @@ export default function AppShell({
         fullWidth
         aria-labelledby="orynx-shortcuts-dialog-title"
       >
-        <div className="bg-[#0F1116] p-4">
-          <div className="flex items-center justify-between border-b border-white/[0.06] pb-2.5">
+        <div className="bg-[#161A1F] p-4">
+          <div className="flex items-center justify-between border-b border-[#30363D] pb-2.5">
             <h2
               id="orynx-shortcuts-dialog-title"
-              className="text-sm font-semibold text-[#EDEDEF]"
+              className="text-sm font-semibold text-[#E6E8EB]"
             >
               Keyboard Shortcuts
             </h2>
@@ -443,8 +443,8 @@ export default function AppShell({
                 key={item.keys}
                 className="flex items-center justify-between py-1"
               >
-                <span className="text-zinc-400">{item.desc}</span>
-                <kbd className="rounded border border-white/10 bg-[#161922] px-2 py-0.5 font-mono text-[11px] text-zinc-200">
+                <span className="text-[#9AA3AD]">{item.desc}</span>
+                <kbd className="rounded border border-[#30363D] bg-[#20252B] px-2 py-0.5 font-mono text-[11px] text-[#E6E8EB]">
                   {item.keys}
                 </kbd>
               </div>

@@ -41,7 +41,7 @@ function TaskTypeIcon({ type }: { type?: string }) {
     case "HTTP_CALL":
       return <Globe className={`${cls} text-cyan-400`} aria-hidden="true" />;
     case "TRANSFORM":
-      return <Layers className={`${cls} text-indigo-400`} aria-hidden="true" />;
+      return <Layers className={`${cls} text-[#4FB8A9]`} aria-hidden="true" />;
     case "ECHO":
       return <Terminal className={`${cls} text-emerald-400`} aria-hidden="true" />;
     case "SIMULATED":
@@ -52,7 +52,7 @@ function TaskTypeIcon({ type }: { type?: string }) {
 }
 
 function statusBorderColor(status?: string, selected?: boolean, highlighted?: boolean): string {
-  if (selected) return "border-[#5E6AD2] ring-1 ring-[#5E6AD2]/60";
+  if (selected) return "border-[#2F8F83] ring-1 ring-[#2F8F83]/60";
   if (highlighted) return "border-cyan-400/50";
   switch ((status ?? "PENDING").toUpperCase()) {
     case "FAILED":
@@ -78,7 +78,7 @@ const ExecutionTaskNode = memo(function ExecutionTaskNode({
 
   return (
     <div
-      className={`w-[244px] rounded-lg border bg-[#0F1116] px-3 py-2.5 text-left transition-colors ${statusBorderColor(
+      className={`w-[244px] rounded-lg border bg-[#161A1F] px-3 py-2.5 text-left transition-colors ${statusBorderColor(
         task.status,
         selected,
         highlighted,
@@ -87,7 +87,7 @@ const ExecutionTaskNode = memo(function ExecutionTaskNode({
       <Handle
         type="target"
         position={Position.Left}
-        className="!h-2 !w-2 !border !border-white/30 !bg-[#090A0D]"
+        className="!h-2 !w-2 !border !border-white/30 !bg-[#111418]"
       />
 
       <div className="flex items-center justify-between gap-2">
@@ -100,14 +100,14 @@ const ExecutionTaskNode = memo(function ExecutionTaskNode({
         <StatusBadge status={task.status ?? "PENDING"} />
       </div>
 
-      <p className="mt-1.5 truncate text-[13px] font-medium text-[#EDEDEF]">
+      <p className="mt-1.5 truncate text-[13px] font-medium text-[#E6E8EB]">
         {task.name}
       </p>
       <p className="truncate font-mono text-[11px] text-zinc-500">
         {task.taskKey ?? `task-${task.id}`}
       </p>
 
-      <div className="mt-2 flex items-center justify-between gap-2 border-t border-white/[0.06] pt-1.5 font-mono text-[10px] tabular-nums text-zinc-400">
+      <div className="mt-2 flex items-center justify-between gap-2 border-t border-[#252A31] pt-1.5 font-mono text-[10px] tabular-nums text-zinc-400">
         <span>{duration}</span>
         <div className="flex items-center gap-1.5">
           {typeof task.retryCount === "number" && task.retryCount > 0 && (
@@ -128,7 +128,7 @@ const ExecutionTaskNode = memo(function ExecutionTaskNode({
       <Handle
         type="source"
         position={Position.Right}
-        className="!h-2 !w-2 !border !border-white/30 !bg-[#090A0D]"
+        className="!h-2 !w-2 !border !border-white/30 !bg-[#111418]"
       />
     </div>
   );
@@ -247,7 +247,7 @@ export default function ExecutionGraphView({
         </span>
       </div>
 
-      <div className="h-[520px] w-full overflow-hidden rounded-lg border border-white/[0.08] bg-[#090A0D]">
+      <div className="h-[520px] w-full overflow-hidden rounded-lg border border-[#30363D] bg-[#111418]">
         <ReactFlowProvider>
           <ReactFlow
             nodes={flowNodes}
@@ -269,14 +269,14 @@ export default function ExecutionGraphView({
             />
             <Controls
               showInteractive={false}
-              className="!border !border-white/[0.08] !bg-[#0F1116] !shadow-none [&>button]:!border-white/[0.06] [&>button]:!bg-[#0F1116] [&>button]:!fill-zinc-300 hover:[&>button]:!bg-[#161922]"
+              className="!border !border-[#30363D] !bg-[#161A1F] !shadow-none [&>button]:!border-[#252A31] [&>button]:!bg-[#161A1F] [&>button]:!fill-zinc-300 hover:[&>button]:!bg-[#20252B]"
             />
             <MiniMap
               pannable
               zoomable
-              nodeColor="#5E6AD2"
+              nodeColor="#2F8F83"
               maskColor="rgba(9, 10, 13, 0.72)"
-              className="!hidden !border !border-white/[0.08] !bg-[#0F1116] sm:!block"
+              className="!hidden !border !border-[#30363D] !bg-[#161A1F] sm:!block"
             />
           </ReactFlow>
         </ReactFlowProvider>

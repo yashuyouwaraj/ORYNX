@@ -11,11 +11,11 @@ export interface StatTileProps {
 }
 
 const VALUE_TONE_CLASS: Record<NonNullable<StatTileProps["tone"]>, string> = {
-  default: "text-[#EDEDEF]",
-  success: "text-emerald-400",
-  info: "text-cyan-400",
-  warning: "text-amber-400",
-  error: "text-rose-400",
+  default: "text-[#E6E8EB]",
+  success: "text-[#5CC293]",
+  info: "text-[#7BA6C9]",
+  warning: "text-[#E4B87A]",
+  error: "text-[#E88B8B]",
 };
 
 export function StatTile({
@@ -51,7 +51,7 @@ export function StatTile({
 
 export function StatStrip({ children }: { children: ReactNode }) {
   return (
-    <div className="grid grid-cols-2 divide-x divide-y divide-white/[0.06] overflow-hidden rounded-lg border border-white/[0.08] bg-[#0F1116] sm:grid-cols-3 lg:grid-cols-6 lg:divide-y-0">
+    <div className="grid grid-cols-2 divide-x divide-y divide-[#30363D] overflow-hidden rounded-lg border border-[#30363D] bg-[#161A1F] sm:grid-cols-3 lg:grid-cols-6 lg:divide-y-0">
       {children}
     </div>
   );

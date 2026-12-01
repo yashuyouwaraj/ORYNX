@@ -221,7 +221,7 @@ export default function WorkflowTimeline({
               setLoadingKey(`${workflowId}|${nextCat}|${outcome}|${taskId}`);
             }
           }}
-          className="h-8 rounded-md border border-white/[0.09] bg-[#090A0D] px-2 text-xs text-zinc-200 focus:border-[#5E6AD2] focus:outline-none"
+          className="h-8 rounded-md border border-[#30363D] bg-[#111418] px-2 text-xs text-zinc-200 focus:border-[#2F8F83] focus:outline-none"
         >
           {CATEGORIES.map((item) => (
             <option key={item.label} value={item.value}>
@@ -240,7 +240,7 @@ export default function WorkflowTimeline({
               setLoadingKey(`${workflowId}|${category}|${nextOutcome}|${taskId}`);
             }
           }}
-          className="h-8 rounded-md border border-white/[0.09] bg-[#090A0D] px-2 text-xs text-zinc-200 focus:border-[#5E6AD2] focus:outline-none"
+          className="h-8 rounded-md border border-[#30363D] bg-[#111418] px-2 text-xs text-zinc-200 focus:border-[#2F8F83] focus:outline-none"
         >
           {OUTCOMES.map((item) => (
             <option key={item.label} value={item.value}>
@@ -259,7 +259,7 @@ export default function WorkflowTimeline({
               setLoadingKey(`${workflowId}|${category}|${outcome}|${nextTask}`);
             }
           }}
-          className="h-8 rounded-md border border-white/[0.09] bg-[#090A0D] px-2 text-xs text-zinc-200 focus:border-[#5E6AD2] focus:outline-none"
+          className="h-8 rounded-md border border-[#30363D] bg-[#111418] px-2 text-xs text-zinc-200 focus:border-[#2F8F83] focus:outline-none"
         >
           <option value="">All tasks</option>
           {tasks.map((task) => (
@@ -309,11 +309,11 @@ export default function WorkflowTimeline({
             return (
               <div
                 key={key}
-                className="rounded-md border border-white/[0.07] bg-[#090A0D] p-3"
+                className="rounded-md border border-[#30363D] bg-[#111418] p-3"
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <p className="truncate text-xs font-medium text-[#EDEDEF]">
+                    <p className="truncate text-xs font-medium text-[#E6E8EB]">
                       {formatEventTitle(event)}
                     </p>
                     {transition && (
@@ -339,14 +339,14 @@ export default function WorkflowTimeline({
                     type="button"
                     aria-expanded={expanded}
                     onClick={() => toggleExpanded(key)}
-                    className="font-sans text-[11px] font-medium text-[#6E7BF2] transition-colors hover:text-[#8E99F8]"
+                    className="font-sans text-[11px] font-medium text-[#4FB8A9] transition-colors hover:text-[#66CBB8]"
                   >
                     {expanded ? "Hide details" : "Details"}
                   </button>
                 </div>
 
                 {expanded && (
-                  <div className="mt-2.5 space-y-1 border-t border-white/[0.06] pt-2 text-[11px] text-zinc-400">
+                  <div className="mt-2.5 space-y-1 border-t border-[#252A31] pt-2 text-[11px] text-zinc-400">
                     {event.eventCategory && (
                       <p>Category: {event.eventCategory}</p>
                     )}
@@ -396,7 +396,7 @@ export default function WorkflowTimeline({
                       </p>
                     )}
                     {metadata && (
-                      <pre className="mt-1 overflow-x-auto rounded border border-white/[0.06] bg-[#0F1116] p-2 font-mono text-[10px] text-zinc-300">
+                      <pre className="mt-1 overflow-x-auto rounded border border-[#252A31] bg-[#161A1F] p-2 font-mono text-[10px] text-zinc-300">
                         {JSON.stringify(metadata, null, 2)}
                       </pre>
                     )}

@@ -65,7 +65,7 @@ export default function LogsAndErrorsPanel({
 
       <div
         role="note"
-        className="flex items-start gap-2.5 rounded-lg border border-white/[0.08] bg-[#0F1116] px-3.5 py-2.5 text-xs text-zinc-400"
+        className="flex items-start gap-2.5 rounded-lg border border-[#30363D] bg-[#161A1F] px-3.5 py-2.5 text-xs text-zinc-400"
       >
         <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-cyan-400" />
         <p className="leading-5">
@@ -104,7 +104,7 @@ export default function LogsAndErrorsPanel({
                   <button
                     type="button"
                     onClick={() => onSelectTask(task.id)}
-                    className="truncate font-medium text-[#EDEDEF] hover:text-cyan-300"
+                    className="truncate font-medium text-[#E6E8EB] hover:text-cyan-300"
                   >
                     {task.name}{" "}
                     <span className="font-mono text-[11px] text-zinc-400">
@@ -115,7 +115,7 @@ export default function LogsAndErrorsPanel({
                 </div>
 
                 {task.errorMessage && (
-                  <p className="mt-2 break-words rounded border border-white/[0.06] bg-[#090A0D] p-2 font-mono text-[11px] text-rose-200">
+                  <p className="mt-2 break-words rounded border border-[#252A31] bg-[#111418] p-2 font-mono text-[11px] text-rose-200">
                     {sanitizeDisplayText(task.errorMessage)}
                   </p>
                 )}
@@ -150,13 +150,13 @@ export default function LogsAndErrorsPanel({
             {errorEvents.map((ev, idx) => (
               <div
                 key={String(ev.eventId ?? ev.id ?? idx)}
-                className="rounded-md border border-white/[0.08] bg-[#0F1116] p-3 text-xs"
+                className="rounded-md border border-[#30363D] bg-[#161A1F] p-3 text-xs"
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex min-w-0 items-start gap-2">
                     <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
                     <div className="min-w-0">
-                      <p className="truncate font-medium text-[#EDEDEF]">
+                      <p className="truncate font-medium text-[#E6E8EB]">
                         {formatEventTitle(ev)}
                       </p>
                       {ev.message && (

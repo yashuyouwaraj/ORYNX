@@ -30,7 +30,7 @@ export default function RootLayout({
       lang="en"
       className={`${geistSans.variable} ${geistMono.variable} dark h-full antialiased`}
     >
-      <body className="min-h-full bg-[#090A0D] text-[#EDEDEF] antialiased">
+      <body className="min-h-full bg-[#111418] text-[#E6E8EB] antialiased">
         <AppProviders>{children}</AppProviders>
       </body>
     </html>

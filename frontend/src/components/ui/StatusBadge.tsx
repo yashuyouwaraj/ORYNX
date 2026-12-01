@@ -34,7 +34,7 @@ const STATUS_MAP: Record<string, { tone: StatusTone; pulse?: boolean }> = {
   CRITICAL: { tone: "error" },
   ERROR: { tone: "error" },
 
-  CANCELLED: { tone: "accent" },
+  CANCELLED: { tone: "neutral" },
 
   SKIPPED: { tone: "neutral" },
   IDLE: { tone: "neutral" },
@@ -47,28 +47,28 @@ const TONE_CLASSES: Record<
 > = {
   success: {
     container:
-      "border-emerald-500/25 bg-emerald-500/10 text-emerald-300",
-    dot: "bg-emerald-400",
+      "border-[#3D9970]/40 bg-[#3D9970]/12 text-[#5CC293]",
+    dot: "bg-[#5CC293]",
   },
   info: {
-    container: "border-cyan-500/25 bg-cyan-500/10 text-cyan-300",
-    dot: "bg-cyan-400",
+    container: "border-[#5C85A6]/40 bg-[#5C85A6]/12 text-[#7BA6C9]",
+    dot: "bg-[#7BA6C9]",
   },
   warning: {
-    container: "border-amber-500/25 bg-amber-500/10 text-amber-300",
-    dot: "bg-amber-400",
+    container: "border-[#D6A35D]/40 bg-[#D6A35D]/12 text-[#E4B87A]",
+    dot: "bg-[#D6A35D]",
   },
   error: {
-    container: "border-rose-500/25 bg-rose-500/10 text-rose-300",
-    dot: "bg-rose-400",
+    container: "border-[#D96C6C]/40 bg-[#D96C6C]/12 text-[#E88B8B]",
+    dot: "bg-[#D96C6C]",
   },
   accent: {
-    container: "border-indigo-400/30 bg-indigo-500/15 text-indigo-300",
-    dot: "bg-indigo-400",
+    container: "border-[#2F8F83]/45 bg-[#2F8F83]/14 text-[#4FB8A9]",
+    dot: "bg-[#3AA394]",
   },
   neutral: {
-    container: "border-white/10 bg-white/[0.04] text-zinc-400",
-    dot: "bg-zinc-500",
+    container: "border-[#30363D] bg-[#20252B] text-[#9AA3AD]",
+    dot: "bg-[#737D88]",
   },
 };
 

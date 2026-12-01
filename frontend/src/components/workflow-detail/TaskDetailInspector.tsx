@@ -43,7 +43,7 @@ function JsonBlock({
           </span>
         )}
       </div>
-      <pre className="max-h-48 overflow-auto rounded-md border border-white/[0.06] bg-[#090A0D] p-2.5 font-mono text-[11px] leading-4 text-zinc-300">
+      <pre className="max-h-48 overflow-auto rounded-md border border-[#252A31] bg-[#111418] p-2.5 font-mono text-[11px] leading-4 text-zinc-300">
         {sanitized.formatted}
       </pre>
     </div>
@@ -59,8 +59,8 @@ export default function TaskDetailInspector({
 }: TaskDetailInspectorProps) {
   if (!task) {
     return (
-      <div className="flex h-full flex-col bg-[#0F1116]">
-        <div className="border-b border-white/[0.06] px-3.5 py-2.5">
+      <div className="flex h-full flex-col bg-[#161A1F]">
+        <div className="border-b border-[#252A31] px-3.5 py-2.5">
           <p className="text-[11px] font-semibold uppercase tracking-[0.05em] text-zinc-400">
             Execution Inspector
           </p>
@@ -72,10 +72,10 @@ export default function TaskDetailInspector({
         <div className="flex-1 space-y-3.5 overflow-y-auto p-3.5 text-xs">
           {workflow ? (
             <>
-              <div className="space-y-2 rounded-md border border-white/[0.07] bg-[#090A0D] p-3">
+              <div className="space-y-2 rounded-md border border-[#30363D] bg-[#111418] p-3">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-zinc-500">Workflow ID</span>
-                  <span className="font-mono text-[#EDEDEF]">#{workflow.id}</span>
+                  <span className="font-mono text-[#E6E8EB]">#{workflow.id}</span>
                 </div>
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-zinc-500">Status</span>
@@ -83,7 +83,7 @@ export default function TaskDetailInspector({
                 </div>
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-zinc-500">Tasks</span>
-                  <span className="font-mono tabular-nums text-[#EDEDEF]">
+                  <span className="font-mono tabular-nums text-[#E6E8EB]">
                     {allTasks.length}
                   </span>
                 </div>
@@ -111,7 +111,7 @@ export default function TaskDetailInspector({
 
               <div className="space-y-1">
                 <p className="text-[11px] font-medium text-zinc-400">Goal</p>
-                <p className="rounded-md border border-white/[0.07] bg-[#090A0D] p-2.5 text-xs leading-5 text-zinc-300">
+                <p className="rounded-md border border-[#30363D] bg-[#111418] p-2.5 text-xs leading-5 text-zinc-300">
                   {workflow.goal}
                 </p>
               </div>
@@ -146,8 +146,8 @@ export default function TaskDetailInspector({
   const deps = task.dependsOn ?? [];
 
   return (
-    <div className="flex h-full flex-col bg-[#0F1116]">
-      <div className="flex items-center justify-between gap-2 border-b border-white/[0.06] px-3.5 py-2.5">
+    <div className="flex h-full flex-col bg-[#161A1F]">
+      <div className="flex items-center justify-between gap-2 border-b border-[#252A31] px-3.5 py-2.5">
         <div className="min-w-0">
           <p className="text-[11px] font-semibold uppercase tracking-[0.05em] text-zinc-400">
             Task Inspector
@@ -161,7 +161,7 @@ export default function TaskDetailInspector({
 
       <div className="flex-1 space-y-3.5 overflow-y-auto p-3.5 text-xs">
         <div>
-          <p className="text-[13px] font-semibold text-[#EDEDEF]">{task.name}</p>
+          <p className="text-[13px] font-semibold text-[#E6E8EB]">{task.name}</p>
           <p className="mt-0.5 font-mono text-[11px] text-zinc-500">
             ID #{task.id} · {task.taskType ?? "NOOP"} ·{" "}
             {task.joinPolicy ?? "ALL_SUCCESS"}
@@ -180,12 +180,12 @@ export default function TaskDetailInspector({
           </div>
         )}
 
-        <div className="grid grid-cols-2 gap-2 rounded-md border border-white/[0.07] bg-[#090A0D] p-3">
+        <div className="grid grid-cols-2 gap-2 rounded-md border border-[#30363D] bg-[#111418] p-3">
           <div>
             <p className="text-[10px] uppercase tracking-wider text-zinc-500">
               Duration
             </p>
-            <p className="mt-0.5 font-mono text-xs font-medium tabular-nums text-[#EDEDEF]">
+            <p className="mt-0.5 font-mono text-xs font-medium tabular-nums text-[#E6E8EB]">
               {duration}
             </p>
           </div>
@@ -193,7 +193,7 @@ export default function TaskDetailInspector({
             <p className="text-[10px] uppercase tracking-wider text-zinc-500">
               Retries
             </p>
-            <p className="mt-0.5 font-mono text-xs font-medium tabular-nums text-[#EDEDEF]">
+            <p className="mt-0.5 font-mono text-xs font-medium tabular-nums text-[#E6E8EB]">
               {task.retryCount ?? 0} / {task.maxRetries ?? 0}
             </p>
           </div>
@@ -213,7 +213,7 @@ export default function TaskDetailInspector({
               {task.executionOrder ?? "-"}
             </p>
           </div>
-          <div className="col-span-2 border-t border-white/[0.06] pt-2">
+          <div className="col-span-2 border-t border-[#252A31] pt-2">
             <p className="text-[10px] uppercase tracking-wider text-zinc-500">
               Timing Window
             </p>
@@ -242,7 +242,7 @@ export default function TaskDetailInspector({
                   key={depKey}
                   type="button"
                   onClick={() => onSelectTaskByKey(depKey)}
-                  className="rounded border border-white/[0.09] bg-[#090A0D] px-2 py-0.5 font-mono text-[11px] text-cyan-300 transition-colors hover:border-cyan-400/50 hover:bg-[#161922]"
+                  className="rounded border border-[#30363D] bg-[#111418] px-2 py-0.5 font-mono text-[11px] text-cyan-300 transition-colors hover:border-cyan-400/50 hover:bg-[#20252B]"
                 >
                   {depKey}
                 </button>
@@ -262,7 +262,7 @@ export default function TaskDetailInspector({
                 <Link
                   key={traceId}
                   href={`/observability?traceId=${encodeURIComponent(traceId)}`}
-                  className="flex items-center justify-between gap-2 rounded-md border border-white/[0.08] bg-[#090A0D] px-2.5 py-1.5 font-mono text-[11px] text-cyan-300 transition-colors hover:border-cyan-400/40 hover:bg-[#161922]"
+                  className="flex items-center justify-between gap-2 rounded-md border border-[#30363D] bg-[#111418] px-2.5 py-1.5 font-mono text-[11px] text-cyan-300 transition-colors hover:border-cyan-400/40 hover:bg-[#20252B]"
                 >
                   <span className="truncate">{traceId}</span>
                   <ExternalLink className="h-3 w-3 shrink-0" />

@@ -130,12 +130,12 @@ function WorkflowDesignerInner() {
         animated: false,
         markerEnd: {
           type: MarkerType.ArrowClosed,
-          color: isSelected ? "#6E7BF2" : "#52525B",
+          color: isSelected ? "#3AA394" : "#52525B",
           width: 16,
           height: 16,
         },
         style: {
-          stroke: isSelected ? "#6E7BF2" : "#3F3F46",
+          stroke: isSelected ? "#3AA394" : "#3F3F46",
           strokeWidth: isSelected ? 2 : 1.5,
         },
       };
@@ -310,9 +310,9 @@ function WorkflowDesignerInner() {
   };
 
   return (
-    <div className="flex h-[calc(100vh-92px)] min-h-[560px] flex-col overflow-hidden rounded-lg border border-white/[0.08] bg-[#090A0D]">
+    <div className="flex h-[calc(100vh-92px)] min-h-[560px] flex-col overflow-hidden rounded-lg border border-[#30363D] bg-[#111418]">
       {/* Designer Header Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] bg-[#0F1116] px-3 py-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#252A31] bg-[#161A1F] px-3 py-2">
         <div className="flex min-w-0 items-center gap-2">
           <Tooltip title="Toggle task palette">
             <IconButton
@@ -326,7 +326,7 @@ function WorkflowDesignerInner() {
 
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <h1 className="truncate text-sm font-semibold text-[#EDEDEF]">
+              <h1 className="truncate text-sm font-semibold text-[#E6E8EB]">
                 {draft.name.trim() || "Untitled Workflow Draft"}
               </h1>
               {createdWorkflowId !== null ? (
@@ -431,7 +431,7 @@ function WorkflowDesignerInner() {
       </div>
 
       {feedbackError && (
-        <div className="flex items-center justify-between gap-2 border-b border-white/[0.06] bg-[#0F1116] px-3 py-2">
+        <div className="flex items-center justify-between gap-2 border-b border-[#252A31] bg-[#161A1F] px-3 py-2">
           <div className="min-w-0 flex-1">
             <ErrorState
               compact
@@ -467,7 +467,7 @@ function WorkflowDesignerInner() {
         {/* Left Task Palette (Desktop) */}
         <aside
           aria-label="Task node palette"
-          className="hidden w-[236px] shrink-0 border-r border-white/[0.06] lg:block"
+          className="hidden w-[236px] shrink-0 border-r border-[#252A31] lg:block"
         >
           <NodePalette
             onAddNode={(type) => {
@@ -479,7 +479,7 @@ function WorkflowDesignerInner() {
 
         {/* Center Interactive React Flow Canvas */}
         <div
-          className="relative min-w-0 flex-1 bg-[#090A0D]"
+          className="relative min-w-0 flex-1 bg-[#111418]"
           onDragOver={onDragOver}
           onDrop={onDrop}
         >
@@ -512,25 +512,25 @@ function WorkflowDesignerInner() {
             />
             <Controls
               showInteractive={false}
-              className="!border !border-white/[0.08] !bg-[#0F1116] !shadow-none [&>button]:!border-white/[0.06] [&>button]:!bg-[#0F1116] [&>button]:!fill-zinc-300 hover:[&>button]:!bg-[#161922]"
+              className="!border !border-[#30363D] !bg-[#161A1F] !shadow-none [&>button]:!border-[#252A31] [&>button]:!bg-[#161A1F] [&>button]:!fill-zinc-300 hover:[&>button]:!bg-[#20252B]"
             />
             <MiniMap
               pannable
               zoomable
-              nodeColor="#5E6AD2"
+              nodeColor="#2F8F83"
               maskColor="rgba(9, 10, 13, 0.72)"
-              className="!hidden !border !border-white/[0.08] !bg-[#0F1116] sm:!block"
+              className="!hidden !border !border-[#30363D] !bg-[#161A1F] sm:!block"
             />
           </ReactFlow>
 
           {/* Empty Canvas Onboarding */}
           {draft.nodes.length === 0 && (
             <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-6">
-              <div className="pointer-events-auto max-w-md rounded-lg border border-white/[0.08] bg-[#0F1116]/95 p-5 text-center">
-                <div className="mx-auto mb-2.5 flex h-8 w-8 items-center justify-center rounded-md border border-[#5E6AD2]/35 bg-[#5E6AD2]/15 text-[#6E7BF2]">
+              <div className="pointer-events-auto max-w-md rounded-lg border border-[#30363D] bg-[#161A1F]/95 p-5 text-center">
+                <div className="mx-auto mb-2.5 flex h-8 w-8 items-center justify-center rounded-md border border-[#2F8F83]/35 bg-[#2F8F83]/15 text-[#3AA394]">
                   <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
                 </div>
-                <h2 className="text-sm font-semibold text-[#EDEDEF]">
+                <h2 className="text-sm font-semibold text-[#E6E8EB]">
                   Start building your workflow DAG
                 </h2>
                 <p className="mt-1 text-xs leading-5 text-zinc-400">
@@ -573,7 +573,7 @@ function WorkflowDesignerInner() {
         {/* Right Contextual Inspector (Desktop) */}
         <aside
           aria-label="Node and workflow inspector"
-          className="hidden w-[330px] shrink-0 border-l border-white/[0.06] lg:block"
+          className="hidden w-[330px] shrink-0 border-l border-[#252A31] lg:block"
         >
           <NodeInspector {...inspectorProps} />
         </aside>
@@ -610,10 +610,10 @@ function WorkflowDesignerInner() {
         fullWidth
         aria-labelledby="reset-draft-dialog-title"
       >
-        <div className="bg-[#0F1116] p-4">
+        <div className="bg-[#161A1F] p-4">
           <h2
             id="reset-draft-dialog-title"
-            className="text-sm font-semibold text-[#EDEDEF]"
+            className="text-sm font-semibold text-[#E6E8EB]"
           >
             Reset local workflow draft?
           </h2>

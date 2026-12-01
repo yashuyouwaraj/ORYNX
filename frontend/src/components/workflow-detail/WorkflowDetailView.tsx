@@ -538,7 +538,7 @@ export default function WorkflowDetailView({
         {/* Split Workspace + Inspector */}
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_350px]">
           <div className="min-w-0 space-y-4">
-            <div className="rounded-lg border border-white/[0.08] bg-[#0F1116]">
+            <div className="rounded-lg border border-[#30363D] bg-[#161A1F]">
               <Tabs
                 value={activeTab}
                 onChange={(_e, val: DetailTab) => setActiveTab(val)}
@@ -638,7 +638,7 @@ export default function WorkflowDetailView({
           {/* Desktop Right Inspector */}
           <aside
             aria-label="Task execution inspector"
-            className="hidden overflow-hidden rounded-lg border border-white/[0.08] bg-[#0F1116] lg:block lg:max-h-[680px]"
+            className="hidden overflow-hidden rounded-lg border border-[#30363D] bg-[#161A1F] lg:block lg:max-h-[680px]"
           >
             <TaskDetailInspector
               workflow={workflow}
@@ -678,10 +678,10 @@ export default function WorkflowDetailView({
         fullWidth
         aria-labelledby="cancel-workflow-dialog-title"
       >
-        <div className="bg-[#0F1116] p-4">
+        <div className="bg-[#161A1F] p-4">
           <h2
             id="cancel-workflow-dialog-title"
-            className="text-sm font-semibold text-[#EDEDEF]"
+            className="text-sm font-semibold text-[#E6E8EB]"
           >
             Cancel workflow #{workflowId}?
           </h2>

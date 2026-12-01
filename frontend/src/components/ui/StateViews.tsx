@@ -23,14 +23,14 @@ export function EmptyState({
   return (
     <div
       role="status"
-      className={`flex flex-col items-center justify-center rounded-lg border border-white/[0.06] bg-[#0F1116] text-center ${
+      className={`flex flex-col items-center justify-center rounded-lg border border-[#30363D] bg-[#161A1F] text-center ${
         compact ? "px-4 py-8" : "px-6 py-12"
       }`}
     >
-      <div className="mb-2.5 flex h-8 w-8 items-center justify-center rounded-md border border-white/[0.08] bg-[#161922] text-zinc-400">
+      <div className="mb-2.5 flex h-8 w-8 items-center justify-center rounded-md border border-[#30363D] bg-[#20252B] text-[#9AA3AD]">
         {icon ?? <Inbox className="h-4 w-4" aria-hidden="true" />}
       </div>
-      <p className="text-[13px] font-medium text-[#EDEDEF]">{title}</p>
+      <p className="text-[13px] font-medium text-[#E6E8EB]">{title}</p>
       <p className="mt-1 max-w-sm text-xs leading-5 text-zinc-500">
         {description}
       </p>
@@ -106,7 +106,7 @@ export function LoadingSkeleton({
     <div
       role="status"
       aria-label="Loading content"
-      className="space-y-2 rounded-lg border border-white/[0.06] bg-[#0F1116] p-3"
+      className="space-y-2 rounded-lg border border-[#30363D] bg-[#161A1F] p-3"
     >
       {Array.from({ length: rows }).map((_, i) => (
         <Skeleton
