@@ -305,3 +305,43 @@ test("all DX snippets pass validateDesignerDraft and buildSanitizedTaskConfigSni
     );
   }
 });
+
+test("Audit remediation: buildSanitizedTaskConfigSnippet scrubs credentials while preserving {{secret:...}} refs, and UTF-8 byte limits handle multi-byte chars", async () => {
+  const { buildSanitizedTaskConfigSnippet, classifyTaskFailure } =
+    await dxHelpersPromise;
+
+  const draft = makeTwoNodeDraft();
+  draft.nodes[0]!.config = {
+    method: "POST",
+    url: "https://user:secretpass@api.example.com/v1/hook",
+    headersJson: JSON.stringify({
+      Authorization: "Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig",
+      "X-Vault-Ref": "Bearer {{secret:API_INGEST_TOKEN}}",
+    }),
+    bodyText: "token=sk-live-123456",
+  };
+  const snippet = buildSanitizedTaskConfigSnippet(draft.nodes[0]!);
+  const serialized = JSON.stringify(snippet);
+  assert.equal(serialized.includes("secretpass"), false);
+  assert.equal(serialized.includes("eyJhbGciOiJIUzI1NiJ9"), false);
+  assert.equal(serialized.includes("{{secret:API_INGEST_TOKEN}}"), true);
+
+  // HTTP 404 on /api/v1/secrets should not be misclassified as SECRET_ERROR
+  assert.equal(
+    classifyTaskFailure("HTTP_CALL failed with status 404 on /api/v1/secrets")
+      ?.category,
+    "NETWORK_HTTP",
+  );
+
+  // 4100 4-byte emoji chars = 8200 UTF-16 code units, 16400 UTF-8 bytes (> 16384)
+  const unicodeDraft = makeTwoNodeDraft();
+  unicodeDraft.nodes[1]!.config.rawConfigJson = JSON.stringify({
+    operation: "UPPERCASE",
+    value: "🚀".repeat(4100),
+  });
+  assert.ok(
+    validateDesignerDraft(unicodeDraft).issues.some(
+      (i) => i.code === "CONFIG_BYTES_EXCEEDED",
+    ),
+  );
+});

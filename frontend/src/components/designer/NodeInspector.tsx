@@ -79,7 +79,7 @@ export default function NodeInspector({
 
   const copyText = (id: string, text: string) => {
     if (typeof navigator !== "undefined" && navigator.clipboard) {
-      void navigator.clipboard.writeText(text);
+      navigator.clipboard.writeText(text).catch(() => {});
     }
     setCopiedId(id);
     setTimeout(() => {

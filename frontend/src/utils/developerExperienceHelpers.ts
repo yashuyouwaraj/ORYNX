@@ -5,6 +5,10 @@ import type {
   HttpMethod,
 } from "@/lib/designer/types";
 import { tryParseJsonObject } from "@/lib/designer/validation";
+import {
+  sanitizeDisplayText,
+  sanitizeJsonPayload,
+} from "@/utils/workflowDetailHelpers";
 
 export interface OutputFieldHint {
   field: string;
@@ -239,7 +243,14 @@ export function classifyTaskFailure(
       actionHref: "/integrations",
     };
   }
-  if (msg.includes("secret")) {
+  if (
+    msg.includes("unowned secret") ||
+    msg.includes("unavailable or unowned secret") ||
+    msg.includes("secretresolution") ||
+    msg.includes("secret placeholder") ||
+    msg.includes("reference secrets") ||
+    msg.includes("secret not found")
+  ) {
     return {
       category: "SECRET_ERROR",
       label: "Secret Resolution",
@@ -308,6 +319,24 @@ export function classifyTaskFailure(
   };
 }
 
+function parseSanitizedObject(
+  raw: string | undefined,
+): Record<string, unknown> | undefined {
+  const parsed = tryParseJsonObject(raw);
+  if (!parsed.ok || !parsed.value) return undefined;
+  const sanitized = sanitizeJsonPayload(JSON.stringify(parsed.value), 65_536);
+  if (!sanitized) return undefined;
+  try {
+    const obj: unknown = JSON.parse(sanitized.formatted);
+    if (obj && typeof obj === "object" && !Array.isArray(obj)) {
+      return obj as Record<string, unknown>;
+    }
+  } catch {
+    // Fallback to raw parsed object if truncated
+  }
+  return parsed.value;
+}
+
 export function buildSanitizedTaskConfigSnippet(
   node: DesignerNode,
 ): Record<string, unknown> {
@@ -315,25 +344,21 @@ export function buildSanitizedTaskConfigSnippet(
   if (node.taskType === "HTTP_CALL") {
     const httpCfg: Record<string, unknown> = {
       method: node.config.method ?? "GET",
-      url: node.config.url?.trim() ?? "",
+      url: sanitizeDisplayText(node.config.url?.trim() ?? ""),
     };
-    const headersParsed = tryParseJsonObject(node.config.headersJson);
-    if (headersParsed.ok && headersParsed.value) {
-      httpCfg.headers = headersParsed.value;
+    const safeHeaders = parseSanitizedObject(node.config.headersJson);
+    if (safeHeaders) {
+      httpCfg.headers = safeHeaders;
     }
     if (node.config.bodyText && node.config.bodyText.trim() !== "") {
-      httpCfg.body = node.config.bodyText;
+      httpCfg.body = sanitizeDisplayText(node.config.bodyText);
     }
     config = httpCfg;
   } else {
-    const rawParsed = tryParseJsonObject(node.config.rawConfigJson);
-    if (rawParsed.ok && rawParsed.value) {
-      config = rawParsed.value;
-    }
+    config = parseSanitizedObject(node.config.rawConfigJson);
   }
 
-  const whenParsed = tryParseJsonObject(node.whenJson);
-  const when = whenParsed.ok && whenParsed.value ? whenParsed.value : undefined;
+  const when = parseSanitizedObject(node.whenJson);
 
   return {
     taskKey: node.taskKey.trim(),
