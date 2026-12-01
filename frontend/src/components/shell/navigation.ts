@@ -43,6 +43,13 @@ export const PRIMARY_NAV_ITEMS: NavItem[] = [
     description: "Visual workflow DAG authoring, validation, and task config",
   },
   {
+    id: "templates",
+    label: "Templates",
+    href: "/templates",
+    shortcut: "G L",
+    description: "Curated workflow blueprints and instant DAG instantiation",
+  },
+  {
     id: "observability",
     label: "Observability",
     href: "/observability",
@@ -69,6 +76,12 @@ export function resolveRouteContext(pathname: string): {
   title: string;
   section: string;
 } {
+  if (pathname === "/templates" || pathname.startsWith("/templates/")) {
+    return {
+      title: "Workflow Templates",
+      section: "Authoring",
+    };
+  }
   if (pathname === "/permissions" || pathname.startsWith("/permissions/")) {
     return {
       title: "RBAC & Permissions",

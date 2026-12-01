@@ -152,6 +152,16 @@ export default function CommandPalette({
         },
       },
       {
+        id: "nav-templates",
+        group: "Navigation",
+        label: "Go to Workflow Templates",
+        meta: "/templates",
+        onSelect: () => {
+          closePalette();
+          router.push("/templates");
+        },
+      },
+      {
         id: "nav-observability",
         group: "Navigation",
         label: "Go to Observability & Traces",
