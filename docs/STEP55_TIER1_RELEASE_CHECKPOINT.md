@@ -51,21 +51,23 @@
 
 ## 4. Tier 1 Release Readiness Checklist
 
-| Domain | Item | Classification | Evidence / Notes |
-|---|---|---|---|
-| **Application** | Core workflow CRUD, Designer, Templates, Analytics | **VERIFIED WITH LIMITATIONS** | 108/108 frontend tests, lint, typecheck, and Next.js production build (14 routes) pass; browser QA & live E2E not run in Step 55. |
-| **Application** | Integrations & Webhooks | **VERIFIED WITH LIMITATIONS** | `HTTP_CALL` & outbound webhooks supported; native connectors (`Planned`) and inbound webhooks (`Not implemented`) clearly disclosed. |
-| **Reliability** | DAG validation, retries, outbox, lease fencing | **VERIFIED WITH LIMITATIONS** | `gateway-service` (113/113), `planning-service` (30/30), `auth-service` (28/28), `execution-service` (180/180) pass; multi-container live failover not re-run in Step 55. |
-| **Infrastructure** | PostgreSQL 17 + Flyway migrations | **VERIFIED** | `Step32AuthFlywayPostgreSqlTest` & Testcontainers PostgreSQL 17 tests pass; `ddl-auto=validate` enforced. |
-| **Infrastructure** | Docker Compose & `.env.example` | **VERIFIED WITH LIMITATIONS** | `validate-env.ps1` (`errors=0`) & `docker compose config -q` pass; suitable for local dev & isolated multi-container verification, **not** multi-node cloud HA production. |
-| **Security** | Auth, RBAC, Secrets Vault, SSRF, `npm audit` | **VERIFIED** | Verified across `gateway-service`, `auth-service`, `planning-service`, `execution-service`, and `npm audit` (0 high/critical). |
-| **Observability** | W3C traceparent, OTel, Prometheus, Grafana, Loki, Tempo | **VERIFIED WITH LIMITATIONS** | Trace/correlation headers verified in unit/integration tests; full `--profile observability` stack not booted in Step 55. |
-| **Deployment** | Production cloud deployment readiness | **NOT IMPLEMENTED** | Requires managed HA Postgres/Redis/Kafka, TLS termination, external KMS, and Kubernetes/cloud IaC outside Tier 1 scope. |
+| Domain | Item | Classification | Verification Basis | Evidence / Notes |
+|---|---|---|---|---|
+| **Application** | Core workflow CRUD, Designer, Templates, Analytics | **VERIFIED WITH LIMITATIONS** | Source + Unit Tests + Build | 108/108 frontend tests, lint, typecheck, and Next.js production build (14 routes) pass; interactive browser QA & live E2E not run in Step 55. |
+| **Application** | Integrations & Webhooks | **VERIFIED WITH LIMITATIONS** | Source + Unit Tests | `HTTP_CALL` & outbound webhooks supported; native connectors (`Planned`) and inbound webhooks (`Not implemented`) clearly disclosed. |
+| **Reliability** | DAG validation, retries, outbox, lease fencing | **VERIFIED WITH LIMITATIONS** | Source + Unit/Testcontainers | `gateway-service` (113), `planning-service` (30), `auth-service` (28), `execution-service` (180), `orchestrator-service` (373) pass with `.github/workflows/ci.yml` exclusions (15 integration/actuator classes excluded); multi-container live failover not re-run in Step 55. |
+| **Infrastructure** | PostgreSQL 17 + Flyway migrations | **VERIFIED** | Testcontainers Runtime | `Step32AuthFlywayPostgreSqlTest` & PostgreSQL 17 Testcontainers pass across `auth`, `execution`, and `orchestrator`; `ddl-auto=validate` enforced. |
+| **Infrastructure** | Kafka KRaft & Redis coordination | **VERIFIED WITH LIMITATIONS** | Source + Config + Unit Tests | Lua scripts (`admit_workflow.lua`, `release_lock.lua`), outbox/DLT, and `FAIL_CLOSED` policies verified in source & unit tests; live multi-broker Kafka/Redis runtime not booted in Step 55. |
+| **Infrastructure** | Docker Compose & `.env.example` | **VERIFIED WITH LIMITATIONS** | Config Validation | `validate-env.ps1` (`errors=0`) & `docker compose config -q` pass; dev defaults (`KAFKA_AUTO_CREATE_TOPICS_ENABLE=true`, `replication-factor=1`) are **not** production HA defaults. |
+| **Security** | Auth, RBAC, Secrets Vault, SSRF, `npm audit` | **VERIFIED** | Source + Unit Tests + Audit | Verified across `gateway-service`, `auth-service`, `planning-service`, `execution-service`, and `npm audit --omit=dev --audit-level=high` (0 high/critical). |
+| **Observability** | W3C traceparent, OTel, Prometheus, Grafana, Loki, Tempo | **VERIFIED WITH LIMITATIONS** | Source + Config + Unit Tests | Trace/correlation headers verified in unit/integration tests; full `--profile observability` stack not booted in Step 55. |
+| **Deployment** | Production cloud deployment readiness | **NOT IMPLEMENTED** | Config + Docs | Requires managed HA Postgres/Redis/Kafka, TLS termination, external KMS, and Kubernetes/cloud IaC outside Tier 1 scope. |
 
 ---
 
-## 5. Known Limitations & Release Risks
-1. **Browser QA:** Interactive browser QA at `1440x900`, `1024x768`, and `390x844` was not executed on this host (Chrome DevTools remote debugging unavailable; Playwright not installed).
-2. **Live Multi-Container E2E:** `scripts/release/verify-release.ps1` was not executed during Step 55.
-3. **Analytics Scope:** Backend does not provide server-side date-range queries, time-series buckets, or global failure-category aggregation; `/analytics` date/status filters apply to a bounded fetched window (up to 100 workflows).
-4. **Deployment Target:** Current Docker Compose topology is **Development & Local Integration Ready**; production deployment requires external HA data stores, TLS ingress, and managed secret rotation.
+## 5. CI Test Scope & Known Limitations
+1. **CI Test Exclusions:** Following `.github/workflows/ci.yml`, 15 Spring context/full-broker integration classes were excluded during Maven runs (`auth-service`: 3, `execution-service`: 2, `orchestrator-service`: 10).
+2. **Browser QA:** Interactive browser QA at `1440x900`, `1024x768`, and `390x844` was not executed on this host (Chrome DevTools remote debugging unavailable; Playwright not installed).
+3. **Live Multi-Container E2E:** `scripts/release/verify-release.ps1` was not executed during Step 55.
+4. **Analytics Scope:** Backend does not provide server-side date-range queries, time-series buckets, or global failure-category aggregation; `/analytics` date/status filters apply to a bounded fetched window (up to 100 workflows).
+5. **Deployment Target:** Current Docker Compose topology is **Development & Local Integration Ready**; production deployment requires external HA data stores, TLS ingress, `KAFKA_AUTO_CREATE_TOPICS_ENABLE=false`, and managed secret rotation.
