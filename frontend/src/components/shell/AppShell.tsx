@@ -20,6 +20,7 @@ import {
   Menu,
   PanelLeftClose,
   PanelLeftOpen,
+  Plug,
   Search,
   Server,
   ShieldCheck,
@@ -172,6 +173,12 @@ export default function AppShell({
           router.push("/templates");
           return;
         }
+        if (keyLower === "i") {
+          e.preventDefault();
+          clearChord();
+          router.push("/integrations");
+          return;
+        }
         clearChord();
       }
 
@@ -227,6 +234,9 @@ export default function AppShell({
     }
     if (id === "templates") {
       return <LayoutTemplate className={cls} aria-hidden="true" />;
+    }
+    if (id === "integrations") {
+      return <Plug className={cls} aria-hidden="true" />;
     }
     return <LayoutGrid className={cls} aria-hidden="true" />;
   };
@@ -506,6 +516,7 @@ export default function AppShell({
               { keys: "G then T", desc: "Go to Tenant & Organization" },
               { keys: "G then P", desc: "Go to RBAC & Permissions" },
               { keys: "G then L", desc: "Go to Workflow Templates" },
+              { keys: "G then I", desc: "Go to Integrations" },
               { keys: "[", desc: "Toggle navigation sidebar" },
               { keys: "?", desc: "Show keyboard shortcuts" },
               { keys: "Esc", desc: "Close active modal or palette" },

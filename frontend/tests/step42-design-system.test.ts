@@ -31,6 +31,7 @@ test("navigation config exposes only real application routes and resolves contex
       "/workers",
       "/designer",
       "/templates",
+      "/integrations",
       "/observability",
       "/organization",
       "/permissions",

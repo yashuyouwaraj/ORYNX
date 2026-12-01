@@ -162,6 +162,16 @@ export default function CommandPalette({
         },
       },
       {
+        id: "nav-integrations",
+        group: "Navigation",
+        label: "Go to Integrations",
+        meta: "/integrations",
+        onSelect: () => {
+          closePalette();
+          router.push("/integrations");
+        },
+      },
+      {
         id: "nav-observability",
         group: "Navigation",
         label: "Go to Observability & Traces",

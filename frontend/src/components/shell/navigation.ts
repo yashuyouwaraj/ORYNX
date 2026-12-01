@@ -50,6 +50,13 @@ export const PRIMARY_NAV_ITEMS: NavItem[] = [
     description: "Curated workflow blueprints and instant DAG instantiation",
   },
   {
+    id: "integrations",
+    label: "Integrations",
+    href: "/integrations",
+    shortcut: "G I",
+    description: "HTTP_CALL capabilities, outbound webhooks, and connector roadmap",
+  },
+  {
     id: "observability",
     label: "Observability",
     href: "/observability",
@@ -76,6 +83,12 @@ export function resolveRouteContext(pathname: string): {
   title: string;
   section: string;
 } {
+  if (pathname === "/integrations" || pathname.startsWith("/integrations/")) {
+    return {
+      title: "Integrations",
+      section: "Connectivity",
+    };
+  }
   if (pathname === "/templates" || pathname.startsWith("/templates/")) {
     return {
       title: "Workflow Templates",
