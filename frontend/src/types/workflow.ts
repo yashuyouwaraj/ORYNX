@@ -56,3 +56,9 @@ export interface DashboardSummary {
   createdWorkflows: number;
   cancelledWorkflows: number;
 }
+
+export interface PlatformHealth {
+  gateway?: string;
+  orchestrator?: string;
+  planning?: string;
+}
