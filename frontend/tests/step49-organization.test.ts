@@ -302,3 +302,48 @@ test("Step 49 API functions send correlation/auth headers and preserve HTTP erro
     globalThis.fetch = originalFetch;
   }
 });
+
+test("Audit remediation: secret length/byte bounds, JWT/PEM redaction, and 401 status preservation", async () => {
+  // SecretService.java enforces max 64-char key and 8192 UTF-8 byte value
+  assert.ok(validateSecretInput("A".repeat(65), "valid"));
+  assert.equal(validateSecretInput("A".repeat(64), "valid"), null);
+  assert.ok(validateSecretInput("VALID_KEY", "x".repeat(8193)));
+  assert.equal(validateSecretInput("VALID_KEY", "x".repeat(8192)), null);
+
+  // sanitizeDisplayText scrubs raw JWTs and PEM private key blocks
+  const jwt = buildMockJwt({ sub: "u@orynx.dev", userId: 1 });
+  const scrubbedJwt = sanitizeDisplayText(`Auth failed for ${jwt}`);
+  assert.equal(scrubbedJwt.includes(jwt), false);
+  assert.ok(scrubbedJwt.includes("[REDACTED_JWT]"));
+
+  const pem = "-----BEGIN PRIVATE KEY-----MIIEvQIBADANBg-----END PRIVATE KEY-----";
+  const scrubbedPem = sanitizeDisplayText(`Key error: ${pem}`);
+  assert.equal(scrubbedPem.includes("MIIEvQIBADANBg"), false);
+  assert.ok(scrubbedPem.includes("[REDACTED_KEY]"));
+
+  // decodeJwtClaims handles non-finite numbers and unicode safely
+  const unicodeJwt = buildMockJwt({ sub: "ünîcødé@orynx.dev", userId: "not-num" });
+  const decoded = decodeJwtClaims(unicodeJwt);
+  assert.ok(decoded);
+  assert.equal(decoded.subject, "ünîcødé@orynx.dev");
+  assert.equal(decoded.userId, null);
+
+  // fetchWithCorrelation preserves .status on 401 responses
+  const { verifyUserProfile } = await import("../src/services/api.ts");
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () =>
+    new Response(JSON.stringify({ message: "Unauthorized" }), {
+      status: 401,
+    })) as typeof fetch;
+  try {
+    await assert.rejects(
+      () => verifyUserProfile("expired-tok"),
+      (err: unknown) =>
+        err instanceof Error &&
+        (err as Error & { status?: number }).status === 401 &&
+        extractHttpStatus(err) === 401,
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

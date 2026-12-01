@@ -4,7 +4,8 @@ import type {
   TenantJwtClaims,
 } from "@/types/organization";
 
-const SECRET_KEY_PATTERN = /^[A-Za-z0-9_.-]{1,128}$/;
+const SECRET_KEY_PATTERN = /^[A-Za-z0-9_.-]{1,64}$/;
+const MAX_SECRET_VALUE_BYTES = 8_192;
 
 function decodeBase64Url(segment: string): string | null {
   try {
@@ -93,6 +94,8 @@ export function sanitizeDisplayText(value: unknown, maxLen = 240): string {
   if (typeof value !== "string") return "";
   const cleaned = value
     .replace(/[\u0000-\u001F\u007F]/g, " ")
+    .replace(/-----BEGIN [A-Z0-9 ]+-----[\s\S]*?(-----END [A-Z0-9 ]+-----|$)/gi, "[REDACTED_KEY]")
+    .replace(/\beyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]*/g, "[REDACTED_JWT]")
     .replace(/\bBearer\s+[A-Za-z0-9._-]+/gi, "Bearer [REDACTED]")
     .replace(
       /\b(password|secret|token|apiKey|api_key)\s*[:=]\s*\S+/gi,
@@ -144,10 +147,13 @@ export function validateSecretInput(
     return "Secret key is required.";
   }
   if (!SECRET_KEY_PATTERN.test(key)) {
-    return "Secret key may only contain letters, numbers, '.', '_', or '-' (max 128 chars).";
+    return "Secret key may only contain letters, numbers, '.', '_', or '-' (max 64 chars).";
   }
   if (!value.trim()) {
     return "Secret value is required.";
+  }
+  if (new TextEncoder().encode(value).length > MAX_SECRET_VALUE_BYTES) {
+    return `Secret value must not exceed ${MAX_SECRET_VALUE_BYTES} UTF-8 bytes.`;
   }
   return null;
 }
