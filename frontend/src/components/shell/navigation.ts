@@ -22,6 +22,13 @@ export const PRIMARY_NAV_ITEMS: NavItem[] = [
     description: "Manage workflow definitions, lifecycle actions, and duplication",
   },
   {
+    id: "schedules",
+    label: "Schedules",
+    href: "/schedules",
+    shortcut: "G S",
+    description: "Manage scheduled workflow executions and upcoming triggers",
+  },
+  {
     id: "designer",
     label: "Designer",
     href: "/designer",
@@ -41,6 +48,19 @@ export function resolveRouteContext(pathname: string): {
   title: string;
   section: string;
 } {
+  if (pathname === "/schedules") {
+    return {
+      title: "Schedules",
+      section: "Automation",
+    };
+  }
+  if (pathname.startsWith("/schedules/")) {
+    const id = pathname.replace("/schedules/", "").split("/")[0];
+    return {
+      title: id ? `Schedule #${id}` : "Schedule Detail",
+      section: "Automation",
+    };
+  }
   if (pathname === "/workflows") {
     return {
       title: "Workflows",
