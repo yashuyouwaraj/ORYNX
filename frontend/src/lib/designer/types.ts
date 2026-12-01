@@ -89,6 +89,8 @@ export interface CreateWorkflowTaskPayload {
 export interface CreateWorkflowPayload {
   name: string;
   goal: string;
+  scheduledAt?: string;
+  dependsOnWorkflowId?: number;
   tasks: CreateWorkflowTaskPayload[];
 }
 

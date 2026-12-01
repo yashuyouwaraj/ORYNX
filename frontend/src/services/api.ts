@@ -105,10 +105,12 @@ const fetchWithCorrelation = async (
 export const getWorkflowsPage = async (
   token?: string,
   page = 0,
-  size = DEFAULT_PAGE_SIZE
+  size = DEFAULT_PAGE_SIZE,
+  sort?: string,
 ): Promise<PageEnvelope<Workflow>> => {
+  const sortParam = sort ? `&sort=${encodeURIComponent(sort)}` : "";
   const response = await fetchWithCorrelation(
-    `${API_BASE_URL}/api/v1/workflows?page=${page}&size=${size}`,
+    `${API_BASE_URL}/api/v1/workflows?page=${page}&size=${size}${sortParam}`,
     token,
     "Failed to fetch workflows",
   );

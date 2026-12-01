@@ -122,6 +122,16 @@ export default function CommandPalette({
         },
       },
       {
+        id: "nav-schedules",
+        group: "Navigation",
+        label: "Go to Schedules",
+        meta: "/schedules",
+        onSelect: () => {
+          closePalette();
+          router.push("/schedules");
+        },
+      },
+      {
         id: "nav-designer",
         group: "Navigation",
         label: "Go to Workflow Designer",

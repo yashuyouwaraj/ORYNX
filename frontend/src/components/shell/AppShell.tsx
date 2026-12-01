@@ -8,6 +8,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
   Activity,
+  CalendarClock,
   ChevronRight,
   GitBranch,
   Keyboard,
@@ -137,6 +138,12 @@ export default function AppShell({
           router.push("/workflows");
           return;
         }
+        if (keyLower === "s") {
+          e.preventDefault();
+          clearChord();
+          router.push("/schedules");
+          return;
+        }
         clearChord();
       }
 
@@ -177,6 +184,9 @@ export default function AppShell({
     }
     if (id === "workflows") {
       return <Layers className={cls} aria-hidden="true" />;
+    }
+    if (id === "schedules") {
+      return <CalendarClock className={cls} aria-hidden="true" />;
     }
     return <LayoutGrid className={cls} aria-hidden="true" />;
   };
@@ -449,6 +459,7 @@ export default function AppShell({
               { keys: "Ctrl / Cmd + K", desc: "Open Command Palette" },
               { keys: "G then W", desc: "Go to Workspace" },
               { keys: "G then F", desc: "Go to Workflows" },
+              { keys: "G then S", desc: "Go to Schedules" },
               { keys: "G then D", desc: "Go to Workflow Designer" },
               { keys: "G then O", desc: "Go to Observability & Traces" },
               { keys: "[", desc: "Toggle navigation sidebar" },
