@@ -105,9 +105,11 @@ const fetchWithCorrelation = async (
   });
   if (!response.ok) {
     const safeCtx = createSafeApiErrorContext(url, response.status, traceCtx);
-    throw new Error(
+    const err = new Error(
       `${errorLabel} (status=${safeCtx.status}, correlationId=${safeCtx.correlationId}, traceId=${safeCtx.traceId})`,
-    );
+    ) as Error & { status?: number };
+    err.status = safeCtx.status;
+    throw err;
   }
   return response;
 };

@@ -128,11 +128,16 @@ export default function OrganizationView() {
   const [adminBanner, setAdminBanner] = useState<string | null>(null);
 
   const requestIdRef = useRef(0);
+  const auditRequestIdRef = useRef(0);
 
   const authToken = useSyncExternalStore(
     (onStoreChange) => {
       window.addEventListener("storage", onStoreChange);
-      return () => window.removeEventListener("storage", onStoreChange);
+      window.addEventListener("focus", onStoreChange);
+      return () => {
+        window.removeEventListener("storage", onStoreChange);
+        window.removeEventListener("focus", onStoreChange);
+      };
     },
     () => readAuthToken() ?? "",
     () => "",
@@ -157,11 +162,61 @@ export default function OrganizationView() {
     setAdminStatus("unknown");
     setRoleAuditRows([]);
     setInspectedUserId(null);
+    setLookupUserId("");
     setSecretsError(null);
     setAuditError(null);
     setPartialFailures(0);
     setLastUpdatedMs(null);
+    setCreateSecretOpen(false);
+    setNewSecretKey("");
+    setNewSecretValue("");
+    setSecretFormError(null);
+    setDeleteTarget(null);
+    setSecretBanner(null);
+    setSecretSearch("");
+    setRoleModalOpen(false);
+    setRoleTargetUserId("");
+    setRoleReason("");
+    setRoleFormError(null);
+    setRevokeModalOpen(false);
+    setRevokeTargetUserId("");
+    setRevokeReason("");
+    setRevokeFormError(null);
+    setAdminBanner(null);
   }, []);
+
+  const closeSecretDialog = useCallback(() => {
+    if (secretSaving) return;
+    setCreateSecretOpen(false);
+    setNewSecretKey("");
+    setNewSecretValue("");
+    setSecretFormError(null);
+  }, [secretSaving]);
+
+  const handleAuthFailureIfNeeded = useCallback(
+    (err: unknown, isAdminAction = false): boolean => {
+      const status = extractHttpStatus(err);
+      if (status === 401) {
+        resetTenantState();
+        setError(
+          "Session unauthorized or expired (401). Sign in again to access tenant data.",
+        );
+        return true;
+      }
+      if (isAdminAction && status === 403) {
+        setAdminStatus("forbidden");
+        setSigningKeys(null);
+        setRoleAuditRows([]);
+        setInspectedUserId(null);
+        setRoleModalOpen(false);
+        setRevokeModalOpen(false);
+        setAdminBanner(null);
+        return true;
+      }
+      return false;
+    },
+    [resetTenantState],
+  );
 
   const loadOrganizationData = useCallback(
     async (isManual = false) => {
@@ -342,6 +397,12 @@ export default function OrganizationView() {
       );
       await loadOrganizationData(false);
     } catch (err) {
+      if (handleAuthFailureIfNeeded(err)) {
+        setCreateSecretOpen(false);
+        setNewSecretKey("");
+        setNewSecretValue("");
+        return;
+      }
       setSecretFormError(
         err instanceof Error
           ? sanitizeDisplayText(err.message)
@@ -364,12 +425,13 @@ export default function OrganizationView() {
       setSecretBanner(`Deleted secret "${sanitizeDisplayText(removedKey)}".`);
       await loadOrganizationData(false);
     } catch (err) {
+      setDeleteTarget(null);
+      if (handleAuthFailureIfNeeded(err)) return;
       setSecretsError(
         err instanceof Error
           ? sanitizeDisplayText(err.message)
           : "Failed to delete secret.",
       );
-      setDeleteTarget(null);
     } finally {
       setDeletingSecret(false);
     }
@@ -386,13 +448,17 @@ export default function OrganizationView() {
     const token = readAuthToken();
     if (!token) return;
 
+    const auditReqId = ++auditRequestIdRef.current;
     setAuditLoading(true);
     setAuditError(null);
     try {
       const rows = await getUserRoleAudit(targetId, token);
+      if (auditReqId !== auditRequestIdRef.current) return;
       setRoleAuditRows(rows);
       setInspectedUserId(targetId);
     } catch (err) {
+      if (auditReqId !== auditRequestIdRef.current) return;
+      if (handleAuthFailureIfNeeded(err, true)) return;
       setRoleAuditRows([]);
       setInspectedUserId(null);
       setAuditError(
@@ -401,7 +467,9 @@ export default function OrganizationView() {
           : "Failed to load role audit history.",
       );
     } finally {
-      setAuditLoading(false);
+      if (auditReqId === auditRequestIdRef.current) {
+        setAuditLoading(false);
+      }
     }
   };
 
@@ -438,6 +506,7 @@ export default function OrganizationView() {
         setRoleAuditRows(updatedRows);
       }
     } catch (err) {
+      if (handleAuthFailureIfNeeded(err, true)) return;
       setRoleFormError(
         err instanceof Error
           ? sanitizeDisplayText(err.message)
@@ -473,6 +542,7 @@ export default function OrganizationView() {
         `Revoked all active tokens for user #${result.userId} (valid after ${result.tokensValidAfter}).`,
       );
     } catch (err) {
+      if (handleAuthFailureIfNeeded(err, true)) return;
       setRevokeFormError(
         err instanceof Error
           ? sanitizeDisplayText(err.message)
@@ -1014,7 +1084,7 @@ export default function OrganizationView() {
       {/* Add / Update Secret Dialog */}
       <Dialog
         open={createSecretOpen}
-        onClose={() => !secretSaving && setCreateSecretOpen(false)}
+        onClose={closeSecretDialog}
         maxWidth="xs"
         fullWidth
       >
@@ -1071,7 +1141,7 @@ export default function OrganizationView() {
             <Button
               variant="outlined"
               size="small"
-              onClick={() => setCreateSecretOpen(false)}
+              onClick={closeSecretDialog}
               disabled={secretSaving}
             >
               Cancel
@@ -1185,6 +1255,15 @@ export default function OrganizationView() {
                 <option value="ADMIN">ADMIN</option>
               </select>
             </div>
+            {jwtClaims?.userId !== null &&
+              jwtClaims?.userId !== undefined &&
+              roleTargetUserId.trim() === String(jwtClaims.userId) &&
+              roleSelection === "USER" && (
+                <p className="rounded border border-[#D6A35D]/45 bg-[#D6A35D]/10 px-2.5 py-1.5 text-[11px] text-[#E4B87A]">
+                  Warning: Demoting your own account will immediately revoke your
+                  current session and remove ADMIN access.
+                </p>
+              )}
             <div>
               <label
                 htmlFor="orynx-role-reason"
