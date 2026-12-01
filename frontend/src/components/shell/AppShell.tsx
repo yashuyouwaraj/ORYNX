@@ -15,6 +15,7 @@ import {
   Keyboard,
   Layers,
   LayoutGrid,
+  LayoutTemplate,
   Lock,
   Menu,
   PanelLeftClose,
@@ -165,6 +166,12 @@ export default function AppShell({
           router.push("/permissions");
           return;
         }
+        if (keyLower === "l") {
+          e.preventDefault();
+          clearChord();
+          router.push("/templates");
+          return;
+        }
         clearChord();
       }
 
@@ -217,6 +224,9 @@ export default function AppShell({
     }
     if (id === "permissions") {
       return <Lock className={cls} aria-hidden="true" />;
+    }
+    if (id === "templates") {
+      return <LayoutTemplate className={cls} aria-hidden="true" />;
     }
     return <LayoutGrid className={cls} aria-hidden="true" />;
   };
@@ -495,6 +505,7 @@ export default function AppShell({
               { keys: "G then O", desc: "Go to Observability & Traces" },
               { keys: "G then T", desc: "Go to Tenant & Organization" },
               { keys: "G then P", desc: "Go to RBAC & Permissions" },
+              { keys: "G then L", desc: "Go to Workflow Templates" },
               { keys: "[", desc: "Toggle navigation sidebar" },
               { keys: "?", desc: "Show keyboard shortcuts" },
               { keys: "Esc", desc: "Close active modal or palette" },
