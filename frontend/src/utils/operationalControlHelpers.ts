@@ -10,6 +10,8 @@ import { getAvailableLifecycleActions } from "@/utils/workflowManagementHelpers"
 export interface ExecutionOperationalSummary {
   workflowStatus: string;
   activeExecution: WorkflowExecution | null;
+  latestExecution: WorkflowExecution | null;
+  isSelectedHistorical: boolean;
   totalTasks: number;
   runningTasks: number;
   pendingTasks: number;
@@ -86,12 +88,27 @@ export function computeExecutionOperationalSummary(
   selectedExecutionId: number | null,
 ): ExecutionOperationalSummary {
   const workflowStatus = (workflow?.status ?? "UNKNOWN").toUpperCase();
-  const activeExecution =
-    (selectedExecutionId !== null
+  const latestExecution =
+    executions.length > 0
+      ? executions.reduce((latest, cur) => {
+          const curStart = cur.startedAt ?? -1;
+          const latestStart = latest.startedAt ?? -1;
+          if (curStart !== latestStart) {
+            return curStart > latestStart ? cur : latest;
+          }
+          return cur.id > latest.id ? cur : latest;
+        })
+      : null;
+  const selectedExecution =
+    selectedExecutionId !== null
       ? executions.find((e) => e.id === selectedExecutionId)
-      : undefined) ??
-    executions[0] ??
-    null;
+      : undefined;
+  const activeExecution = selectedExecution ?? latestExecution;
+  const isSelectedHistorical = Boolean(
+    selectedExecution &&
+      latestExecution &&
+      selectedExecution.id !== latestExecution.id,
+  );
 
   let runningTasks = 0;
   let pendingTasks = 0;
@@ -125,6 +142,8 @@ export function computeExecutionOperationalSummary(
   return {
     workflowStatus,
     activeExecution,
+    latestExecution,
+    isSelectedHistorical,
     totalTasks: tasks.length,
     runningTasks,
     pendingTasks,

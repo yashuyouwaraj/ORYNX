@@ -188,3 +188,81 @@ test("triggerWorkflowAction sends PATCH with auth/correlation headers and handle
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test("getOperationalLifecycleActions exposes no controls for unknown or empty statuses", () => {
+  assert.deepEqual(getOperationalLifecycleActions("UNKNOWN_STATE"), {
+    immediate: [],
+    confirmRequired: [],
+  });
+  assert.deepEqual(getOperationalLifecycleActions(""), {
+    immediate: [],
+    confirmRequired: [],
+  });
+});
+
+test("computeExecutionOperationalSummary picks latest execution regardless of order and flags historical selection", () => {
+  const workflow: Workflow = {
+    id: 42,
+    name: "ledger-sync",
+    goal: "Sync",
+    status: "RUNNING",
+  };
+  const executions: WorkflowExecution[] = [
+    { id: 500, status: "FAILED", startedAt: 1000, completedAt: 1500 },
+    { id: 502, status: "RUNNING", startedAt: 3000, completedAt: null },
+    { id: 501, status: "FAILED", startedAt: 2000, completedAt: 2400 },
+  ];
+
+  const latest = computeExecutionOperationalSummary(workflow, [], executions, null);
+  assert.equal(latest.latestExecution?.id, 502);
+  assert.equal(latest.activeExecution?.id, 502);
+  assert.equal(latest.isSelectedHistorical, false);
+
+  const historical = computeExecutionOperationalSummary(workflow, [], executions, 500);
+  assert.equal(historical.latestExecution?.id, 502);
+  assert.equal(historical.activeExecution?.id, 500);
+  assert.equal(historical.isSelectedHistorical, true);
+});
+
+test("buildFailedTaskDiagnostics scrubs inline key-value credentials and truncated PEM blocks while keeping {{secret:...}}", () => {
+  const tasks: WorkflowTaskNode[] = [
+    {
+      id: 21,
+      taskKey: "db-sync",
+      name: "DB Sync",
+      status: "FAILED",
+      errorMessage:
+        'Auth failed: password=myPass123, client_secret="sec_999", api_key=ak_live_777, ref={{secret:DB_PASS}} -----BEGIN EC PRIVATE KEY-----\nMHcCAQEE',
+    },
+  ];
+
+  const diagnostics = buildFailedTaskDiagnostics(tasks);
+  assert.equal(diagnostics.length, 1);
+  const msg = diagnostics[0].sanitizedError;
+  assert.equal(msg.includes("myPass123"), false);
+  assert.equal(msg.includes("sec_999"), false);
+  assert.equal(msg.includes("ak_live_777"), false);
+  assert.equal(msg.includes("MHcCAQEE"), false);
+  assert.equal(msg.includes("{{secret:DB_PASS}}"), true);
+  assert.ok(msg.includes("[REDACTED_PRIVATE_KEY]"));
+});
+
+test("getTimelineEvents normalizes missing or non-array content envelopes safely", async () => {
+  const { getTimelineEvents } = await import("../src/services/api.ts");
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () =>
+    new Response(JSON.stringify({ content: null, hasMore: false }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    })) as typeof fetch;
+  try {
+    const page = await getTimelineEvents(42, {}, "jwt-xyz");
+    assert.deepEqual(page.content, []);
+    assert.equal(page.hasMore, false);
+    assert.equal(page.nextCursorTs, null);
+    assert.equal(page.nextCursorId, null);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

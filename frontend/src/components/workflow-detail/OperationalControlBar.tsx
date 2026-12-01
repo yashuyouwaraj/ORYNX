@@ -30,6 +30,7 @@ export default function OperationalControlBar({
   const {
     workflowStatus,
     activeExecution,
+    isSelectedHistorical,
     totalTasks,
     runningTasks,
     pendingTasks,
@@ -54,7 +55,9 @@ export default function OperationalControlBar({
           <span className="text-[#414850]">·</span>
           {activeExecution ? (
             <span className="inline-flex items-center gap-1.5 font-mono text-xs text-[#E6E8EB]">
-              <span>Exec #{activeExecution.id}</span>
+              <span>
+                {isSelectedHistorical ? "Selected " : ""}Exec #{activeExecution.id}
+              </span>
               <StatusBadge status={activeExecution.status} />
             </span>
           ) : (

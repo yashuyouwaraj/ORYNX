@@ -119,6 +119,13 @@ export default function WorkflowDetailView({
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
 
   const fetchGenerationRef = useRef(0);
+  const isMountedRef = useRef(true);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
   const execPageRef = useRef(0);
   useEffect(() => {
     execPageRef.current = execPage;
@@ -279,24 +286,31 @@ export default function WorkflowDetailView({
       setActionError("Authentication required to control workflow lifecycle.");
       return;
     }
+    const actionGen = ++fetchGenerationRef.current;
     setActionInFlight(action);
     setActionError(null);
     setActionSuccess(null);
     try {
       const updated = await triggerWorkflowAction(workflowId, action, token);
+      if (!isMountedRef.current || fetchGenerationRef.current !== actionGen) {
+        return;
+      }
       setWorkflow(updated);
       setActionSuccess(
         `Action '${action}' succeeded. Workflow #${updated.id} is now ${updated.status}.`,
       );
       void loadAll();
     } catch (err) {
+      if (!isMountedRef.current) return;
       setActionError(
         err instanceof Error
           ? err.message
           : `Failed to ${action} workflow`,
       );
     } finally {
-      setActionInFlight(null);
+      if (isMountedRef.current) {
+        setActionInFlight(null);
+      }
     }
   };
 
