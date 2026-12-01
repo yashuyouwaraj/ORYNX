@@ -134,11 +134,10 @@ export type ScheduleConcurrencyPolicy =
   | "SKIP_IF_RUNNING";
 
 export type ScheduleDispatchStatus =
+  | "CLAIMED"
   | "DISPATCHED"
-  | "SKIPPED_OVERLAP"
+  | "SKIPPED_CONCURRENCY"
   | "SKIPPED_MISSED"
-  | "SKIPPED_DISABLED"
-  | "SKIPPED_PAUSED"
   | "FAILED";
 
 export type ScheduleLifecycleAction = "pause" | "resume" | "enable" | "disable";

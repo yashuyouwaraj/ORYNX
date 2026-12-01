@@ -510,7 +510,11 @@ export default function SchedulesView() {
               variant="contained"
               size="small"
               startIcon={<Plus className="h-4 w-4" />}
-              onClick={() => setCreateOpen(true)}
+              onClick={() => {
+                setCreateError(null);
+                setPreview(null);
+                setCreateOpen(true);
+              }}
             >
               Create Schedule
             </Button>
@@ -926,9 +930,10 @@ export default function SchedulesView() {
                 size="small"
                 variant="contained"
                 color="error"
+                disabled={actionBusyId === confirmDelete.id}
                 onClick={() => void handleDelete(confirmDelete)}
               >
-                Delete
+                {actionBusyId === confirmDelete.id ? "Deleting..." : "Delete"}
               </Button>
             </div>
           </div>

@@ -75,6 +75,19 @@ public class OrchestratorSchemaInvariantVerifier implements ApplicationRunner {
                 List.of("DEAD_LETTERED"), violations);
         verifyCheckConstraintTokens("orchestrator_outbox_replay_audit", "chk_orch_outbox_replay_res_status",
                 List.of("PENDING"), violations);
+        verifyCheckConstraintTokens("workflow_schedules", "chk_wf_schedules_type",
+                List.of("CRON"), violations);
+        verifyCheckConstraintTokens("workflow_schedules", "chk_wf_schedules_version_policy",
+                List.of("PINNED_VERSION", "CURRENT_VERSION_AT_FIRE_TIME"), violations);
+        verifyCheckConstraintTokens("workflow_schedules", "chk_wf_schedules_missed_policy",
+                List.of("SKIP", "CATCH_UP_ONCE", "CATCH_UP_ALL"), violations);
+        verifyCheckConstraintTokens("workflow_schedules", "chk_wf_schedules_concurrency_policy",
+                List.of("ALLOW", "FORBID_OVERLAPPING", "SKIP_IF_RUNNING"), violations);
+        verifyCheckConstraintExists("workflow_schedules", "chk_wf_schedules_generation", violations);
+        verifyCheckConstraintExists("workflow_schedules", "chk_wf_schedules_pinned_ver", violations);
+        verifyCheckConstraintExists("workflow_schedules", "chk_wf_schedules_pinned_policy", violations);
+        verifyCheckConstraintTokens("schedule_executions", "chk_sched_exec_status",
+                List.of("CLAIMED", "DISPATCHED", "SKIPPED_CONCURRENCY", "SKIPPED_MISSED", "FAILED"), violations);
 
         // 4. Foreign keys
         verifyForeignKey("workflows", "depends_on_workflow_id", "workflows", violations);
@@ -83,13 +96,24 @@ public class OrchestratorSchemaInvariantVerifier implements ApplicationRunner {
         verifyForeignKey("workflow_versions", "workflow_id", "workflows", violations);
         verifyForeignKey("workflow_executions", "version_id", "workflow_versions", violations);
         verifyForeignKey("workflow_schedules", "workflow_id", "workflows", violations);
-        verifyForeignKey("schedule_executions", "schedule_id", "workflow_schedules", violations);
+        verifyForeignKeyWithDeleteRule("schedule_executions", "schedule_id", "workflow_schedules", "n", violations);
         verifyForeignKey("schedule_executions", "workflow_id", "workflows", violations);
+        verifyForeignKeyWithDeleteRule("schedule_executions", "execution_id", "workflow_executions", "n", violations);
+        verifyForeignKeyWithDeleteRule("schedule_executions", "resolved_version_id", "workflow_versions", "n", violations);
         verifyForeignKeyWithDeleteRule("orchestrator_outbox_replay_audit", "outbox_event_id",
                 "orchestrator_outbox_events", "n", violations);
 
         // 5. Required NOT NULL columns
         verifyNotNull("workflows", "current_version", violations);
+        for (String col : List.of("workflow_id", "name", "schedule_type", "cron_expression", "timezone",
+                "enabled", "paused", "version_policy", "missed_fire_policy", "concurrency_policy",
+                "schedule_generation", "version", "created_at", "updated_at")) {
+            verifyNotNull("workflow_schedules", col, violations);
+        }
+        for (String col : List.of("workflow_id", "scheduled_fire_at", "dispatch_status",
+                "missed_fire_handled", "schedule_generation", "logical_dispatch_key", "created_at")) {
+            verifyNotNull("schedule_executions", col, violations);
+        }
         for (String col : List.of("workflow_id", "version_number", "name", "goal", "definition_json", "created_at")) {
             verifyNotNull("workflow_versions", col, violations);
         }

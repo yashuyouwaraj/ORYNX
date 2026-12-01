@@ -105,6 +105,19 @@ const createHeaders = (
   return headers;
 };
 
+const extractSafeServerError = async (res: Response): Promise<string | null> => {
+  if (res.status < 400 || res.status >= 500) return null;
+  try {
+    const payload = (await res.clone().json()) as { error?: unknown };
+    if (typeof payload?.error === "string" && payload.error.trim() !== "") {
+      return payload.error.trim().slice(0, 200);
+    }
+  } catch {
+    // Non-JSON or unreadable body
+  }
+  return null;
+};
+
 const fetchWithCorrelation = async (
   url: string,
   token?: string,
@@ -116,8 +129,10 @@ const fetchWithCorrelation = async (
   });
   if (!response.ok) {
     const safeCtx = createSafeApiErrorContext(url, response.status, traceCtx);
+    const serverMsg = await extractSafeServerError(response);
+    const suffix = serverMsg ? `: ${serverMsg}` : "";
     const err = new Error(
-      `${errorLabel} (status=${safeCtx.status}, correlationId=${safeCtx.correlationId}, traceId=${safeCtx.traceId})`,
+      `${errorLabel} (status=${safeCtx.status}, correlationId=${safeCtx.correlationId}, traceId=${safeCtx.traceId})${suffix}`,
     ) as Error & { status?: number };
     err.status = safeCtx.status;
     throw err;
@@ -446,8 +461,10 @@ const mutateWithCorrelation = async <T>(
   });
   if (!res.ok) {
     const safeCtx = createSafeApiErrorContext(url, res.status, traceCtx);
+    const serverMsg = await extractSafeServerError(res);
+    const suffix = serverMsg ? `: ${serverMsg}` : "";
     const err = new Error(
-      `${errorLabel} (status=${safeCtx.status}, correlationId=${safeCtx.correlationId}, traceId=${safeCtx.traceId})`,
+      `${errorLabel} (status=${safeCtx.status}, correlationId=${safeCtx.correlationId}, traceId=${safeCtx.traceId})${suffix}`,
     ) as Error & { status?: number };
     err.status = safeCtx.status;
     throw err;

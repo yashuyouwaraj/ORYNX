@@ -496,4 +496,79 @@ class Step57DurableSchedulingPostgreSqlTest {
 
         assertThat(catchUpOnce.getId()).isNotNull();
     }
+
+    @Test
+    void auditRemediationCatchUpAllFreshStatusAndAuditRetentionAndFailClosedAuth() throws Exception {
+        Workflow wf = createSampleWorkflow(304L, "audit-remed-wf");
+        long baseMinuteMs = 1_767_225_600_000L;
+        long nowMs = baseMinuteMs + 180_000L;
+
+        // 1) CATCH_UP_ALL + FORBID_OVERLAPPING: slot 1 DISPATCHED, slots 2..N SKIPPED_CONCURRENCY (never FAILED!)
+        WorkflowSchedule sched = scheduleRepository.saveAndFlush(WorkflowSchedule.builder()
+                .workflow(wf)
+                .userId(304L)
+                .name("CatchUpAll ForbidOverlap")
+                .scheduleType(ScheduleType.CRON)
+                .cronExpression("0 * * * * *")
+                .timezone("UTC")
+                .enabled(true)
+                .paused(false)
+                .nextFireAt(baseMinuteMs)
+                .versionPolicy(ScheduleVersionPolicy.CURRENT_VERSION_AT_FIRE_TIME)
+                .missedFirePolicy(MissedFirePolicy.CATCH_UP_ALL)
+                .concurrencyPolicy(ScheduleConcurrencyPolicy.FORBID_OVERLAPPING)
+                .scheduleGeneration(1L)
+                .build());
+
+        dispatcher.pollAndDispatchDueSchedules(nowMs, "node-audit");
+        List<ScheduleExecution> execs = scheduleExecutionRepository.findAll();
+        assertThat(execs).hasSizeGreaterThanOrEqualTo(3);
+        assertThat(execs).filteredOn(e -> e.getDispatchStatus() == ScheduleDispatchStatus.DISPATCHED).hasSize(1);
+        assertThat(execs).filteredOn(e -> e.getDispatchStatus() == ScheduleDispatchStatus.SKIPPED_CONCURRENCY).hasSizeGreaterThanOrEqualTo(2);
+        assertThat(execs).noneMatch(e -> e.getDispatchStatus() == ScheduleDispatchStatus.FAILED);
+
+        // 2) Pre-existing CLAIMED row prevents duplicate startExecution even before DISPATCHED
+        long extraSlotMs = nowMs + 60_000L;
+        scheduleExecutionRepository.saveAndFlush(ScheduleExecution.builder()
+                .scheduleId(sched.getId())
+                .workflowId(wf.getId())
+                .scheduledFireAt(extraSlotMs)
+                .logicalDispatchKey(DurableScheduleDispatcher.buildLogicalDispatchKey(sched.getId(), extraSlotMs))
+                .scheduleGeneration(1L)
+                .dispatchStatus(ScheduleDispatchStatus.CLAIMED)
+                .actualDispatchAt(extraSlotMs)
+                .schedulerLatenessMs(0L)
+                .missedFireHandled(false)
+                .createdAt(extraSlotMs)
+                .build());
+
+        WorkflowSchedule reloaded = scheduleRepository.findById(sched.getId()).orElseThrow();
+        reloaded.setNextFireAt(extraSlotMs);
+        scheduleRepository.saveAndFlush(reloaded);
+        dispatcher.pollAndDispatchDueSchedules(extraSlotMs + 1_000L, "node-audit-2");
+        assertThat(workflowExecutionRepository.findAll()).hasSize(1);
+
+        // 3) Deleting schedule preserves schedule_executions audit rows with schedule_id = NULL (V7 ON DELETE SET NULL)
+        String jwt304 = jwtFor(304L, "USER");
+        mockMvc.perform(delete("/api/v1/schedules/" + sched.getId())
+                        .header("Authorization", "Bearer " + jwt304))
+                .andExpect(status().isNoContent());
+
+        List<ScheduleExecution> retained = scheduleExecutionRepository.findAll();
+        assertThat(retained).isNotEmpty();
+        assertThat(retained).allMatch(e -> e.getScheduleId() == null);
+
+        // 4) Oversized cronExpression returns 400 Bad Request (not 500)
+        String badBody = objectMapper.writeValueAsString(Map.of(
+                "workflowId", wf.getId(),
+                "name", "Oversized Cron",
+                "cronExpression", "0 ".repeat(70) + "* * * * *",
+                "timezone", "UTC"
+        ));
+        mockMvc.perform(post("/api/v1/schedules")
+                        .header("Authorization", "Bearer " + jwt304)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(badBody))
+                .andExpect(status().isBadRequest());
+    }
 }

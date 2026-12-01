@@ -107,8 +107,8 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
                     httpHeaders.remove(HEADER_SERVICE_AUTH);
                 });
 
-        // Whitelist public endpoints
-        if (isPublicRequest(request)) {
+        // Whitelist public endpoints and CORS preflight OPTIONS requests
+        if (org.springframework.http.HttpMethod.OPTIONS.equals(request.getMethod()) || isPublicRequest(request)) {
             return chain.filter(exchange.mutate().request(mutatedRequestBuilder.build()).build());
         }
 

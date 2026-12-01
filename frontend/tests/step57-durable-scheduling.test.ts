@@ -126,3 +126,35 @@ test("Step 57 schedule API client calls expected endpoints and unwraps responses
     globalThis.fetch = originalFetch;
   }
 });
+
+test("Step 57 API client propagates 409/400 status and safe server error details", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () =>
+    new Response(
+      JSON.stringify({ status: 409, error: "Schedule 10 version conflict" }),
+      { status: 409, headers: { "Content-Type": "application/json" } },
+    )) as typeof fetch;
+
+  try {
+    await assert.rejects(
+      () =>
+        updateSchedule(
+          10,
+          {
+            name: "Conflict Test",
+            cronExpression: "0 * * * * *",
+            timezone: "UTC",
+            versionPolicy: "CURRENT_VERSION_AT_FIRE_TIME",
+            missedFirePolicy: "SKIP",
+            concurrencyPolicy: "FORBID_OVERLAPPING",
+            expectedVersion: 0,
+          },
+          "jwt-token",
+        ),
+      (err: Error & { status?: number }) =>
+        err.status === 409 && err.message.includes("Schedule 10 version conflict"),
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

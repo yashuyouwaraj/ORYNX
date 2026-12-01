@@ -3,6 +3,7 @@ package com.orynx.orchestrator.schedule;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
@@ -15,12 +16,16 @@ import java.util.Optional;
 @Repository
 public interface WorkflowScheduleRepository extends JpaRepository<WorkflowSchedule, Long> {
 
+    @EntityGraph(attributePaths = "workflow")
     Page<WorkflowSchedule> findByUserIdOrderByIdDesc(Long userId, Pageable pageable);
 
+    @EntityGraph(attributePaths = "workflow")
     Page<WorkflowSchedule> findAllByOrderByIdDesc(Pageable pageable);
 
+    @EntityGraph(attributePaths = "workflow")
     Optional<WorkflowSchedule> findByIdAndUserId(Long id, Long userId);
 
+    @EntityGraph(attributePaths = "workflow")
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT s FROM WorkflowSchedule s WHERE s.id = :id AND s.userId = :userId")
     Optional<WorkflowSchedule> findByIdAndUserIdForUpdate(@Param("id") Long id, @Param("userId") Long userId);

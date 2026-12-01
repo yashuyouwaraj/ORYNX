@@ -79,9 +79,10 @@ function getDispatchTone(
       return "success";
     case "FAILED":
       return "error";
-    case "SKIPPED_OVERLAP":
+    case "SKIPPED_CONCURRENCY":
     case "SKIPPED_MISSED":
       return "warning";
+    case "CLAIMED":
     default:
       return "neutral";
   }
@@ -104,6 +105,7 @@ export default function ScheduleDetailView({
 
   const [loading, setLoading] = useState(scheduleId !== null);
   const [error, setError] = useState<string | null>(null);
+  const [execError, setExecError] = useState<string | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
@@ -166,6 +168,13 @@ export default function ScheduleDetailView({
       setExecTotalElements(
         execRes.value.totalElements ?? execRes.value.content.length,
       );
+      setExecError(null);
+    } else {
+      setExecError(
+        execRes.reason instanceof Error
+          ? execRes.reason.message
+          : "Failed to load schedule execution history.",
+      );
     }
 
     setLoading(false);
@@ -202,6 +211,13 @@ export default function ScheduleDetailView({
           setExecTotalElements(
             execRes.value.totalElements ?? execRes.value.content.length,
           );
+          setExecError(null);
+        } else {
+          setExecError(
+            execRes.reason instanceof Error
+              ? execRes.reason.message
+              : "Failed to load schedule execution history.",
+          );
         }
       })
       .finally(() => {
@@ -224,12 +240,16 @@ export default function ScheduleDetailView({
       );
       setSchedule(updated);
       setActionSuccess(`Schedule ${action}d.`);
-      const previewRes = await getScheduleNextFire(
-        schedule.id,
-        5,
-        readAuthToken(),
-      );
-      setNextFire(previewRes);
+      try {
+        const previewRes = await getScheduleNextFire(
+          schedule.id,
+          5,
+          readAuthToken(),
+        );
+        setNextFire(previewRes);
+      } catch {
+        // Non-fatal: lifecycle mutation already succeeded
+      }
     } catch (err) {
       setActionError(
         err instanceof Error ? err.message : `Failed to ${action} schedule.`,
@@ -285,16 +305,33 @@ export default function ScheduleDetailView({
       setSchedule(updated);
       setEditOpen(false);
       setActionSuccess("Schedule configuration updated.");
-      const previewRes = await getScheduleNextFire(
-        schedule.id,
-        5,
-        readAuthToken(),
-      );
-      setNextFire(previewRes);
+      try {
+        const previewRes = await getScheduleNextFire(
+          schedule.id,
+          5,
+          readAuthToken(),
+        );
+        setNextFire(previewRes);
+      } catch {
+        // Non-fatal: schedule update already succeeded
+      }
     } catch (err) {
-      setEditError(
-        err instanceof Error ? err.message : "Failed to update schedule.",
-      );
+      const status = (err as { status?: number })?.status;
+      if (status === 409) {
+        try {
+          const fresh = await getScheduleById(schedule.id, readAuthToken());
+          setSchedule(fresh);
+        } catch {
+          // Ignore secondary refresh error
+        }
+        setEditError(
+          "Schedule was modified concurrently. Version refreshed — please review and submit again.",
+        );
+      } else {
+        setEditError(
+          err instanceof Error ? err.message : "Failed to update schedule.",
+        );
+      }
     } finally {
       setActionBusy(false);
     }
@@ -512,7 +549,11 @@ export default function ScheduleDetailView({
                 </h3>
               </div>
 
-              {executions.length === 0 ? (
+              {execError ? (
+                <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-200">
+                  {execError}
+                </div>
+              ) : executions.length === 0 ? (
                 <p className="text-xs text-slate-400">
                   No scheduled dispatches recorded yet.
                 </p>

@@ -76,26 +76,29 @@ public class DurableScheduleService {
         return toResponse(saved);
     }
 
+    @Transactional(readOnly = true)
     public Page<ScheduleResponse> listSchedules(Pageable pageable) {
         return listSchedules(pageable, UserContext.getUserId());
     }
 
+    @Transactional(readOnly = true)
     public Page<ScheduleResponse> listSchedules(Pageable pageable, Long userId) {
+        Long ownerId = requireUserId(userId);
         Pageable normalized = PaginationUtils.normalize(
                 pageable,
                 Sort.by(Sort.Direction.DESC, "id"),
                 SetOfScheduleSortFields()
         );
-        Page<WorkflowSchedule> page = userId != null
-                ? scheduleRepository.findByUserIdOrderByIdDesc(userId, normalized)
-                : scheduleRepository.findAllByOrderByIdDesc(normalized);
-        return page.map(this::toResponse);
+        return scheduleRepository.findByUserIdOrderByIdDesc(ownerId, normalized)
+                .map(this::toResponse);
     }
 
+    @Transactional(readOnly = true)
     public ScheduleResponse getSchedule(Long scheduleId) {
         return getSchedule(scheduleId, UserContext.getUserId());
     }
 
+    @Transactional(readOnly = true)
     public ScheduleResponse getSchedule(Long scheduleId, Long userId) {
         return toResponse(findOwnedSchedule(scheduleId, userId));
     }
@@ -254,10 +257,12 @@ public class DurableScheduleService {
         scheduleRepository.delete(schedule);
     }
 
+    @Transactional(readOnly = true)
     public Page<ScheduleExecutionResponse> getScheduleExecutions(Long scheduleId, Pageable pageable) {
         return getScheduleExecutions(scheduleId, pageable, UserContext.getUserId());
     }
 
+    @Transactional(readOnly = true)
     public Page<ScheduleExecutionResponse> getScheduleExecutions(Long scheduleId, Pageable pageable, Long userId) {
         findOwnedSchedule(scheduleId, userId);
         Pageable normalized = PaginationUtils.normalize(
@@ -270,10 +275,12 @@ public class DurableScheduleService {
                 .map(this::toExecutionResponse);
     }
 
+    @Transactional(readOnly = true)
     public NextFirePreviewResponse getNextFirePreview(Long scheduleId, int count) {
         return getNextFirePreview(scheduleId, count, UserContext.getUserId());
     }
 
+    @Transactional(readOnly = true)
     public NextFirePreviewResponse getNextFirePreview(Long scheduleId, int count, Long userId) {
         WorkflowSchedule schedule = findOwnedSchedule(scheduleId, userId);
         Instant anchor = Instant.now();
@@ -327,21 +334,22 @@ public class DurableScheduleService {
         return null;
     }
 
-    private WorkflowSchedule findOwnedSchedule(Long scheduleId, Long userId) {
-        if (userId != null) {
-            return scheduleRepository.findByIdAndUserId(scheduleId, userId)
-                    .orElseThrow(() -> new WorkflowNotFoundException("Schedule not found: " + scheduleId));
+    private Long requireUserId(Long userId) {
+        if (userId == null) {
+            throw new ScheduleAccessDeniedException("Authenticated user context is required");
         }
-        return scheduleRepository.findById(scheduleId)
+        return userId;
+    }
+
+    private WorkflowSchedule findOwnedSchedule(Long scheduleId, Long userId) {
+        Long ownerId = requireUserId(userId);
+        return scheduleRepository.findByIdAndUserId(scheduleId, ownerId)
                 .orElseThrow(() -> new WorkflowNotFoundException("Schedule not found: " + scheduleId));
     }
 
     private WorkflowSchedule findOwnedScheduleForUpdate(Long scheduleId, Long userId) {
-        if (userId != null) {
-            return scheduleRepository.findByIdAndUserIdForUpdate(scheduleId, userId)
-                    .orElseThrow(() -> new WorkflowNotFoundException("Schedule not found: " + scheduleId));
-        }
-        return scheduleRepository.findByIdForUpdate(scheduleId)
+        Long ownerId = requireUserId(userId);
+        return scheduleRepository.findByIdAndUserIdForUpdate(scheduleId, ownerId)
                 .orElseThrow(() -> new WorkflowNotFoundException("Schedule not found: " + scheduleId));
     }
 
