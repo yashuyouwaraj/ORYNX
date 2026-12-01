@@ -45,7 +45,7 @@ function TaskNodeComponent({ data, selected }: NodeProps<TaskFlowNode>) {
   const { node, errorCount, warningCount, isRoot } = data;
   const hasCondition = Boolean(node.whenJson && node.whenJson.trim() !== "");
 
-  let borderClass = "border-white/[0.1] hover:border-white/[0.18]";
+  let borderClass = "border-[#30363D] hover:border-[#414850]";
   if (selected) {
     borderClass = "border-[#2F8F83] ring-1 ring-[#2F8F83]/60";
   } else if (errorCount > 0) {

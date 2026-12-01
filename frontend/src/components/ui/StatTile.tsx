@@ -28,10 +28,10 @@ export function StatTile({
   return (
     <div className="flex flex-col justify-between px-4 py-3">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-[11px] font-medium uppercase tracking-[0.04em] text-zinc-500">
+        <span className="text-[11px] font-medium uppercase tracking-[0.04em] text-[#9AA3AD]">
           {label}
         </span>
-        {icon && <span className="text-zinc-500">{icon}</span>}
+        {icon && <span className="text-[#9AA3AD]">{icon}</span>}
       </div>
       <div className="mt-1.5 flex items-baseline gap-2">
         <span
@@ -40,7 +40,7 @@ export function StatTile({
           {value}
         </span>
         {meta && (
-          <span className="truncate font-mono text-[11px] tabular-nums text-zinc-500">
+          <span className="truncate font-mono text-[11px] tabular-nums text-[#9AA3AD]">
             {meta}
           </span>
         )}

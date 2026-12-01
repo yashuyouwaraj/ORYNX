@@ -518,7 +518,7 @@ function WorkflowDesignerInner() {
               pannable
               zoomable
               nodeColor="#2F8F83"
-              maskColor="rgba(9, 10, 13, 0.72)"
+              maskColor="rgba(17, 20, 24, 0.72)"
               className="!hidden !border !border-[#30363D] !bg-[#161A1F] sm:!block"
             />
           </ReactFlow>
