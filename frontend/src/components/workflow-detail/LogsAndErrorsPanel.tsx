@@ -2,13 +2,14 @@
 
 import Button from "@mui/material/Button";
 import Link from "next/link";
-import { AlertCircle, ExternalLink, Info, RefreshCw } from "lucide-react";
+import { AlertCircle, ExternalLink, Info, RefreshCw, RotateCcw } from "lucide-react";
 
 import { SectionHeader } from "@/components/ui/SectionHeader";
 import { EmptyState } from "@/components/ui/StateViews";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import type { WorkflowTaskNode } from "@/types/graph";
 import type { TimelineEvent } from "@/types/timeline";
+import type { WorkflowLifecycleAction } from "@/types/workflow";
 import {
   formatEventTitle,
   formatTimelineTimestamp,
@@ -19,17 +20,23 @@ import {
 } from "@/utils/workflowDetailHelpers";
 
 export interface LogsAndErrorsPanelProps {
+  workflowStatus?: string;
   tasks: WorkflowTaskNode[];
   timelineEvents: TimelineEvent[];
+  actionInFlight?: WorkflowLifecycleAction | null;
   onRefresh: () => void;
   onSelectTask: (taskId: number) => void;
+  onRequestRetry?: () => void;
 }
 
 export default function LogsAndErrorsPanel({
+  workflowStatus,
   tasks,
   timelineEvents,
+  actionInFlight = null,
   onRefresh,
   onSelectTask,
+  onRequestRetry,
 }: LogsAndErrorsPanelProps) {
   const failedTasks = tasks.filter(
     (t) =>
@@ -65,22 +72,46 @@ export default function LogsAndErrorsPanel({
 
       <div
         role="note"
-        className="flex items-start gap-2.5 rounded-lg border border-[#30363D] bg-[#161A1F] px-3.5 py-2.5 text-xs text-zinc-400"
+        className="flex items-start gap-2.5 rounded-lg border border-[#30363D] bg-[#161A1F] px-3.5 py-2.5 text-xs text-[#9AA3AD]"
       >
-        <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-cyan-400" />
+        <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#4FB8A9]" />
         <p className="leading-5">
           Raw container stdout/Loki log streaming is not exposed by a backend
           REST endpoint. Use task error diagnostics below or open any correlated
           W3C trace in{" "}
           <Link
             href="/observability"
-            className="text-cyan-400 hover:text-cyan-300"
+            className="text-[#4FB8A9] hover:text-[#66CBB8]"
           >
             Observability &amp; Traces
           </Link>{" "}
           (which links to Grafana Tempo &amp; Loki).
         </p>
       </div>
+
+      {workflowStatus?.toUpperCase() === "FAILED" && onRequestRetry && (
+        <div className="flex flex-col justify-between gap-2.5 rounded-lg border border-[#D96C6C]/35 bg-[#D96C6C]/[0.07] px-3.5 py-2.5 sm:flex-row sm:items-center">
+          <div className="text-xs text-[#E6E8EB]">
+            <p className="font-medium text-[#E88B8B]">
+              Execution-level recovery available
+            </p>
+            <p className="mt-0.5 text-[11px] text-[#9AA3AD]">
+              orchestrator-service retries at the workflow execution level (PATCH /retry); single-task retry endpoints are not exposed.
+            </p>
+          </div>
+          <Button
+            variant="contained"
+            size="small"
+            disabled={actionInFlight !== null}
+            onClick={onRequestRetry}
+            startIcon={<RotateCcw className="h-3.5 w-3.5" />}
+          >
+            {actionInFlight === "retry"
+              ? "Retrying..."
+              : "Retry Failed Execution"}
+          </Button>
+        </div>
+      )}
 
       {/* Task Error Messages */}
       <div className="space-y-2">
