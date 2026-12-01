@@ -49,12 +49,25 @@ export const PRIMARY_NAV_ITEMS: NavItem[] = [
     shortcut: "G O",
     description: "Telemetry overview, trace correlation, and Grafana links",
   },
+  {
+    id: "organization",
+    label: "Organization",
+    href: "/organization",
+    shortcut: "G T",
+    description: "Tenant context, identity governance, and scoped secrets",
+  },
 ];
 
 export function resolveRouteContext(pathname: string): {
   title: string;
   section: string;
 } {
+  if (pathname === "/organization" || pathname.startsWith("/organization/")) {
+    return {
+      title: "Tenant & Organization",
+      section: "Governance",
+    };
+  }
   if (pathname === "/workers" || pathname.startsWith("/workers/")) {
     return {
       title: "Resources & Workers",

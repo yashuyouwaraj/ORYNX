@@ -15,6 +15,15 @@ import type {
   ObservabilityOverview,
   TraceCorrelationResponse,
 } from "@/types/observability";
+import type {
+  ApiEnvelope,
+  AuthRoleAudit,
+  CreateSecretInput,
+  RoleUpdateInput,
+  SecretMetadata,
+  SigningKeyMetadata,
+  TokenRevocationResult,
+} from "@/types/organization";
 import type { CreateWorkflowPayload } from "@/lib/designer/types";
 import {
   createSafeApiErrorContext,
@@ -401,4 +410,146 @@ export const triggerWorkflowAction = async (
     );
   }
   return res.json();
+};
+
+const mutateWithCorrelation = async <T>(
+  url: string,
+  method: "POST" | "DELETE" | "PATCH",
+  token?: string,
+  body?: unknown,
+  errorLabel = "Request failed",
+): Promise<T> => {
+  const traceCtx = generateTraceContext();
+  const res = await fetch(url, {
+    method,
+    headers: createHeaders(token, traceCtx),
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+  });
+  if (!res.ok) {
+    const safeCtx = createSafeApiErrorContext(url, res.status, traceCtx);
+    const err = new Error(
+      `${errorLabel} (status=${safeCtx.status}, correlationId=${safeCtx.correlationId}, traceId=${safeCtx.traceId})`,
+    ) as Error & { status?: number };
+    err.status = safeCtx.status;
+    throw err;
+  }
+  if (res.status === 204) {
+    return undefined as T;
+  }
+  return res.json();
+};
+
+export const verifyUserProfile = async (
+  token?: string,
+): Promise<ApiEnvelope<string>> => {
+  const response = await fetchWithCorrelation(
+    `${API_BASE_URL}/api/v1/users/profile`,
+    token,
+    "Failed to verify user profile",
+  );
+  return response.json();
+};
+
+export const verifyAdminAccess = async (
+  token?: string,
+): Promise<ApiEnvelope<string>> => {
+  const response = await fetchWithCorrelation(
+    `${API_BASE_URL}/api/v1/users/admin`,
+    token,
+    "Failed to verify admin access",
+  );
+  return response.json();
+};
+
+export const getTenantSecrets = async (
+  token?: string,
+): Promise<SecretMetadata[]> => {
+  const response = await fetchWithCorrelation(
+    `${API_BASE_URL}/api/v1/secrets`,
+    token,
+    "Failed to fetch tenant secrets",
+  );
+  return response.json();
+};
+
+export const createOrUpdateTenantSecret = async (
+  payload: CreateSecretInput,
+  token?: string,
+): Promise<SecretMetadata> => {
+  return mutateWithCorrelation<SecretMetadata>(
+    `${API_BASE_URL}/api/v1/secrets`,
+    "POST",
+    token,
+    payload,
+    "Failed to save tenant secret",
+  );
+};
+
+export const deleteTenantSecret = async (
+  id: number,
+  token?: string,
+): Promise<void> => {
+  return mutateWithCorrelation<void>(
+    `${API_BASE_URL}/api/v1/secrets/${id}`,
+    "DELETE",
+    token,
+    undefined,
+    "Failed to delete tenant secret",
+  );
+};
+
+export const getUserRoleAudit = async (
+  userId: number,
+  token?: string,
+): Promise<AuthRoleAudit[]> => {
+  const response = await fetchWithCorrelation(
+    `${API_BASE_URL}/api/v1/admin/auth/users/${userId}/role-audit`,
+    token,
+    "Failed to fetch role audit history",
+  );
+  const envelope = (await response.json()) as ApiEnvelope<AuthRoleAudit[]>;
+  return Array.isArray(envelope?.data) ? envelope.data : [];
+};
+
+export const updateUserRole = async (
+  userId: number,
+  payload: RoleUpdateInput,
+  token?: string,
+): Promise<AuthRoleAudit> => {
+  const envelope = await mutateWithCorrelation<ApiEnvelope<AuthRoleAudit>>(
+    `${API_BASE_URL}/api/v1/admin/auth/users/${userId}/role`,
+    "POST",
+    token,
+    payload,
+    "Failed to update user role",
+  );
+  return envelope.data;
+};
+
+export const revokeUserTokens = async (
+  userId: number,
+  reason: string | undefined,
+  token?: string,
+): Promise<TokenRevocationResult> => {
+  const envelope =
+    await mutateWithCorrelation<ApiEnvelope<TokenRevocationResult>>(
+      `${API_BASE_URL}/api/v1/admin/auth/users/${userId}/revoke`,
+      "POST",
+      token,
+      reason ? { reason } : {},
+      "Failed to revoke user tokens",
+    );
+  return envelope.data;
+};
+
+export const getSigningKeyMetadata = async (
+  token?: string,
+): Promise<SigningKeyMetadata> => {
+  const response = await fetchWithCorrelation(
+    `${API_BASE_URL}/api/v1/admin/auth/keys`,
+    token,
+    "Failed to fetch signing key metadata",
+  );
+  const envelope = (await response.json()) as ApiEnvelope<SigningKeyMetadata>;
+  return envelope?.data ?? {};
 };

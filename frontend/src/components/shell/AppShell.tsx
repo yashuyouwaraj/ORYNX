@@ -8,6 +8,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
   Activity,
+  Building2,
   CalendarClock,
   ChevronRight,
   GitBranch,
@@ -151,6 +152,12 @@ export default function AppShell({
           router.push("/workers");
           return;
         }
+        if (keyLower === "t") {
+          e.preventDefault();
+          clearChord();
+          router.push("/organization");
+          return;
+        }
         clearChord();
       }
 
@@ -197,6 +204,9 @@ export default function AppShell({
     }
     if (id === "workers") {
       return <Server className={cls} aria-hidden="true" />;
+    }
+    if (id === "organization") {
+      return <Building2 className={cls} aria-hidden="true" />;
     }
     return <LayoutGrid className={cls} aria-hidden="true" />;
   };
@@ -473,6 +483,7 @@ export default function AppShell({
               { keys: "G then R", desc: "Go to Resources & Workers" },
               { keys: "G then D", desc: "Go to Workflow Designer" },
               { keys: "G then O", desc: "Go to Observability & Traces" },
+              { keys: "G then T", desc: "Go to Tenant & Organization" },
               { keys: "[", desc: "Toggle navigation sidebar" },
               { keys: "?", desc: "Show keyboard shortcuts" },
               { keys: "Esc", desc: "Close active modal or palette" },
