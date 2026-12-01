@@ -53,7 +53,7 @@ function TaskTypeIcon({ type }: { type?: string }) {
 
 function statusBorderColor(status?: string, selected?: boolean, highlighted?: boolean): string {
   if (selected) return "border-[#2F8F83] ring-1 ring-[#2F8F83]/60";
-  if (highlighted) return "border-cyan-400/50";
+  if (highlighted) return "border-[#4FB8A9]/60";
   switch ((status ?? "PENDING").toUpperCase()) {
     case "FAILED":
       return "border-rose-500/45";
@@ -64,7 +64,7 @@ function statusBorderColor(status?: string, selected?: boolean, highlighted?: bo
     case "RETRYING":
       return "border-amber-500/45";
     default:
-      return "border-white/[0.1]";
+      return "border-[#30363D]";
   }
 }
 
@@ -87,7 +87,7 @@ const ExecutionTaskNode = memo(function ExecutionTaskNode({
       <Handle
         type="target"
         position={Position.Left}
-        className="!h-2 !w-2 !border !border-white/30 !bg-[#111418]"
+        className="!h-2 !w-2 !border !border-[#414850] !bg-[#111418]"
       />
 
       <div className="flex items-center justify-between gap-2">
@@ -128,7 +128,7 @@ const ExecutionTaskNode = memo(function ExecutionTaskNode({
       <Handle
         type="source"
         position={Position.Right}
-        className="!h-2 !w-2 !border !border-white/30 !bg-[#111418]"
+        className="!h-2 !w-2 !border !border-[#414850] !bg-[#111418]"
       />
     </div>
   );
@@ -210,12 +210,12 @@ export default function ExecutionGraphView({
           animated: false,
           markerEnd: {
             type: MarkerType.ArrowClosed,
-            color: isHighlighted ? "#22D3EE" : "#52525B",
+            color: isHighlighted ? "#4FB8A9" : "#525B66",
             width: 14,
             height: 14,
           },
           style: {
-            stroke: isHighlighted ? "#22D3EE" : "#3F3F46",
+            stroke: isHighlighted ? "#4FB8A9" : "#414850",
             strokeWidth: isHighlighted ? 2 : 1.5,
           },
         };
@@ -275,7 +275,7 @@ export default function ExecutionGraphView({
               pannable
               zoomable
               nodeColor="#2F8F83"
-              maskColor="rgba(9, 10, 13, 0.72)"
+              maskColor="rgba(17, 20, 24, 0.72)"
               className="!hidden !border !border-[#30363D] !bg-[#161A1F] sm:!block"
             />
           </ReactFlow>

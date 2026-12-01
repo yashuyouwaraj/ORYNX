@@ -91,7 +91,7 @@ export default function WorkflowGraph({ nodes, connections }: Props) {
         <div className="relative px-6 text-center">
           <div className="mx-auto mb-3 h-1.5 w-16 rounded-full bg-[#30363D]" />
           <h3 className="text-sm font-semibold text-[#E6E8EB]">No workflows loaded</h3>
-          <p className="mt-1 text-xs text-zinc-500">
+          <p className="mt-1 text-xs text-[#9AA3AD]">
             Orchestration runs and task DAG topologies will appear here once available.
           </p>
         </div>

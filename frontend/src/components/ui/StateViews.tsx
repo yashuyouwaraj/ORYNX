@@ -31,7 +31,7 @@ export function EmptyState({
         {icon ?? <Inbox className="h-4 w-4" aria-hidden="true" />}
       </div>
       <p className="text-[13px] font-medium text-[#E6E8EB]">{title}</p>
-      <p className="mt-1 max-w-sm text-xs leading-5 text-zinc-500">
+      <p className="mt-1 max-w-sm text-xs leading-5 text-[#9AA3AD]">
         {description}
       </p>
       {action && <div className="mt-4">{action}</div>}
