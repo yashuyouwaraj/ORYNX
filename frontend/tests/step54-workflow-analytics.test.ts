@@ -203,7 +203,11 @@ test("mergePerformanceAndHealth and deriveOperationalInsights produce determinis
     ],
   );
   assert.ok(populatedInsights.some((i) => i.id === "low-sample-size"));
-  assert.ok(populatedInsights.some((i) => i.id === "elevated-failure-rate"));
+  assert.equal(
+    populatedInsights.some((i) => i.id === "elevated-failure-rate"),
+    false,
+    "Should not flag elevated-failure-rate when total < 5",
+  );
   assert.ok(populatedInsights.some((i) => i.id === "duration-outliers"));
   assert.ok(populatedInsights.some((i) => i.id === "paused-workflows"));
 });
@@ -248,5 +252,105 @@ test("navigation exposes /analytics and analytics API calls send auth + correlat
     assert.ok(seenUrls[4]?.endsWith("/api/v1/workflows/42/analytics"));
   } finally {
     globalThis.fetch = originalFetch;
+  }
+});
+
+test("Audit remediation: duplicate workflowName health matching, >=5 sample threshold, invalid timestamps, and 401/403 status preservation", async () => {
+  const mergedDup = mergePerformanceAndHealth(
+    [
+      { workflowName: "etl-job", durationMs: 150 },
+      { workflowName: "etl-job", durationMs: 9500 },
+    ],
+    [
+      {
+        workflowName: "etl-job",
+        durationMs: 150,
+        health: "HEALTHY",
+        reason: "Within expected duration",
+      },
+      {
+        workflowName: "etl-job",
+        durationMs: 9500,
+        health: "CRITICAL",
+        reason: "Exceeded average duration",
+      },
+    ],
+  );
+  assert.equal(mergedDup[0]?.health, "HEALTHY");
+  assert.equal(mergedDup[1]?.health, "CRITICAL");
+
+  const fiveInsights = deriveOperationalInsights(
+    null,
+    {
+      totalWorkflows: 5,
+      completedWorkflows: 3,
+      failedWorkflows: 2,
+      runningWorkflows: 0,
+      pausedWorkflows: 0,
+      createdWorkflows: 0,
+      cancelledWorkflows: 0,
+    },
+    null,
+    [],
+    [],
+  );
+  const failInsight = fiveInsights.find(
+    (i) => i.id === "elevated-failure-rate",
+  );
+  assert.ok(failInsight);
+  assert.equal(failInsight.severity, "critical");
+
+  const now = Date.UTC(2026, 11, 1, 12, 0, 0);
+  const invalidTsWorkflows: Workflow[] = [
+    {
+      id: 1,
+      name: "NaN ts",
+      goal: "g",
+      status: "COMPLETED",
+      startedAt: Number.NaN,
+    },
+    {
+      id: 2,
+      name: "Negative ts",
+      goal: "g",
+      status: "COMPLETED",
+      startedAt: -100,
+    },
+    {
+      id: 3,
+      name: "Valid ts",
+      goal: "g",
+      status: "COMPLETED",
+      startedAt: now - 1000,
+    },
+  ];
+  const filtered = filterWorkflowsForAnalytics(
+    invalidTsWorkflows,
+    "24h",
+    "ALL",
+    3,
+    now,
+  );
+  assert.equal(filtered.length, 1);
+  assert.equal(filtered[0]?.id, 3);
+
+  const { getAnalytics } = await import("../src/services/api.ts");
+  const { extractHttpStatus } = await import(
+    "../src/utils/organizationHelpers.ts"
+  );
+  const originalFetch = globalThis.fetch;
+  for (const status of [401, 403]) {
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ message: "Denied" }), {
+        status,
+      })) as typeof fetch;
+    try {
+      await assert.rejects(
+        () => getAnalytics("bad-jwt"),
+        (err: unknown) => extractHttpStatus(err) === status,
+      );
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   }
 });

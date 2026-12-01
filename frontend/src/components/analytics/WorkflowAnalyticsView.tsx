@@ -102,21 +102,33 @@ export default function WorkflowAnalyticsView() {
     "ALL",
   );
 
-  const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
-  const [fatalError, setFatalError] = useState<string | null>(null);
-  const [partialErrors, setPartialErrors] = useState<string[]>([]);
 
-  const [analytics, setAnalytics] = useState<GlobalWorkflowAnalytics | null>(
-    null,
-  );
-  const [summary, setSummary] = useState<DashboardSummary | null>(null);
-  const [perfSummary, setPerfSummary] =
-    useState<WorkflowPerformanceSummary | null>(null);
-  const [performance, setPerformance] = useState<WorkflowPerformanceItem[]>([]);
-  const [healthItems, setHealthItems] = useState<WorkflowHealthItem[]>([]);
-  const [workflows, setWorkflows] = useState<Workflow[]>([]);
+  const [snapshot, setSnapshot] = useState<{
+    token: string;
+    lastUpdated: Date | null;
+    fatalError: string | null;
+    partialErrors: string[];
+    analytics: GlobalWorkflowAnalytics | null;
+    summary: DashboardSummary | null;
+    perfSummary: WorkflowPerformanceSummary | null;
+    performance: WorkflowPerformanceItem[];
+    healthItems: WorkflowHealthItem[];
+    workflows: Workflow[];
+    totalWorkflowsInRepo: number | null;
+  }>({
+    token: "",
+    lastUpdated: null,
+    fatalError: null,
+    partialErrors: [],
+    analytics: null,
+    summary: null,
+    perfSummary: null,
+    performance: [],
+    healthItems: [],
+    workflows: [],
+    totalWorkflowsInRepo: null,
+  });
 
   // Per-workflow execution analytics drilldown
   const [wfDrilldown, setWfDrilldown] = useState<{
@@ -161,9 +173,6 @@ export default function WorkflowAnalyticsView() {
 
       const gen = ++requestGenRef.current;
       if (isManualRefresh) setRefreshing(true);
-      else setLoading(true);
-      setFatalError(null);
-      setPartialErrors([]);
 
       const results = await Promise.allSettled([
         getAnalytics(authToken),
@@ -200,42 +209,96 @@ export default function WorkflowAnalyticsView() {
       });
 
       if (authFailed && errors.length === results.length) {
-        setFatalError(
-          "Session unauthorized or expired (401). Sign in again to load workflow analytics.",
-        );
-        setLoading(false);
+        setSnapshot({
+          token: authToken,
+          lastUpdated: null,
+          fatalError:
+            "Session unauthorized or expired (401). Sign in again to load workflow analytics.",
+          partialErrors: [],
+          analytics: null,
+          summary: null,
+          perfSummary: null,
+          performance: [],
+          healthItems: [],
+          workflows: [],
+          totalWorkflowsInRepo: null,
+        });
         setRefreshing(false);
         return;
       }
 
-      if (results[0].status === "fulfilled") setAnalytics(results[0].value);
-      if (results[1].status === "fulfilled") setSummary(results[1].value);
-      if (results[2].status === "fulfilled") setPerfSummary(results[2].value);
-      if (results[3].status === "fulfilled") {
-        setPerformance(
-          Array.isArray(results[3].value) ? results[3].value : [],
-        );
-      }
-      if (results[4].status === "fulfilled") {
-        setHealthItems(
-          Array.isArray(results[4].value) ? results[4].value : [],
-        );
-      }
-      if (results[5].status === "fulfilled") {
-        setWorkflows(
-          Array.isArray(results[5].value.content)
-            ? results[5].value.content
-            : [],
-        );
-      }
-
-      setPartialErrors(errors);
-      setLastUpdated(new Date());
-      setLoading(false);
+      setSnapshot((prev) => {
+        const base = prev.token === authToken ? prev : null;
+        return {
+          token: authToken,
+          lastUpdated: new Date(),
+          fatalError: null,
+          partialErrors: errors,
+          analytics:
+            results[0].status === "fulfilled"
+              ? results[0].value
+              : (base?.analytics ?? null),
+          summary:
+            results[1].status === "fulfilled"
+              ? results[1].value
+              : (base?.summary ?? null),
+          perfSummary:
+            results[2].status === "fulfilled"
+              ? results[2].value
+              : (base?.perfSummary ?? null),
+          performance:
+            results[3].status === "fulfilled"
+              ? Array.isArray(results[3].value)
+                ? results[3].value
+                : []
+              : (base?.performance ?? []),
+          healthItems:
+            results[4].status === "fulfilled"
+              ? Array.isArray(results[4].value)
+                ? results[4].value
+                : []
+              : (base?.healthItems ?? []),
+          workflows:
+            results[5].status === "fulfilled"
+              ? Array.isArray(results[5].value.content)
+                ? results[5].value.content
+                : []
+              : (base?.workflows ?? []),
+          totalWorkflowsInRepo:
+            results[5].status === "fulfilled" &&
+            typeof results[5].value.totalElements === "number"
+              ? results[5].value.totalElements
+              : (base?.totalWorkflowsInRepo ?? null),
+        };
+      });
       setRefreshing(false);
     },
     [authToken],
   );
+
+  const isCurrentToken = Boolean(authToken && snapshot.token === authToken);
+  const loading = Boolean(authToken && snapshot.token !== authToken);
+  const lastUpdated = isCurrentToken ? snapshot.lastUpdated : null;
+  const fatalError = isCurrentToken ? snapshot.fatalError : null;
+  const partialErrors = isCurrentToken ? snapshot.partialErrors : [];
+  const analytics = isCurrentToken ? snapshot.analytics : null;
+  const summary = isCurrentToken ? snapshot.summary : null;
+  const perfSummary = isCurrentToken ? snapshot.perfSummary : null;
+  const performance = useMemo(
+    () => (isCurrentToken ? snapshot.performance : []),
+    [isCurrentToken, snapshot.performance],
+  );
+  const healthItems = useMemo(
+    () => (isCurrentToken ? snapshot.healthItems : []),
+    [isCurrentToken, snapshot.healthItems],
+  );
+  const workflows = useMemo(
+    () => (isCurrentToken ? snapshot.workflows : []),
+    [isCurrentToken, snapshot.workflows],
+  );
+  const totalWorkflowsInRepo = isCurrentToken
+    ? snapshot.totalWorkflowsInRepo
+    : null;
 
   useEffect(() => {
     if (!authToken) return;
@@ -404,7 +467,12 @@ export default function WorkflowAnalyticsView() {
                 /api/v1/workflows/dashboard/summary
               </span>
               . Time-range and status filters apply to the bounded fetched
-              workflow window (up to 100 workflows).
+              workflow window (
+              {totalWorkflowsInRepo !== null &&
+              totalWorkflowsInRepo > workflows.length
+                ? `${workflows.length} of ${totalWorkflowsInRepo} workflows`
+                : `${workflows.length} workflow${workflows.length === 1 ? "" : "s"}`}
+              ).
             </p>
           </div>
 
@@ -457,7 +525,7 @@ export default function WorkflowAnalyticsView() {
               <option value="ALL">All workflows ({workflows.length})</option>
               {workflows.map((wf) => (
                 <option key={wf.id} value={wf.id}>
-                  #{wf.id} · {wf.name}
+                  #{wf.id} · {sanitizeDisplayText(wf.name)}
                 </option>
               ))}
             </select>
@@ -549,7 +617,9 @@ export default function WorkflowAnalyticsView() {
               </p>
               <p className="mt-0.5 font-mono text-[10px] text-[#9AA3AD]">
                 Avg task:{" "}
-                {formatDurationSafe(analytics?.averageExecutionTime)}
+                {(analytics?.executedTaskCount ?? 0) > 0
+                  ? formatDurationSafe(analytics?.averageExecutionTime)
+                  : "—"}
               </p>
             </div>
           </section>
@@ -671,7 +741,9 @@ export default function WorkflowAnalyticsView() {
                   <div className="rounded border border-[#30363D] bg-[#20252B] px-3 py-2 text-xs">
                     <p className="text-[10px] text-[#737D88]">Fastest</p>
                     <p className="truncate font-medium text-[#E6E8EB]">
-                      {perfSummary.fastestWorkflow ?? "—"}
+                      {perfSummary.fastestWorkflow
+                        ? sanitizeDisplayText(perfSummary.fastestWorkflow)
+                        : "—"}
                     </p>
                     <p className="font-mono text-[11px] text-[#4FB8A9]">
                       {formatDurationSafe(perfSummary.fastestDuration)}
@@ -689,7 +761,9 @@ export default function WorkflowAnalyticsView() {
                   <div className="rounded border border-[#30363D] bg-[#20252B] px-3 py-2 text-xs">
                     <p className="text-[10px] text-[#737D88]">Slowest</p>
                     <p className="truncate font-medium text-[#E6E8EB]">
-                      {perfSummary.slowestWorkflow ?? "—"}
+                      {perfSummary.slowestWorkflow
+                        ? sanitizeDisplayText(perfSummary.slowestWorkflow)
+                        : "—"}
                     </p>
                     <p className="font-mono text-[11px] text-[#E4B87A]">
                       {formatDurationSafe(perfSummary.slowestDuration)}
@@ -714,11 +788,11 @@ export default function WorkflowAnalyticsView() {
                       >
                         <div className="min-w-0">
                           <p className="truncate font-medium text-[#E6E8EB]">
-                            {item.workflowName}
+                            {sanitizeDisplayText(item.workflowName)}
                           </p>
                           {item.reason && (
                             <p className="truncate text-[11px] text-[#737D88]">
-                              {item.reason}
+                              {sanitizeDisplayText(item.reason)}
                             </p>
                           )}
                         </div>
@@ -767,7 +841,7 @@ export default function WorkflowAnalyticsView() {
                       >
                         <div className="min-w-0">
                           <p className="truncate font-medium text-[#E6E8EB]">
-                            {wf.name}
+                            {sanitizeDisplayText(wf.name)}
                           </p>
                           <p className="truncate font-mono text-[10px] text-[#9AA3AD]">
                             #{wf.id} ·{" "}
@@ -815,9 +889,11 @@ export default function WorkflowAnalyticsView() {
                     <Activity className="mt-0.5 h-4 w-4 shrink-0 text-[#4FB8A9]" />
                   )}
                   <div className="min-w-0 flex-1 space-y-1">
-                    <p className="font-medium text-[#E6E8EB]">{ins.title}</p>
+                    <p className="font-medium text-[#E6E8EB]">
+                      {sanitizeDisplayText(ins.title)}
+                    </p>
                     <p className="text-[11px] leading-relaxed text-[#9AA3AD]">
-                      {ins.detail}
+                      {sanitizeDisplayText(ins.detail)}
                     </p>
                     {ins.workflowId && (
                       <Link
