@@ -23,18 +23,24 @@ import {
 } from "@xyflow/react";
 import {
   CheckCircle2,
+  Download,
+  History,
   Maximize2,
   PanelLeft,
   PanelRight,
   Plus,
   Redo2,
+  RefreshCw,
   RotateCcw,
   Save,
   SlidersHorizontal,
   Undo2,
+  Upload,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import {
   useCallback,
   useEffect,
@@ -49,10 +55,21 @@ import TaskNode, { type TaskFlowNode } from "@/components/designer/TaskNode";
 import AppShell from "@/components/shell/AppShell";
 import { ErrorState } from "@/components/ui/StateViews";
 import { StatusBadge } from "@/components/ui/StatusBadge";
+import {
+  exportWorkflowDraftToJson,
+  parseAndValidateWorkflowImportJson,
+} from "@/lib/designer/serialization";
 import { useDesignerStore } from "@/lib/designer/store";
 import type { DesignerTaskType } from "@/lib/designer/types";
 import { validateDesignerDraft } from "@/lib/designer/validation";
-import { createWorkflow } from "@/services/api";
+import {
+  createWorkflow,
+  getWorkflowById,
+  getWorkflowVersion,
+  getWorkflowVersions,
+  updateWorkflow,
+} from "@/services/api";
+import type { WorkflowVersionSummary } from "@/types/workflow";
 
 const nodeTypes: NodeTypes = {
   taskNode: TaskNode,
@@ -60,6 +77,9 @@ const nodeTypes: NodeTypes = {
 
 function WorkflowDesignerInner() {
   const { fitView, zoomIn, zoomOut, screenToFlowPosition } = useReactFlow();
+  const searchParams = useSearchParams();
+  const queryWorkflowId = searchParams.get("workflowId");
+  const queryVersion = searchParams.get("version");
 
   const draft = useDesignerStore((s) => s.draft);
   const past = useDesignerStore((s) => s.past);
@@ -68,6 +88,9 @@ function WorkflowDesignerInner() {
   const selectedEdgeId = useDesignerStore((s) => s.selectedEdgeId);
   const dirty = useDesignerStore((s) => s.dirty);
   const createdWorkflowId = useDesignerStore((s) => s.createdWorkflowId);
+  const workflowId = useDesignerStore((s) => s.workflowId);
+  const savedVersion = useDesignerStore((s) => s.savedVersion);
+  const loadedVersion = useDesignerStore((s) => s.loadedVersion);
 
   const setDraftMeta = useDesignerStore((s) => s.setDraftMeta);
   const addNode = useDesignerStore((s) => s.addNode);
@@ -84,6 +107,9 @@ function WorkflowDesignerInner() {
   const redo = useDesignerStore((s) => s.redo);
   const resetDraft = useDesignerStore((s) => s.resetDraft);
   const markCreated = useDesignerStore((s) => s.markCreated);
+  const loadWorkflowVersion = useDesignerStore((s) => s.loadWorkflowVersion);
+  const markSavedVersion = useDesignerStore((s) => s.markSavedVersion);
+  const importDraft = useDesignerStore((s) => s.importDraft);
   const toCreateWorkflowPayload = useDesignerStore(
     (s) => s.toCreateWorkflowPayload,
   );
@@ -91,8 +117,73 @@ function WorkflowDesignerInner() {
   const [paletteDrawerOpen, setPaletteDrawerOpen] = useState(false);
   const [inspectorDrawerOpen, setInspectorDrawerOpen] = useState(false);
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [importText, setImportText] = useState("");
+  const [importError, setImportError] = useState<string | null>(null);
+  const [importAsNew, setImportAsNew] = useState(true);
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
+  const [conflictDetected, setConflictDetected] = useState(false);
+  const [savedNotice, setSavedNotice] = useState<string | null>(null);
+  const [versions, setVersions] = useState<WorkflowVersionSummary[]>([]);
+  const [loadingWorkflow, setLoadingWorkflow] = useState(false);
   const [saving, setSaving] = useState(false);
+
+  const readToken = () =>
+    typeof window !== "undefined"
+      ? (localStorage.getItem("orynx_token") ??
+        localStorage.getItem("token") ??
+        undefined)
+      : undefined;
+
+  const loadExistingWorkflow = useCallback(
+    async (targetId: number, targetVersion?: number) => {
+      const token = readToken();
+      if (!token) {
+        setFeedbackError(
+          "Authentication required: sign in with a valid Bearer JWT to load an existing workflow.",
+        );
+        return;
+      }
+      setLoadingWorkflow(true);
+      setFeedbackError(null);
+      setConflictDetected(false);
+      setSavedNotice(null);
+      try {
+        const [wf, vers] = await Promise.all([
+          getWorkflowById(targetId, token),
+          getWorkflowVersions(targetId, token),
+        ]);
+        const latestVer = wf.currentVersion ?? vers[0]?.versionNumber ?? 1;
+        const verToLoad = targetVersion ?? latestVer;
+        const detail = await getWorkflowVersion(targetId, verToLoad, token);
+        setVersions(vers);
+        loadWorkflowVersion(targetId, detail, latestVer);
+      } catch (err) {
+        setFeedbackError(
+          err instanceof Error
+            ? err.message
+            : `Failed to load workflow #${targetId}.`,
+        );
+      } finally {
+        setLoadingWorkflow(false);
+      }
+    },
+    [loadWorkflowVersion],
+  );
+
+  useEffect(() => {
+    if (!queryWorkflowId) return;
+    const parsedId = Number(queryWorkflowId);
+    if (!Number.isFinite(parsedId) || parsedId <= 0) return;
+    const parsedVer = queryVersion ? Number(queryVersion) : undefined;
+    const timer = window.setTimeout(() => {
+      void loadExistingWorkflow(
+        parsedId,
+        parsedVer && Number.isFinite(parsedVer) ? parsedVer : undefined,
+      );
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [queryWorkflowId, queryVersion, loadExistingWorkflow]);
 
   const validation = useMemo(() => validateDesignerDraft(draft), [draft]);
 
@@ -256,19 +347,14 @@ function WorkflowDesignerInner() {
     [screenToFlowPosition, addNode],
   );
 
-  const handleCreateWorkflow = async () => {
+  const handleSaveWorkflow = async () => {
     if (!validation.valid) {
       setFeedbackError(
-        `Fix ${validation.errorCount} validation error(s) before creating workflow.`,
+        `Fix ${validation.errorCount} validation error(s) before saving workflow.`,
       );
       return;
     }
-    const token =
-      typeof window !== "undefined"
-        ? (localStorage.getItem("orynx_token") ??
-          localStorage.getItem("token") ??
-          undefined)
-        : undefined;
+    const token = readToken();
 
     if (!token) {
       setFeedbackError(
@@ -279,19 +365,81 @@ function WorkflowDesignerInner() {
 
     setSaving(true);
     setFeedbackError(null);
+    setConflictDetected(false);
+    setSavedNotice(null);
     try {
       const payload = toCreateWorkflowPayload();
-      const created = await createWorkflow(payload, token);
-      markCreated(created.id);
+      if (workflowId !== null && savedVersion !== null) {
+        const updated = await updateWorkflow(
+          workflowId,
+          { ...payload, expectedVersion: savedVersion },
+          token,
+        );
+        markSavedVersion(workflowId, updated.versionNumber);
+        const vers = await getWorkflowVersions(workflowId, token);
+        setVersions(vers);
+        setSavedNotice(
+          `Saved workflow #${workflowId} as immutable version v${updated.versionNumber}.`,
+        );
+      } else {
+        const created = await createWorkflow(payload, token);
+        markCreated(created.id);
+        const vers = await getWorkflowVersions(created.id, token).catch(
+          () => [],
+        );
+        setVersions(vers);
+        setSavedNotice(`Created workflow #${created.id} (v1).`);
+      }
     } catch (err) {
-      setFeedbackError(
-        err instanceof Error
-          ? err.message
-          : "Failed to create workflow on orchestrator-service.",
-      );
+      const status = (err as { status?: number })?.status;
+      if (status === 409) {
+        setConflictDetected(true);
+        setFeedbackError(
+          `Version conflict: workflow #${workflowId} was updated elsewhere (expected v${savedVersion}). Reload the latest version before saving.`,
+        );
+      } else {
+        setFeedbackError(
+          err instanceof Error
+            ? err.message
+            : "Failed to save workflow on orchestrator-service.",
+        );
+      }
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleExportJson = () => {
+    const json = exportWorkflowDraftToJson(draft);
+    const blob = new Blob([json], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    const slug =
+      draft.name
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-|-$/g, "") || "orynx-workflow";
+    a.href = url;
+    a.download = `${slug}.orynx.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleImportSubmit = () => {
+    const res = parseAndValidateWorkflowImportJson(importText);
+    if (!res.draft) {
+      setImportError(res.error ?? "Invalid workflow JSON.");
+      return;
+    }
+    importDraft(res.draft, workflowId !== null && !importAsNew);
+    setImportError(null);
+    setImportOpen(false);
+    setSavedNotice(
+      workflowId !== null && !importAsNew
+        ? `Imported JSON into working copy of workflow #${workflowId} (unsaved).`
+        : "Imported workflow JSON into a new unsaved draft.",
+    );
   };
 
   const inspectorProps = {
@@ -329,7 +477,16 @@ function WorkflowDesignerInner() {
               <h1 className="truncate text-sm font-semibold text-[#E6E8EB]">
                 {draft.name.trim() || "Untitled Workflow Draft"}
               </h1>
-              {createdWorkflowId !== null ? (
+              {workflowId !== null ? (
+                <StatusBadge
+                  status={dirty ? "WARNING" : "COMPLETED"}
+                  label={
+                    dirty
+                      ? `#${workflowId} · v${loadedVersion ?? 1} · Unsaved`
+                      : `#${workflowId} · v${savedVersion ?? 1}`
+                  }
+                />
+              ) : createdWorkflowId !== null ? (
                 <StatusBadge
                   status="COMPLETED"
                   label={`Created #${createdWorkflowId}`}
@@ -339,6 +496,38 @@ function WorkflowDesignerInner() {
                   status={dirty ? "WARNING" : "IDLE"}
                   label={dirty ? "Local Draft · Unsaved" : "Local Draft"}
                 />
+              )}
+              {workflowId !== null && versions.length > 0 && (
+                <label className="inline-flex items-center gap-1 text-[11px] text-zinc-400">
+                  <History className="h-3 w-3" aria-hidden="true" />
+                  <select
+                    aria-label="Workflow version selector"
+                    value={loadedVersion ?? savedVersion ?? 1}
+                    disabled={loadingWorkflow}
+                    onChange={(e) => {
+                      const nextVer = Number(e.target.value);
+                      if (Number.isFinite(nextVer)) {
+                        void loadExistingWorkflow(workflowId, nextVer);
+                      }
+                    }}
+                    className="rounded border border-[#30363D] bg-[#111418] px-1.5 py-0.5 font-mono text-[11px] text-[#E6E8EB]"
+                  >
+                    {versions.map((v) => (
+                      <option key={v.id} value={v.versionNumber}>
+                        v{v.versionNumber}
+                        {v.current ? " (current)" : ""}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              {workflowId !== null && (
+                <Link
+                  href={`/workflows/${workflowId}`}
+                  className="text-[11px] text-[#3AA394] hover:underline"
+                >
+                  View Detail
+                </Link>
               )}
             </div>
           </div>
@@ -401,8 +590,31 @@ function WorkflowDesignerInner() {
           <Button
             variant="outlined"
             size="small"
+            onClick={() => {
+              setImportText("");
+              setImportError(null);
+              setImportOpen(true);
+            }}
+            startIcon={<Upload className="h-3.5 w-3.5" />}
+          >
+            Import JSON
+          </Button>
+
+          <Button
+            variant="outlined"
+            size="small"
+            disabled={draft.nodes.length === 0}
+            onClick={handleExportJson}
+            startIcon={<Download className="h-3.5 w-3.5" />}
+          >
+            Export JSON
+          </Button>
+
+          <Button
+            variant="outlined"
+            size="small"
             onClick={() => setResetConfirmOpen(true)}
-            disabled={draft.nodes.length === 0 && !dirty}
+            disabled={draft.nodes.length === 0 && !dirty && workflowId === null}
             startIcon={<RotateCcw className="h-3.5 w-3.5" />}
           >
             Reset
@@ -411,11 +623,15 @@ function WorkflowDesignerInner() {
           <Button
             variant="contained"
             size="small"
-            disabled={saving}
-            onClick={() => void handleCreateWorkflow()}
+            disabled={saving || loadingWorkflow}
+            onClick={() => void handleSaveWorkflow()}
             startIcon={<Save className="h-3.5 w-3.5" />}
           >
-            {saving ? "Creating..." : "Create Workflow"}
+            {saving
+              ? "Saving..."
+              : workflowId !== null
+                ? `Save v${(savedVersion ?? 1) + 1}`
+                : "Create Workflow"}
           </Button>
 
           <Tooltip title="Toggle inspector">
@@ -435,29 +651,46 @@ function WorkflowDesignerInner() {
           <div className="min-w-0 flex-1">
             <ErrorState
               compact
-              title="Designer action blocked"
+              title={
+                conflictDetected
+                  ? "Stale version conflict (409)"
+                  : "Designer action blocked"
+              }
               message={feedbackError}
             />
           </div>
+          {conflictDetected && workflowId !== null && (
+            <Button
+              variant="outlined"
+              size="small"
+              startIcon={<RefreshCw className="h-3.5 w-3.5" />}
+              onClick={() => void loadExistingWorkflow(workflowId)}
+            >
+              Reload Latest
+            </Button>
+          )}
           <Button
             variant="text"
             size="small"
-            onClick={() => setFeedbackError(null)}
+            onClick={() => {
+              setFeedbackError(null);
+              setConflictDetected(false);
+            }}
           >
             Dismiss
           </Button>
         </div>
       )}
 
-      {createdWorkflowId !== null && (
+      {(savedNotice || createdWorkflowId !== null) && (
         <div
           role="status"
           className="flex items-center gap-2 border-b border-emerald-500/25 bg-emerald-500/[0.08] px-3.5 py-2 text-xs text-emerald-200"
         >
           <CheckCircle2 className="h-4 w-4 text-emerald-400" />
           <span>
-            Workflow <span className="font-mono">#{createdWorkflowId}</span>{" "}
-            created in orchestrator-service.
+            {savedNotice ??
+              `Workflow #${createdWorkflowId} created in orchestrator-service.`}
           </span>
         </div>
       )}
@@ -638,6 +871,60 @@ function WorkflowDesignerInner() {
               }}
             >
               Reset Draft
+            </Button>
+          </div>
+        </div>
+      </Dialog>
+
+      {/* Import Workflow JSON Dialog */}
+      <Dialog
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        maxWidth="sm"
+        fullWidth
+        aria-labelledby="import-json-dialog-title"
+      >
+        <div className="bg-[#161A1F] p-4">
+          <h2
+            id="import-json-dialog-title"
+            className="text-sm font-semibold text-[#E6E8EB]"
+          >
+            Import Workflow JSON
+          </h2>
+          <p className="mt-1 text-xs text-zinc-400">
+            Paste an exported OrynX workflow JSON definition. It is validated
+            locally for schema, task types, and DAG acyclicity before loading
+            into the designer.
+          </p>
+          <textarea
+            aria-label="Workflow JSON payload"
+            rows={10}
+            value={importText}
+            onChange={(e) => setImportText(e.target.value)}
+            placeholder='{"schemaVersion":1,"name":"My Workflow","goal":"...","tasks":[...]}'
+            className="mt-3 w-full rounded border border-[#30363D] bg-[#111418] p-2.5 font-mono text-xs text-[#E6E8EB] focus:border-[#3AA394] focus:outline-none"
+          />
+          {workflowId !== null && (
+            <label className="mt-2 flex items-center gap-2 text-xs text-zinc-300">
+              <input
+                type="checkbox"
+                checked={importAsNew}
+                onChange={(e) => setImportAsNew(e.target.checked)}
+              />
+              <span>
+                Import as a new workflow draft (do not overwrite #{workflowId})
+              </span>
+            </label>
+          )}
+          {importError && (
+            <p className="mt-2 text-xs text-rose-400">{importError}</p>
+          )}
+          <div className="mt-4 flex justify-end gap-2">
+            <Button variant="outlined" onClick={() => setImportOpen(false)}>
+              Cancel
+            </Button>
+            <Button variant="contained" onClick={handleImportSubmit}>
+              Load into Designer
             </Button>
           </div>
         </div>

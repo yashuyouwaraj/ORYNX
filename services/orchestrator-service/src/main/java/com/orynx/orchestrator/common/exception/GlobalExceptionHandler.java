@@ -107,6 +107,20 @@ public class GlobalExceptionHandler {
         );
     }
 
+    @ExceptionHandler(WorkflowVersionConflictException.class)
+    @ResponseStatus(HttpStatus.CONFLICT)
+    public ResponseEntity<ApiErrorResponse> handleVersionConflict(WorkflowVersionConflictException ex, HttpServletRequest request) {
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(
+                ApiErrorResponse.builder()
+                        .timestamp(Instant.now().toString())
+                        .status(HttpStatus.CONFLICT.value())
+                        .error(ex.getMessage())
+                        .path(request.getRequestURI())
+                        .requestId(request.getHeader("X-Request-ID"))
+                        .build()
+        );
+    }
+
     @ExceptionHandler(MethodArgumentNotValidException.class)
     @ResponseStatus(HttpStatus.BAD_REQUEST)
     public ResponseEntity<ApiErrorResponse> handleValidation(MethodArgumentNotValidException ex, HttpServletRequest request) {

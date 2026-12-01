@@ -131,15 +131,31 @@ public class ExecutionRequestConsumer {
         // Distributed duplicate execution & lease acquisition check
         ExecutionLeaseAcquisitionResult leaseResult;
         if (event.getGeneration() != null) {
-            leaseResult = coordinationService.tryAcquireLease(
-                    workflowId,
-                    workflowName,
-                    dispatcher.getInstanceId(),
-                    properties.getLeaseDurationSeconds(),
-                    payloadJson,
-                    isResume,
-                    event.getGeneration()
-            );
+            boolean hasVersionOrNewExec = event.getVersionId() != null
+                    || event.getVersionNumber() != null
+                    || "NEW_EXECUTION".equals(event.getExecutionMode());
+            leaseResult = hasVersionOrNewExec
+                    ? coordinationService.tryAcquireLease(
+                            workflowId,
+                            workflowName,
+                            dispatcher.getInstanceId(),
+                            properties.getLeaseDurationSeconds(),
+                            payloadJson,
+                            isResume,
+                            event.getGeneration(),
+                            event.getVersionId(),
+                            event.getVersionNumber(),
+                            "NEW_EXECUTION".equals(event.getExecutionMode())
+                    )
+                    : coordinationService.tryAcquireLease(
+                            workflowId,
+                            workflowName,
+                            dispatcher.getInstanceId(),
+                            properties.getLeaseDurationSeconds(),
+                            payloadJson,
+                            isResume,
+                            event.getGeneration()
+                    );
         } else {
             leaseResult = isResume
                     ? coordinationService.tryAcquireLease(

@@ -44,4 +44,8 @@ public class WorkflowExecutionRequestEvent {
      */
     private Long userId;
 
+    private Long versionId;
+
+    private Integer versionNumber;
+
 }

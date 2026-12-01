@@ -13,4 +13,8 @@ public class WorkflowExecutionResponse {
     private WorkflowStatus status;
     private Long startedAt;
     private Long completedAt;
+    private Long durationMs;
+    private Long executionGeneration;
+    private Long versionId;
+    private Integer versionNumber;
 }

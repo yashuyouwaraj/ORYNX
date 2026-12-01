@@ -427,7 +427,7 @@ export const triggerWorkflowAction = async (
 
 const mutateWithCorrelation = async <T>(
   url: string,
-  method: "POST" | "DELETE" | "PATCH",
+  method: "POST" | "PUT" | "DELETE" | "PATCH",
   token?: string,
   body?: unknown,
   errorLabel = "Request failed",
@@ -450,6 +450,59 @@ const mutateWithCorrelation = async <T>(
     return undefined as T;
   }
   return res.json();
+};
+
+export const updateWorkflow = async (
+  workflowId: number,
+  payload: CreateWorkflowPayload & { expectedVersion: number },
+  token?: string,
+): Promise<import("@/types/workflow").WorkflowVersionDetail> => {
+  return mutateWithCorrelation<import("@/types/workflow").WorkflowVersionDetail>(
+    `${API_BASE_URL}/api/v1/workflows/${workflowId}`,
+    "PUT",
+    token,
+    payload,
+    "Failed to update workflow",
+  );
+};
+
+export const getWorkflowVersions = async (
+  workflowId: number,
+  token?: string,
+): Promise<import("@/types/workflow").WorkflowVersionSummary[]> => {
+  const response = await fetchWithCorrelation(
+    `${API_BASE_URL}/api/v1/workflows/${workflowId}/versions`,
+    token,
+    "Failed to fetch workflow versions",
+  );
+  return response.json();
+};
+
+export const getWorkflowVersion = async (
+  workflowId: number,
+  versionNumber: number,
+  token?: string,
+): Promise<import("@/types/workflow").WorkflowVersionDetail> => {
+  const response = await fetchWithCorrelation(
+    `${API_BASE_URL}/api/v1/workflows/${workflowId}/versions/${versionNumber}`,
+    token,
+    "Failed to fetch workflow version",
+  );
+  return response.json();
+};
+
+export const startWorkflowExecution = async (
+  workflowId: number,
+  versionNumber?: number,
+  token?: string,
+): Promise<WorkflowExecution> => {
+  return mutateWithCorrelation<WorkflowExecution>(
+    `${API_BASE_URL}/api/v1/workflows/${workflowId}/executions`,
+    "POST",
+    token,
+    versionNumber !== undefined ? { versionNumber } : {},
+    "Failed to start workflow execution",
+  );
 };
 
 export const verifyUserProfile = async (

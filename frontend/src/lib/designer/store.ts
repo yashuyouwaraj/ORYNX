@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import type { WorkflowVersionDetail } from "../../types/workflow.ts";
 import type {
   CreateWorkflowPayload,
   CreateWorkflowTaskPayload,
@@ -7,6 +8,7 @@ import type {
   DesignerNode,
   DesignerTaskType,
 } from "./types.ts";
+import { workflowVersionToDesignerDraft } from "./serialization.ts";
 import { tryParseJsonObject, wouldCreateCycle } from "./validation.ts";
 
 const MAX_HISTORY = 50;
@@ -83,6 +85,9 @@ interface DesignerState {
   selectedEdgeId: string | null;
   dirty: boolean;
   createdWorkflowId: number | null;
+  workflowId: number | null;
+  savedVersion: number | null;
+  loadedVersion: number | null;
 
   setDraftMeta: (patch: { name?: string; goal?: string }) => void;
   addNode: (
@@ -108,6 +113,13 @@ interface DesignerState {
   redo: () => void;
   resetDraft: () => void;
   markCreated: (workflowId: number) => void;
+  loadWorkflowVersion: (
+    workflowId: number,
+    detail: WorkflowVersionDetail,
+    latestVersion: number,
+  ) => void;
+  markSavedVersion: (workflowId: number, versionNumber: number) => void;
+  importDraft: (draft: DesignerDraft, preserveWorkflowTarget?: boolean) => void;
   toCreateWorkflowPayload: () => CreateWorkflowPayload;
 }
 
@@ -127,6 +139,9 @@ export const useDesignerStore = create<DesignerState>((set, get) => ({
   selectedEdgeId: null,
   dirty: false,
   createdWorkflowId: null,
+  workflowId: null,
+  savedVersion: null,
+  loadedVersion: null,
 
   setDraftMeta: (patch) =>
     set((state) => ({
@@ -355,13 +370,56 @@ export const useDesignerStore = create<DesignerState>((set, get) => ({
       selectedEdgeId: null,
       dirty: false,
       createdWorkflowId: null,
+      workflowId: null,
+      savedVersion: null,
+      loadedVersion: null,
     }),
 
   markCreated: (workflowId) =>
     set({
       dirty: false,
       createdWorkflowId: workflowId,
+      workflowId,
+      savedVersion: 1,
+      loadedVersion: 1,
     }),
+
+  loadWorkflowVersion: (workflowId, detail, latestVersion) =>
+    set({
+      draft: cloneDraft(workflowVersionToDesignerDraft(detail)),
+      past: [],
+      future: [],
+      selectedNodeId: null,
+      selectedEdgeId: null,
+      dirty: detail.versionNumber !== latestVersion,
+      createdWorkflowId: null,
+      workflowId,
+      savedVersion: latestVersion,
+      loadedVersion: detail.versionNumber,
+    }),
+
+  markSavedVersion: (workflowId, versionNumber) =>
+    set({
+      dirty: false,
+      createdWorkflowId: null,
+      workflowId,
+      savedVersion: versionNumber,
+      loadedVersion: versionNumber,
+    }),
+
+  importDraft: (imported, preserveWorkflowTarget = false) =>
+    set((state) => ({
+      draft: cloneDraft(imported),
+      past: preserveWorkflowTarget ? pushHistory(state.past, state.draft) : [],
+      future: [],
+      selectedNodeId: null,
+      selectedEdgeId: null,
+      dirty: true,
+      createdWorkflowId: null,
+      workflowId: preserveWorkflowTarget ? state.workflowId : null,
+      savedVersion: preserveWorkflowTarget ? state.savedVersion : null,
+      loadedVersion: preserveWorkflowTarget ? state.loadedVersion : null,
+    })),
 
   toCreateWorkflowPayload: () => {
     const { draft } = get();

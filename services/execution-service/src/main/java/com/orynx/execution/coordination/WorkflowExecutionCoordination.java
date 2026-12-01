@@ -60,6 +60,12 @@ public class WorkflowExecutionCoordination {
     @Builder.Default
     private Long outboxSequence = 0L;
 
+    @Column(name = "version_id")
+    private Long versionId;
+
+    @Column(name = "version_number")
+    private Integer versionNumber;
+
     @Version
     @Column(name = "version")
     private Long version;

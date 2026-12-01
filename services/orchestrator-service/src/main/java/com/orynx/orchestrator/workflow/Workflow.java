@@ -51,4 +51,11 @@ public class Workflow {
 
     @Column(name = "user_id", updatable = false)
     private Long userId;
+
+    @Column(name = "current_version", nullable = false)
+    @Builder.Default
+    private Integer currentVersion = 1;
+
+    @Column(name = "current_version_id")
+    private Long currentVersionId;
 }

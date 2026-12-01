@@ -39,4 +39,10 @@ public class WorkflowExecution {
 
     @Column(name = "execution_generation")
     private Long executionGeneration;
+
+    @Column(name = "version_id")
+    private Long versionId;
+
+    @Column(name = "version_number")
+    private Integer versionNumber;
 }
