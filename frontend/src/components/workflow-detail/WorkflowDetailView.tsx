@@ -1,6 +1,7 @@
 "use client";
 
 import Button from "@mui/material/Button";
+import Dialog from "@mui/material/Dialog";
 import Drawer from "@mui/material/Drawer";
 import IconButton from "@mui/material/IconButton";
 import Tab from "@mui/material/Tab";
@@ -102,11 +103,16 @@ export default function WorkflowDetailView({
   const [activeTab, setActiveTab] = useState<DetailTab>("graph");
   const [selectedTaskId, setSelectedTaskId] = useState<number | null>(null);
   const [inspectorDrawerOpen, setInspectorDrawerOpen] = useState(false);
+  const [cancelConfirmOpen, setCancelConfirmOpen] = useState(false);
   const [actionInFlight, setActionInFlight] =
     useState<WorkflowLifecycleAction | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
   const fetchGenerationRef = useRef(0);
+  const execPageRef = useRef(0);
+  useEffect(() => {
+    execPageRef.current = execPage;
+  }, [execPage]);
 
   const loadExecutions = useCallback(
     async (id: number, page: number, token?: string) => {
@@ -181,13 +187,28 @@ export default function WorkflowDetailView({
     }
 
     setWorkflowLoading(false);
-    void loadExecutions(workflowId, execPage, token);
-  }, [workflowId, execPage, loadExecutions]);
+    void loadExecutions(workflowId, execPageRef.current, token);
+  }, [workflowId, loadExecutions]);
+
+  const loadAllRef = useRef(loadAll);
+  useEffect(() => {
+    loadAllRef.current = loadAll;
+  }, [loadAll]);
 
   useEffect(() => {
     if (workflowId === null) return;
     const timer = window.setTimeout(() => {
-      void loadAll();
+      setWorkflow(null);
+      setTasks([]);
+      setExecutions([]);
+      setAnalytics(null);
+      setTimelineEvents([]);
+      setExecPage(0);
+      execPageRef.current = 0;
+      setSelectedTaskId(null);
+      setSelectedExecutionId(null);
+      setActionError(null);
+      void loadAllRef.current();
     }, 0);
 
     const token = getStoredToken();
@@ -209,7 +230,7 @@ export default function WorkflowDetailView({
             event.status === "FAILED" ||
             event.status === "CANCELLED"
           ) {
-            void loadAll();
+            void loadAllRef.current();
           }
         }
       },
@@ -225,7 +246,7 @@ export default function WorkflowDetailView({
         token,
         onReconnect: () => {
           setWsStatus("reconnecting");
-          void loadAll();
+          void loadAllRef.current();
         },
       },
     );
@@ -235,7 +256,7 @@ export default function WorkflowDetailView({
       setWsStatus("idle");
       disconnect();
     };
-  }, [workflowId, loadAll, setWsStatus]);
+  }, [workflowId, setWsStatus]);
 
   const handleLifecycleAction = async (action: WorkflowLifecycleAction) => {
     if (workflowId === null || actionInFlight) return;
@@ -358,7 +379,7 @@ export default function WorkflowDetailView({
                     color="error"
                     size="small"
                     disabled={actionInFlight !== null}
-                    onClick={() => void handleLifecycleAction("cancel")}
+                    onClick={() => setCancelConfirmOpen(true)}
                     startIcon={<Square className="h-3.5 w-3.5" />}
                   >
                     Cancel
@@ -381,14 +402,14 @@ export default function WorkflowDetailView({
                     color="error"
                     size="small"
                     disabled={actionInFlight !== null}
-                    onClick={() => void handleLifecycleAction("cancel")}
+                    onClick={() => setCancelConfirmOpen(true)}
                     startIcon={<Square className="h-3.5 w-3.5" />}
                   >
                     Cancel
                   </Button>
                 </>
               )}
-              {(statusUpper === "FAILED" || statusUpper === "CANCELLED") && (
+              {statusUpper === "FAILED" && (
                 <Button
                   variant="outlined"
                   size="small"
@@ -648,6 +669,46 @@ export default function WorkflowDetailView({
           onSelectTaskByKey={handleSelectTaskByKey}
         />
       </Drawer>
+
+      {/* Cancel Confirmation Dialog */}
+      <Dialog
+        open={cancelConfirmOpen}
+        onClose={() => setCancelConfirmOpen(false)}
+        maxWidth="xs"
+        fullWidth
+        aria-labelledby="cancel-workflow-dialog-title"
+      >
+        <div className="bg-[#0F1116] p-4">
+          <h2
+            id="cancel-workflow-dialog-title"
+            className="text-sm font-semibold text-[#EDEDEF]"
+          >
+            Cancel workflow #{workflowId}?
+          </h2>
+          <p className="mt-1.5 text-xs leading-5 text-zinc-400">
+            Cancelling is terminal in orchestrator-service; cancelled workflows
+            cannot be resumed or retried.
+          </p>
+          <div className="mt-4 flex justify-end gap-2">
+            <Button
+              variant="outlined"
+              onClick={() => setCancelConfirmOpen(false)}
+            >
+              Keep Running
+            </Button>
+            <Button
+              variant="contained"
+              color="error"
+              onClick={() => {
+                setCancelConfirmOpen(false);
+                void handleLifecycleAction("cancel");
+              }}
+            >
+              Confirm Cancel
+            </Button>
+          </div>
+        </div>
+      </Dialog>
     </AppShell>
   );
 }

@@ -1,9 +1,29 @@
 import type { WorkflowTaskNode } from "../types/graph.ts";
 
 const SENSITIVE_KEY_PATTERN =
-  /^(password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|authorization|jwt|credentials?|cookie|x-api-key)$/i;
+  /(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|authorization|jwt|credentials?|cookie|x-api-key)/i;
 
 const SECRET_REF_PATTERN = /^\{\{secret:[A-Za-z0-9._-]{1,64}\}\}$/;
+
+export function sanitizeDisplayText(raw: string): string {
+  return raw
+    .replace(
+      /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
+      "[REDACTED_PRIVATE_KEY]",
+    )
+    .replace(
+      /([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)[^\s/@:]+:[^\s/@]+@/g,
+      "$1[REDACTED]@",
+    )
+    .replace(
+      /\b(Bearer|Basic)\s+[A-Za-z0-9\-._~+/]{6,}={0,2}/gi,
+      "$1 [REDACTED]",
+    )
+    .replace(
+      /eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g,
+      "[REDACTED_JWT]",
+    );
+}
 
 export function parseWorkflowIdParam(raw: string | undefined): number | null {
   if (!raw) return null;
@@ -62,13 +82,10 @@ function redactValue(value: unknown, depth = 0): unknown {
     return out;
   }
   if (typeof value === "string") {
-    // Scrub inline Bearer tokens or JWTs
-    if (/^Bearer\s+\S+/i.test(value)) {
-      return "Bearer [REDACTED]";
+    if (SECRET_REF_PATTERN.test(value.trim())) {
+      return value;
     }
-    if (/^eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}$/.test(value)) {
-      return "[REDACTED_JWT]";
-    }
+    return sanitizeDisplayText(value);
   }
   return value;
 }
@@ -95,9 +112,7 @@ export function sanitizeJsonPayload(
     }
     return { formatted: pretty, truncated: false };
   } catch {
-    const scrubbed = raw
-      .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9\-._~+/]+=*/gi, "$1 [REDACTED]")
-      .replace(/eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, "[REDACTED_JWT]");
+    const scrubbed = sanitizeDisplayText(raw);
     if (scrubbed.length > maxChars) {
       return {
         formatted: `${scrubbed.slice(0, maxChars)}\n... [truncated]`,

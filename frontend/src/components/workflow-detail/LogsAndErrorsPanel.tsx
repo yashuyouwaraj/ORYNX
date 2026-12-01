@@ -9,8 +9,14 @@ import { EmptyState } from "@/components/ui/StateViews";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import type { WorkflowTaskNode } from "@/types/graph";
 import type { TimelineEvent } from "@/types/timeline";
-import { formatTimelineTimestamp } from "@/utils/timelineHelpers";
-import { formatEpochTimestamp } from "@/utils/workflowDetailHelpers";
+import {
+  formatEventTitle,
+  formatTimelineTimestamp,
+} from "@/utils/timelineHelpers";
+import {
+  formatEpochTimestamp,
+  sanitizeDisplayText,
+} from "@/utils/workflowDetailHelpers";
 
 export interface LogsAndErrorsPanelProps {
   tasks: WorkflowTaskNode[];
@@ -110,7 +116,7 @@ export default function LogsAndErrorsPanel({
 
                 {task.errorMessage && (
                   <p className="mt-2 break-words rounded border border-white/[0.06] bg-[#090A0D] p-2 font-mono text-[11px] text-rose-200">
-                    {task.errorMessage}
+                    {sanitizeDisplayText(task.errorMessage)}
                   </p>
                 )}
 
@@ -151,11 +157,11 @@ export default function LogsAndErrorsPanel({
                     <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
                     <div className="min-w-0">
                       <p className="truncate font-medium text-[#EDEDEF]">
-                        {ev.eventType}
+                        {formatEventTitle(ev)}
                       </p>
                       {ev.message && (
                         <p className="mt-0.5 break-words text-[11px] text-zinc-400">
-                          {ev.message}
+                          {sanitizeDisplayText(ev.message)}
                         </p>
                       )}
                     </div>

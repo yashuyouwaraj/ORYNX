@@ -40,9 +40,19 @@ All requests route through `gateway-service` (`/api/v1/workflows/**`, `/api/v1/t
 
 ---
 
-## 5. Verification & Known Limitations
+## 5. Verification, Prompt 2 Audit Remediations & Limitations
 
-- **Automated Tests:** `npm test` **36/36 passed** (including 6 new tests in `tests/step44-workflow-detail.test.ts`), `npm run lint` (0 errors, 0 warnings), `npm run typecheck` (0 errors), `npm run build` (succeeded), `npm audit` (0 vulnerabilities).
+### Prompt 2 Audit Findings & Remediations
+| ID | Severity | Finding | Remediation | Status |
+| :--- | :---: | :--- | :--- | :---: |
+| `S44-AUD-01` | **High** | `WorkflowDetailView.tsx` exposed `Retry` on `CANCELLED` workflows, whereas `WorkflowService.retryWorkflow` only allows `FAILED`; destructive `Cancel` lacked confirmation | Restricted `Retry` strictly to `status === "FAILED"` and added an accessible MUI confirmation `Dialog` for `Cancel` | **Resolved** |
+| `S44-AUD-02` | **High** | `sanitizeJsonPayload` only matched exact sensitive keys (missing compound keys like `client_secret`, `accessToken`, `dbPassword`) and didn't scrub credential URLs (`user:pass@`), PEM private keys, or `errorMessage` text | Added `sanitizeDisplayText()` (scrubs PEM keys, `user:pass@` URLs, Bearer/Basic tokens, JWTs), upgraded `SENSITIVE_KEY_PATTERN` for compound keys, and applied to `errorMessage` and `LogsAndErrorsPanel` | **Resolved** |
+| `S44-AUD-03` | **Medium** | Navigating between `/workflows/[id]` routes did not clear prior workflow state, and `execPage` changes re-triggered `loadAll` + WebSocket teardown | Reset workflow-scoped state on `workflowId` change and decoupled `execPageRef`/`loadAllRef` via `useEffect` | **Resolved** |
+| `S44-AUD-04` | **Medium** | `LogsAndErrorsPanel.tsx` used raw `ev.eventType` instead of `formatEventTitle(ev)` | Switched to `formatEventTitle(ev)` and `sanitizeDisplayText(ev.message)` | **Resolved** |
+| `S44-AUD-05` | **Low** | `ExecutionHistoryPanel.tsx` showed `"-"` for active `RUNNING` executions | Displays `"In progress"` when `status === "RUNNING"` and `startedAt` is set | **Resolved** |
+
+### Verification Results
+- **Automated Tests:** `npm test` **37/37 passed** (including 7 tests in `tests/step44-workflow-detail.test.ts`), `npm run lint` (0 errors, 0 warnings), `npm run typecheck` (0 errors), `npm run build` (succeeded), `npm audit` (0 vulnerabilities).
 - **Live Browser QA:** Headless Chromium (`chromium-1248`) verified `/workflows/not-a-number` and `/workflows/42` across `1440x900`, `1024x768`, and `390x844` (`9/9` checks passed, `0` console/page errors; screenshots `workflow_detail_desktop.png`, `workflow_detail_mobile.png`).
 - **Known Limitations:**
   - Raw container stdout/Loki log streaming is not exposed by a backend REST endpoint and is inspected via Grafana Tempo/Loki links.

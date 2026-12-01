@@ -35,6 +35,7 @@ import {
   buildExecutionGraphLayout,
   formatDurationMs,
   parseWorkflowIdParam,
+  sanitizeDisplayText,
   sanitizeJsonPayload,
 } from "../src/utils/workflowDetailHelpers.ts";
 import { resolveRouteContext } from "../src/components/shell/navigation.ts";
@@ -173,4 +174,29 @@ test("workflow detail API functions propagate correlation headers and handle err
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test("sanitizeDisplayText and sanitizeJsonPayload scrub compound keys, credential URLs, and PEM private keys", () => {
+  const rawText =
+    "Failed calling https://admin:s3cr3t@internal.local/api with Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxIn0.sig12345678";
+  const scrubbedText = sanitizeDisplayText(rawText);
+  assert.ok(!scrubbedText.includes("s3cr3t"));
+  assert.ok(scrubbedText.includes("https://[REDACTED]@internal.local/api"));
+  assert.ok(scrubbedText.includes("Bearer [REDACTED]"));
+
+  const compoundJson = JSON.stringify({
+    client_secret: "cs_live_12345",
+    accessToken: "at_999",
+    dbPassword: "pg_password",
+    pem: "-----BEGIN RSA PRIVATE KEY-----\nMIIE...\n-----END RSA PRIVATE KEY-----",
+    items: [{ webhookSecret: "whsec_abc" }],
+  });
+  const sanitized = sanitizeJsonPayload(compoundJson);
+  assert.ok(sanitized);
+  const parsed = JSON.parse(sanitized.formatted);
+  assert.equal(parsed.client_secret, "[REDACTED]");
+  assert.equal(parsed.accessToken, "[REDACTED]");
+  assert.equal(parsed.dbPassword, "[REDACTED]");
+  assert.equal(parsed.pem, "[REDACTED_PRIVATE_KEY]");
+  assert.equal(parsed.items[0].webhookSecret, "[REDACTED]");
 });
