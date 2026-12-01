@@ -239,7 +239,16 @@ export const getTimelineEvents = async (
     token,
     "Failed to fetch workflow timeline events",
   );
-  return response.json();
+  const data = (await response.json()) as Partial<TimelineCursorPage> | null;
+  return {
+    content: Array.isArray(data?.content) ? data.content : [],
+    hasMore: Boolean(data?.hasMore),
+    nextCursorTs:
+      typeof data?.nextCursorTs === "number" ? data.nextCursorTs : null,
+    nextCursorId:
+      typeof data?.nextCursorId === "number" ? data.nextCursorId : null,
+    size: typeof data?.size === "number" ? data.size : (filters.size ?? DEFAULT_PAGE_SIZE),
+  };
 };
 
 export const getPerformance = async (token?: string) => {

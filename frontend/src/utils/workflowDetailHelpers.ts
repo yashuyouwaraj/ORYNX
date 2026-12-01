@@ -8,7 +8,7 @@ const SECRET_REF_PATTERN = /^\{\{secret:[A-Za-z0-9._-]{1,64}\}\}$/;
 export function sanitizeDisplayText(raw: string): string {
   return raw
     .replace(
-      /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
+      /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/g,
       "[REDACTED_PRIVATE_KEY]",
     )
     .replace(
@@ -22,6 +22,25 @@ export function sanitizeDisplayText(raw: string): string {
     .replace(
       /eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g,
       "[REDACTED_JWT]",
+    )
+    .replace(
+      /(\{\{secret:[A-Za-z0-9._-]{1,64}\}\})|\b(password|passwd|pwd|client[_-]?secret|secret|access[_-]?token|refresh[_-]?token|api[_-]?key|apikey|private[_-]?key|authorization|credentials?)\b(\s*[:=]\s*)(?:"([^"]*)"|'([^']*)'|([^\s,;}\]]+))/gi,
+      (
+        full,
+        secretRef?: string,
+        key?: string,
+        sep?: string,
+        dq?: string,
+        sq?: string,
+        bare?: string,
+      ) => {
+        if (secretRef) return secretRef;
+        const val = dq ?? sq ?? bare ?? "";
+        if (SECRET_REF_PATTERN.test(val.trim())) {
+          return full;
+        }
+        return `${key ?? ""}${sep ?? "="}[REDACTED]`;
+      },
     );
 }
 
