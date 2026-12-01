@@ -21,7 +21,7 @@ export const WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
     requiredSecrets: ["API_INGEST_TOKEN"],
     supportsSchedule: false,
     limitations: [
-      "Requires API_INGEST_TOKEN stored in Tenant Secrets before execution.",
+      "Requires API_INGEST_TOKEN stored in Tenant Secrets before creating and executing this workflow.",
       "Replace placeholder example.com URLs with your target HTTPS endpoints.",
     ],
     taskSummaries: [
@@ -37,14 +37,14 @@ export const WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
         name: "Validate Payload Schema",
         taskType: "TRANSFORM",
         dependsOn: ["fetch_records"],
-        description: "Verify required fields on fetched records.",
+        description: "Verify and pick statusCode/body fields from fetched records.",
       },
       {
         taskKey: "enrich_payload",
         name: "Enrich Records",
         taskType: "TRANSFORM",
         dependsOn: ["validate_schema"],
-        description: "Normalize and enrich records for ingestion.",
+        description: "Concatenate statusCode and body for downstream ingestion.",
       },
       {
         taskKey: "persist_batch",
@@ -93,8 +93,8 @@ export const WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
           retryPolicy: {},
           config: {
             rawConfigJson: JSON.stringify({
-              operation: "validate",
-              input: "{{tasks.fetch_records.output}}",
+              operation: "PICK_KEYS",
+              keys: ["statusCode", "body"],
             }),
           },
           whenJson: "",
@@ -111,8 +111,12 @@ export const WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
           retryPolicy: {},
           config: {
             rawConfigJson: JSON.stringify({
-              operation: "enrich",
-              source: "{{tasks.validate_schema.output}}",
+              operation: "CONCAT",
+              delimiter: " | ",
+              parts: [
+                "{{tasks.validate_schema.output.statusCode}}",
+                "{{tasks.validate_schema.output.body}}",
+              ],
             }),
           },
           whenJson: "",
@@ -138,7 +142,7 @@ export const WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
             headersJson: JSON.stringify({
               Authorization: "Bearer {{secret:API_INGEST_TOKEN}}",
             }),
-            bodyText: "{{tasks.enrich_payload.output}}",
+            bodyText: "{{tasks.enrich_payload.output.result}}",
           },
           whenJson: "",
         },
@@ -228,7 +232,7 @@ export const WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
           timeoutMs: 20_000,
           maxRetries: 1,
           retryPolicy: {},
-          config: { rawConfigJson: JSON.stringify({ durationMs: 400 }) },
+          config: { rawConfigJson: JSON.stringify({ delayMs: 400 }) },
           whenJson: "",
         },
         {
@@ -241,7 +245,7 @@ export const WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
           timeoutMs: 30_000,
           maxRetries: 1,
           retryPolicy: {},
-          config: { rawConfigJson: JSON.stringify({ durationMs: 600 }) },
+          config: { rawConfigJson: JSON.stringify({ delayMs: 600 }) },
           whenJson: "",
         },
         {
@@ -256,8 +260,12 @@ export const WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
           retryPolicy: {},
           config: {
             rawConfigJson: JSON.stringify({
-              lint: "{{tasks.lint_check.output}}",
-              tests: "{{tasks.unit_tests.output}}",
+              operation: "CONCAT",
+              delimiter: ", ",
+              parts: [
+                "lint={{tasks.lint_check.output.status}}",
+                "tests={{tasks.unit_tests.output.status}}",
+              ],
             }),
           },
           whenJson: "",
@@ -275,7 +283,7 @@ export const WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
           config: {
             rawConfigJson: JSON.stringify({
               status: "PASSED",
-              summary: "{{tasks.aggregate_checks.output}}",
+              summary: "{{tasks.aggregate_checks.output.result}}",
             }),
           },
           whenJson: "",
@@ -368,7 +376,8 @@ export const WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
           retryPolicy: {},
           config: {
             rawConfigJson: JSON.stringify({
-              metrics: "{{tasks.collect_metrics.output}}",
+              operation: "PICK_KEYS",
+              keys: ["statusCode", "body"],
             }),
           },
           whenJson: "",
@@ -385,7 +394,8 @@ export const WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
           retryPolicy: {},
           config: {
             rawConfigJson: JSON.stringify({
-              report: "{{tasks.process_kpis.output}}",
+              statusCode: "{{tasks.process_kpis.output.statusCode}}",
+              body: "{{tasks.process_kpis.output.body}}",
             }),
           },
           whenJson: "",
@@ -404,7 +414,7 @@ export const WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
             method: "POST",
             url: "https://hooks.example.com/reports",
             headersJson: "",
-            bodyText: "{{tasks.format_report.output}}",
+            bodyText: "{{tasks.format_report.output.input.body}}",
           },
           whenJson: "",
         },
@@ -492,7 +502,7 @@ export const WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
             backoffMultiplier: 2,
             jitter: true,
           },
-          config: { rawConfigJson: JSON.stringify({ durationMs: 500 }) },
+          config: { rawConfigJson: JSON.stringify({ delayMs: 500 }) },
           whenJson: "",
         },
         {
@@ -510,7 +520,7 @@ export const WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
             backoffMultiplier: 2,
             jitter: true,
           },
-          config: { rawConfigJson: JSON.stringify({ durationMs: 700 }) },
+          config: { rawConfigJson: JSON.stringify({ delayMs: 700 }) },
           whenJson: "",
         },
         {
@@ -547,7 +557,7 @@ export const WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
     requiredSecrets: ["ALERT_WEBHOOK_TOKEN"],
     supportsSchedule: true,
     limitations: [
-      "Requires ALERT_WEBHOOK_TOKEN in Tenant Secrets for authenticated alert delivery.",
+      "Requires ALERT_WEBHOOK_TOKEN in Tenant Secrets before creating and executing this workflow.",
     ],
     taskSummaries: [
       {
@@ -606,7 +616,12 @@ export const WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
           retryPolicy: {},
           config: {
             rawConfigJson: JSON.stringify({
-              health: "{{tasks.probe_health.output}}",
+              operation: "CONCAT",
+              delimiter: " - ",
+              parts: [
+                "status={{tasks.probe_health.output.statusCode}}",
+                "body={{tasks.probe_health.output.body}}",
+              ],
             }),
           },
           whenJson: "",
@@ -627,7 +642,7 @@ export const WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
             headersJson: JSON.stringify({
               Authorization: "Bearer {{secret:ALERT_WEBHOOK_TOKEN}}",
             }),
-            bodyText: "{{tasks.evaluate_sla.output}}",
+            bodyText: "{{tasks.evaluate_sla.output.result}}",
           },
           whenJson: "",
         },
@@ -711,8 +726,8 @@ export const WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
           retryPolicy: {},
           config: {
             rawConfigJson: JSON.stringify({
-              check: "non_null",
-              source: "{{tasks.load_snapshot.output}}",
+              operation: "PICK_KEYS",
+              keys: ["taskKey", "input"],
             }),
           },
           whenJson: "",
@@ -729,8 +744,8 @@ export const WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
           retryPolicy: {},
           config: {
             rawConfigJson: JSON.stringify({
-              check: "bounds",
-              source: "{{tasks.load_snapshot.output}}",
+              operation: "UPPERCASE",
+              value: "{{tasks.load_snapshot.output.input.dataset}}",
             }),
           },
           whenJson: "",

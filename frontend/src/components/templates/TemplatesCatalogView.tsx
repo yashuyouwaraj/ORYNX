@@ -183,6 +183,10 @@ export default function TemplatesCatalogView() {
         setFormError(
           "Session unauthorized or expired (401). Sign in again and retry.",
         );
+      } else if (status === 403) {
+        setFormError(
+          "Access denied (403). Your account does not have permission to create workflows.",
+        );
       } else {
         setFormError(
           err instanceof Error
@@ -382,7 +386,10 @@ export default function TemplatesCatalogView() {
                     {selectedTemplate.draft.edges.length} edges
                   </span>
                 </div>
-                <TemplateDagPreview draft={selectedTemplate.draft} />
+                <TemplateDagPreview
+                  key={selectedTemplate.id}
+                  draft={selectedTemplate.draft}
+                />
               </div>
 
               {/* Required Secrets (if any) */}

@@ -195,3 +195,85 @@ test("navigation exposes /templates and createWorkflow submits template payload 
     globalThis.fetch = originalFetch;
   }
 });
+
+test("Audit remediation: all templates use valid backend dataflow expressions, supported TRANSFORM ops, and SIMULATED delayMs", async () => {
+  const { serializeDraftToWorkflowPayload } = await import(
+    "../src/utils/templateHelpers.ts"
+  );
+  const allowedTransformOps = new Set([
+    "UPPERCASE",
+    "LOWERCASE",
+    "CONCAT",
+    "PICK_KEYS",
+    "MERGE_UPSTREAM",
+    "JSON_EXTRACT",
+  ]);
+  const dataflowExprRegex =
+    /^\{\{tasks\.([A-Za-z0-9._-]{1,64})\.output((?:\.[A-Za-z0-9_-]{1,64}|\[(?:0|[1-9][0-9]{0,3})\])+)\}\}$/;
+
+  for (const tpl of WORKFLOW_TEMPLATES) {
+    const payload = serializeDraftToWorkflowPayload(tpl.draft);
+    assert.equal(payload.tasks.length, tpl.draft.nodes.length);
+
+    for (const task of payload.tasks) {
+      if (task.taskType === "TRANSFORM" && task.config) {
+        const op = String(task.config.operation ?? "MERGE_UPSTREAM").toUpperCase();
+        assert.ok(
+          allowedTransformOps.has(op),
+          `Template ${tpl.id} task ${task.taskKey} uses unsupported TRANSFORM operation: ${op}`,
+        );
+      }
+      if (task.taskType === "SIMULATED" && task.config) {
+        assert.equal(
+          "durationMs" in task.config,
+          false,
+          `Template ${tpl.id} task ${task.taskKey} should use delayMs instead of durationMs`,
+        );
+      }
+
+      // Verify any {{tasks...}} expression matches backend DagValidator.DATAFLOW_EXPR_PATTERN
+      const serializedCfg = JSON.stringify(task.config ?? {});
+      const matches = serializedCfg.match(/\{\{tasks[^}]*\}\}/g) ?? [];
+      for (const expr of matches) {
+        assert.ok(
+          dataflowExprRegex.test(expr),
+          `Template ${tpl.id} task ${task.taskKey} has invalid dataflow expr: ${expr}`,
+        );
+      }
+    }
+  }
+});
+
+test("Audit remediation: validateDesignerDraft rejects bare {{tasks.x.output}}, non-ancestor refs, and malformed secret refs", () => {
+  const baseTpl = WORKFLOW_TEMPLATES.find((t) => t.id === "ci-validation-workflow")!;
+  const bareOutputDraft = structuredClone(baseTpl.draft);
+  bareOutputDraft.nodes[4]!.config.rawConfigJson = JSON.stringify({
+    summary: "{{tasks.aggregate_checks.output}}",
+  });
+  const bareReport = validateDesignerDraft(bareOutputDraft);
+  assert.equal(bareReport.valid, false);
+  assert.ok(
+    bareReport.issues.some((i) => i.code === "MALFORMED_DATAFLOW_EXPRESSION"),
+  );
+
+  const nonAncestorDraft = structuredClone(baseTpl.draft);
+  nonAncestorDraft.nodes[1]!.config.rawConfigJson = JSON.stringify({
+    ref: "{{tasks.unit_tests.output.status}}",
+  });
+  const nonAncReport = validateDesignerDraft(nonAncestorDraft);
+  assert.equal(nonAncReport.valid, false);
+  assert.ok(
+    nonAncReport.issues.some((i) => i.code === "NON_ANCESTOR_DATAFLOW_REFERENCE"),
+  );
+
+  const apiTpl = WORKFLOW_TEMPLATES.find((t) => t.id === "api-data-pipeline")!;
+  const badSecretDraft = structuredClone(apiTpl.draft);
+  badSecretDraft.nodes[3]!.config.headersJson = JSON.stringify({
+    Authorization: "Bearer {{secret:invalid secret!}}",
+  });
+  const badSecretReport = validateDesignerDraft(badSecretDraft);
+  assert.equal(badSecretReport.valid, false);
+  assert.ok(
+    badSecretReport.issues.some((i) => i.code === "MALFORMED_SECRET_PLACEHOLDER"),
+  );
+});
