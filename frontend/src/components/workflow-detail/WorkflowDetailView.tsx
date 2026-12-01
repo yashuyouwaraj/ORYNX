@@ -13,8 +13,10 @@ import {
   Activity,
   ArrowLeft,
   GitBranch,
+  History,
   PanelRight,
   Pause,
+  Pencil,
   Play,
   RefreshCw,
   RotateCcw,
@@ -42,8 +44,11 @@ import {
   getWorkflowById,
   getWorkflowExecutionsPage,
   getWorkflowTasks,
+  getWorkflowVersion,
+  getWorkflowVersions,
   triggerWorkflowAction,
 } from "@/services/api";
+import { versionDefinitionToTasks } from "@/lib/designer/serialization";
 import { connectWebSocket } from "@/services/websocket";
 import { useUiStore } from "@/store/ui-store";
 import type { WorkflowTaskNode } from "@/types/graph";
@@ -53,6 +58,7 @@ import type {
   WorkflowExecution,
   WorkflowExecutionAnalytics,
   WorkflowLifecycleAction,
+  WorkflowVersionSummary,
 } from "@/types/workflow";
 import {
   formatDurationMs,
@@ -65,7 +71,7 @@ import {
   getOperationalLifecycleActions,
 } from "@/utils/operationalControlHelpers";
 
-type DetailTab = "graph" | "executions" | "timeline" | "logs";
+type DetailTab = "graph" | "executions" | "versions" | "timeline" | "logs";
 
 const getStoredToken = (): string | undefined =>
   typeof window !== "undefined"
@@ -107,6 +113,13 @@ export default function WorkflowDetailView({
     null,
   );
   const [timelineEvents, setTimelineEvents] = useState<TimelineEvent[]>([]);
+  const [versions, setVersions] = useState<WorkflowVersionSummary[]>([]);
+  const [inspectedVersionNumber, setInspectedVersionNumber] = useState<
+    number | null
+  >(null);
+  const [historicalTasks, setHistoricalTasks] = useState<
+    WorkflowTaskNode[] | null
+  >(null);
 
   const [activeTab, setActiveTab] = useState<DetailTab>("graph");
   const [selectedTaskId, setSelectedTaskId] = useState<number | null>(null);
@@ -165,15 +178,20 @@ export default function WorkflowDetailView({
     setWorkflowError(null);
     setTasksError(null);
 
-    const [wfRes, tasksRes, analyticsRes, timelineRes] =
+    const [wfRes, tasksRes, analyticsRes, timelineRes, versionsRes] =
       await Promise.allSettled([
         getWorkflowById(workflowId, token),
         getWorkflowTasks(workflowId, token),
         getWorkflowAnalyticsById(workflowId, token),
         getTimelineEvents(workflowId, { size: 30 }, token),
+        getWorkflowVersions(workflowId, token),
       ]);
 
     if (fetchGenerationRef.current !== gen) return;
+
+    if (versionsRes.status === "fulfilled") {
+      setVersions(versionsRes.value);
+    }
 
     if (wfRes.status === "fulfilled") {
       setWorkflow(wfRes.value);
@@ -314,6 +332,27 @@ export default function WorkflowDetailView({
     }
   };
 
+  const loadPinnedVersionTasks = useCallback(
+    async (versionNum: number | null) => {
+      if (workflowId === null || versionNum === null) {
+        setInspectedVersionNumber(null);
+        setHistoricalTasks(null);
+        return;
+      }
+      const token = getStoredToken();
+      if (!token) return;
+      try {
+        const detail = await getWorkflowVersion(workflowId, versionNum, token);
+        setInspectedVersionNumber(versionNum);
+        setHistoricalTasks(versionDefinitionToTasks(detail.definition));
+      } catch {
+        setInspectedVersionNumber(null);
+        setHistoricalTasks(null);
+      }
+    },
+    [workflowId],
+  );
+
   if (workflowId === null) {
     return (
       <AppShell>
@@ -345,11 +384,12 @@ export default function WorkflowDetailView({
     );
   }
 
+  const displayedTasks = historicalTasks ?? tasks;
   const selectedTask =
-    tasks.find((t) => t.id === selectedTaskId) ?? null;
+    displayedTasks.find((t) => t.id === selectedTaskId) ?? null;
 
   const handleSelectTaskByKey = (taskKey: string) => {
-    const target = tasks.find((t) => t.taskKey === taskKey);
+    const target = displayedTasks.find((t) => t.taskKey === taskKey);
     if (target) {
       setSelectedTaskId(target.id);
     }
@@ -393,7 +433,23 @@ export default function WorkflowDetailView({
           ]}
           actions={
             <div className="flex flex-wrap items-center gap-2">
-              {workflow && <StatusBadge status={workflow.status} size="md" />}
+              {workflow && (
+                <>
+                  <span className="rounded border border-[#30363D] bg-[#161A1F] px-2 py-0.5 font-mono text-xs text-zinc-200">
+                    v{workflow.currentVersion ?? 1}
+                  </span>
+                  <StatusBadge status={workflow.status} size="md" />
+                  <Button
+                    component={Link}
+                    href={`/designer?workflowId=${workflow.id}`}
+                    variant="outlined"
+                    size="small"
+                    startIcon={<Pencil className="h-3.5 w-3.5" />}
+                  >
+                    Edit in Designer
+                  </Button>
+                </>
+              )}
 
               {lifecycleActions.immediate.map((action) => (
                 <Button
@@ -606,10 +662,17 @@ export default function WorkflowDetailView({
                 scrollButtons="auto"
                 aria-label="Workflow detail sections"
               >
-                <Tab value="graph" label={`Execution Graph (${tasks.length})`} />
+                <Tab
+                  value="graph"
+                  label={`Execution Graph (${displayedTasks.length})`}
+                />
                 <Tab
                   value="executions"
                   label={`Executions (${execTotalElements})`}
+                />
+                <Tab
+                  value="versions"
+                  label={`Versions (${versions.length})`}
                 />
                 <Tab value="timeline" label="Event Timeline" />
                 <Tab value="logs" label="Errors & Diagnostics" />
@@ -618,6 +681,27 @@ export default function WorkflowDetailView({
               <div className="p-4">
                 {activeTab === "graph" && (
                   <>
+                    {inspectedVersionNumber !== null && (
+                      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+                        <span>
+                          Inspecting pinned historical definition{" "}
+                          <span className="font-mono font-semibold">
+                            v{inspectedVersionNumber}
+                          </span>
+                          {workflow?.currentVersion
+                            ? ` (workflow is currently v${workflow.currentVersion})`
+                            : ""}
+                          .
+                        </span>
+                        <Button
+                          variant="text"
+                          size="small"
+                          onClick={() => void loadPinnedVersionTasks(null)}
+                        >
+                          Return to Live
+                        </Button>
+                      </div>
+                    )}
                     {tasksError ? (
                       <ErrorState
                         compact
@@ -625,11 +709,11 @@ export default function WorkflowDetailView({
                         message={tasksError}
                         onRetry={() => void loadAll()}
                       />
-                    ) : workflowLoading && tasks.length === 0 ? (
+                    ) : workflowLoading && displayedTasks.length === 0 ? (
                       <LoadingSkeleton rows={5} height={70} />
                     ) : (
                       <ExecutionGraphView
-                        tasks={tasks}
+                        tasks={displayedTasks}
                         selectedTaskId={selectedTaskId}
                         onSelectTask={(id) => {
                           setSelectedTaskId(id);
@@ -652,7 +736,18 @@ export default function WorkflowDetailView({
                     totalPages={execTotalPages}
                     totalElements={execTotalElements}
                     selectedExecutionId={selectedExecutionId}
-                    onSelectExecution={setSelectedExecutionId}
+                    onSelectExecution={(execId) => {
+                      setSelectedExecutionId(execId);
+                      const matched = executions.find((e) => e.id === execId);
+                      if (
+                        matched?.versionNumber &&
+                        matched.versionNumber !== workflow?.currentVersion
+                      ) {
+                        void loadPinnedVersionTasks(matched.versionNumber);
+                      } else {
+                        void loadPinnedVersionTasks(null);
+                      }
+                    }}
                     onPageChange={(nextPage) => {
                       setExecPage(nextPage);
                       void loadExecutions(
@@ -669,6 +764,61 @@ export default function WorkflowDetailView({
                       )
                     }
                   />
+                )}
+
+                {activeTab === "versions" && (
+                  <div className="space-y-2.5">
+                    {versions.length === 0 ? (
+                      <p className="text-xs text-zinc-400">
+                        No version records returned for this workflow.
+                      </p>
+                    ) : (
+                      versions.map((ver) => (
+                        <div
+                          key={ver.id}
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#30363D] bg-[#111418] px-3 py-2.5"
+                        >
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="flex items-center gap-2">
+                              <History className="h-3.5 w-3.5 text-[#3AA394]" />
+                              <span className="font-mono text-xs font-semibold text-[#E6E8EB]">
+                                v{ver.versionNumber}
+                              </span>
+                              {ver.current && (
+                                <StatusBadge status="COMPLETED" label="Current" />
+                              )}
+                              <span className="text-xs text-zinc-300">
+                                {ver.name}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-zinc-400">
+                              {ver.taskCount} tasks · {ver.goal}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <Button
+                              variant="outlined"
+                              size="small"
+                              onClick={() => {
+                                void loadPinnedVersionTasks(ver.versionNumber);
+                                setActiveTab("graph");
+                              }}
+                            >
+                              Inspect Graph
+                            </Button>
+                            <Button
+                              component={Link}
+                              href={`/designer?workflowId=${workflowId}&version=${ver.versionNumber}`}
+                              variant="outlined"
+                              size="small"
+                            >
+                              Open in Designer
+                            </Button>
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
                 )}
 
                 {activeTab === "timeline" && (

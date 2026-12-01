@@ -816,15 +816,16 @@ export default function WorkflowManagementView() {
 
             <MenuItem
               onClick={() => {
+                const id = menuWorkflow.id;
                 closeMenu();
-                router.push("/designer");
+                router.push(`/designer?workflowId=${id}`);
               }}
             >
               <ListItemIcon>
                 <GitBranch className="h-3.5 w-3.5 text-[#9AA3AD]" />
               </ListItemIcon>
               <ListItemText>
-                <span className="text-xs">Open Workflow Designer</span>
+                <span className="text-xs">Edit in Designer</span>
               </ListItemText>
             </MenuItem>
 

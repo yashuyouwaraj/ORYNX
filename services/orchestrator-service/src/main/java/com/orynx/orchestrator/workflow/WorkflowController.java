@@ -2,6 +2,10 @@ package com.orynx.orchestrator.workflow;
 
 import com.orynx.orchestrator.workflow.dto.CreateWorkflowRequest;
 import com.orynx.orchestrator.workflow.dto.DashboardSummaryResponse;
+import com.orynx.orchestrator.workflow.dto.StartWorkflowExecutionRequest;
+import com.orynx.orchestrator.workflow.dto.UpdateWorkflowRequest;
+import com.orynx.orchestrator.workflow.dto.WorkflowVersionDetailResponse;
+import com.orynx.orchestrator.workflow.dto.WorkflowVersionSummaryResponse;
 import com.orynx.orchestrator.workflow.execution.dto.WorkflowAnalyticsResponse;
 import com.orynx.orchestrator.workflow.execution.dto.WorkflowExecutionResponse;
 import com.orynx.orchestrator.workflow.task.WorkflowTask;
@@ -24,9 +28,43 @@ public class WorkflowController {
         return workflowService.createWorkflow(request);
     }
 
+    @PutMapping("/{id}")
+    public WorkflowVersionDetailResponse updateWorkflow(
+            @PathVariable Long id,
+            @Valid @RequestBody UpdateWorkflowRequest request
+    ) {
+        return workflowService.updateWorkflow(id, request);
+    }
+
+    @GetMapping("/{id}/versions")
+    public List<WorkflowVersionSummaryResponse> getWorkflowVersions(@PathVariable Long id) {
+        return workflowService.getWorkflowVersions(id);
+    }
+
+    @GetMapping("/{id}/versions/{versionNumber}")
+    public WorkflowVersionDetailResponse getWorkflowVersion(
+            @PathVariable Long id,
+            @PathVariable Integer versionNumber
+    ) {
+        return workflowService.getWorkflowVersion(id, versionNumber);
+    }
+
     @PatchMapping("/{id}/start")
-    public Workflow startWorkflow(@PathVariable Long id){
-        return workflowService.startWorkflow(id);
+    public Workflow startWorkflow(
+            @PathVariable Long id,
+            @RequestParam(required = false) Integer versionNumber
+    ){
+        return versionNumber != null
+                ? workflowService.startWorkflow(id, versionNumber, com.orynx.orchestrator.common.security.UserContext.getUserId())
+                : workflowService.startWorkflow(id);
+    }
+
+    @PostMapping("/{id}/executions")
+    public WorkflowExecutionResponse startExecution(
+            @PathVariable Long id,
+            @Valid @RequestBody(required = false) StartWorkflowExecutionRequest request
+    ) {
+        return workflowService.startExecution(id, request);
     }
 
     @GetMapping

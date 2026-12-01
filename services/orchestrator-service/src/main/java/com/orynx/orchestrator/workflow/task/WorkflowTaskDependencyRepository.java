@@ -8,4 +8,6 @@ import java.util.List;
 @Repository
 public interface WorkflowTaskDependencyRepository extends JpaRepository<WorkflowTaskDependency, Long> {
     List<WorkflowTaskDependency> findByWorkflowId(Long workflowId);
+
+    void deleteByWorkflowId(Long workflowId);
 }

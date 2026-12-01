@@ -45,7 +45,8 @@ public class OrchestratorSchemaInvariantVerifier implements ApplicationRunner {
         // 1. Identity / default PKs
         for (String table : List.of("workflows", "workflow_tasks", "workflow_task_dependencies",
                 "workflow_executions", "execution_events", "user_secrets",
-                "orchestrator_outbox_events", "orchestrator_outbox_replay_audit")) {
+                "orchestrator_outbox_events", "orchestrator_outbox_replay_audit",
+                "workflow_versions")) {
             verifyIdentityOrDefault(table, "id", violations);
         }
 
@@ -55,6 +56,8 @@ public class OrchestratorSchemaInvariantVerifier implements ApplicationRunner {
                 List.of("workflow_id", "task_key", "depends_on_task_key"), violations);
         verifyUniqueConstraint("orchestrator_outbox_events", "uk_orch_outbox_event_id",
                 List.of("event_id"), violations);
+        verifyUniqueConstraint("workflow_versions", "uk_wf_versions_wf_num",
+                List.of("workflow_id", "version_number"), violations);
 
         // 3. Check constraints (token-normalized via pg_get_constraintdef)
         verifyCheckConstraintTokens("workflows", "workflows_status_check",
@@ -75,10 +78,16 @@ public class OrchestratorSchemaInvariantVerifier implements ApplicationRunner {
         verifyForeignKey("workflows", "depends_on_workflow_id", "workflows", violations);
         verifyForeignKey("workflow_tasks", "workflow_id", "workflows", violations);
         verifyForeignKey("workflow_executions", "workflow_id", "workflows", violations);
+        verifyForeignKey("workflow_versions", "workflow_id", "workflows", violations);
+        verifyForeignKey("workflow_executions", "version_id", "workflow_versions", violations);
         verifyForeignKeyWithDeleteRule("orchestrator_outbox_replay_audit", "outbox_event_id",
                 "orchestrator_outbox_events", "n", violations);
 
         // 5. Required NOT NULL columns
+        verifyNotNull("workflows", "current_version", violations);
+        for (String col : List.of("workflow_id", "version_number", "name", "goal", "definition_json", "created_at")) {
+            verifyNotNull("workflow_versions", col, violations);
+        }
         for (String col : List.of("user_id", "secret_key", "encrypted_value", "iv", "key_version", "created_at", "updated_at")) {
             verifyNotNull("user_secrets", col, violations);
         }
@@ -102,6 +111,8 @@ public class OrchestratorSchemaInvariantVerifier implements ApplicationRunner {
         verifyIndexColumns("workflow_tasks", "idx_workflow_tasks_wf_order", List.of("workflow_id", "execution_order"), violations);
         verifyIndexColumns("workflow_tasks", "idx_workflow_tasks_wf_key", List.of("workflow_id", "task_key"), violations);
         verifyIndexColumns("workflow_executions", "idx_workflow_executions_wf_started", List.of("workflow_id", "started_at", "id"), violations);
+        verifyIndexColumns("workflow_executions", "idx_workflow_executions_version", List.of("version_id"), violations);
+        verifyIndexColumns("workflow_versions", "idx_wf_versions_wf_num", List.of("workflow_id", "version_number"), violations);
         verifyIndexColumns("execution_events", "idx_execution_events_wf_ts", List.of("workflow_id", "timestamp", "id"), violations);
         verifyIndexColumns("user_secrets", "idx_user_secrets_user", List.of("user_id"), violations);
         verifyPartialIndexColumns("orchestrator_outbox_events", "idx_orch_outbox_active_poll",

@@ -14,6 +14,8 @@ import java.util.Optional;
 public interface WorkflowTaskRepository extends JpaRepository<WorkflowTask, Long> {
     List<WorkflowTask> findByWorkflowIdOrderByExecutionOrder(Long workflowId);
 
+    void deleteByWorkflowId(Long workflowId);
+
     Page<WorkflowTask> findByWorkflowId(Long workflowId, Pageable pageable);
 
     Optional<WorkflowTask> findByWorkflowIdAndExecutionOrder(

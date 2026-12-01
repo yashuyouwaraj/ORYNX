@@ -89,6 +89,7 @@ export default function ExecutionHistoryPanel({
               <TableHead>
                 <TableRow>
                   <TableCell>Execution</TableCell>
+                  <TableCell>Version</TableCell>
                   <TableCell>Status</TableCell>
                   <TableCell>Started</TableCell>
                   <TableCell>Completed</TableCell>
@@ -110,6 +111,11 @@ export default function ExecutionHistoryPanel({
                       <TableCell>
                         <span className="font-mono text-xs text-cyan-300">
                           #{exec.id}
+                        </span>
+                      </TableCell>
+                      <TableCell>
+                        <span className="rounded border border-[#30363D] bg-[#111418] px-1.5 py-0.5 font-mono text-[11px] text-zinc-200">
+                          v{exec.versionNumber ?? 1}
                         </span>
                       </TableCell>
                       <TableCell>

@@ -104,6 +104,33 @@ public class ExecutionCoordinationService {
             boolean isResumeRequest,
             Long requestedGeneration
     ) {
+        return tryAcquireLease(
+                workflowId,
+                workflowName,
+                instanceId,
+                leaseDurationSeconds,
+                payloadJson,
+                isResumeRequest,
+                requestedGeneration,
+                null,
+                null,
+                false
+        );
+    }
+
+    @Transactional
+    public ExecutionLeaseAcquisitionResult tryAcquireLease(
+            Long workflowId,
+            String workflowName,
+            String instanceId,
+            long leaseDurationSeconds,
+            String payloadJson,
+            boolean isResumeRequest,
+            Long requestedGeneration,
+            Long versionId,
+            Integer versionNumber,
+            boolean allowTerminalRestart
+    ) {
         try {
             return doAcquireLease(
                     workflowId,
@@ -112,7 +139,10 @@ public class ExecutionCoordinationService {
                     leaseDurationSeconds,
                     payloadJson,
                     isResumeRequest,
-                    requestedGeneration
+                    requestedGeneration,
+                    versionId,
+                    versionNumber,
+                    allowTerminalRestart
             );
         } catch (DataIntegrityViolationException e) {
             log.warn(
@@ -137,7 +167,10 @@ public class ExecutionCoordinationService {
             long leaseDurationSeconds,
             String payloadJson,
             boolean isResumeRequest,
-            Long requestedGeneration
+            Long requestedGeneration,
+            Long versionId,
+            Integer versionNumber,
+            boolean allowTerminalRestart
     ) {
         Optional<WorkflowExecutionCoordination> existingOpt = repository.findByWorkflowIdForUpdate(workflowId);
 
@@ -159,26 +192,42 @@ public class ExecutionCoordinationService {
                     .generation(initialGeneration)
                     .recoveryAttempts(0)
                     .payloadJson(payloadJson)
+                    .versionId(versionId)
+                    .versionNumber(versionNumber)
                     .build();
 
             WorkflowExecutionCoordination saved = repository.save(coordination);
-            log.info("Acquired initial execution lease for workflow {} (gen={}) on instance {}",
-                    workflowId, initialGeneration, instanceId);
+            log.info("Acquired initial execution lease for workflow {} (gen={}, version={}) on instance {}",
+                    workflowId, initialGeneration, versionNumber, instanceId);
             return ExecutionLeaseAcquisitionResult.acquired(saved);
         }
 
         WorkflowExecutionCoordination coordination = existingOpt.get();
         ExecutionCoordinationStatus currentStatus = coordination.getStatus();
 
+        long currentGen = coordination.getGeneration() != null ? coordination.getGeneration() : 1L;
+        boolean higherAuthoritativeGeneration = requestedGeneration != null && requestedGeneration > currentGen;
+
         if (currentStatus == ExecutionCoordinationStatus.COMPLETED ||
                 currentStatus == ExecutionCoordinationStatus.CANCELLED) {
-            log.warn(
-                    "Workflow {} is already terminal ({}) on instance {}. Rejecting duplicate request.",
+            if (!(allowTerminalRestart && higherAuthoritativeGeneration)) {
+                log.warn(
+                        "Workflow {} is already terminal ({}) on instance {}. Rejecting duplicate request.",
+                        workflowId,
+                        currentStatus,
+                        coordination.getInstanceId()
+                );
+                return ExecutionLeaseAcquisitionResult.duplicateTerminal(coordination);
+            }
+            log.info(
+                    "Workflow {} starting new execution (gen={}, version={}) after prior terminal status {}.",
                     workflowId,
-                    currentStatus,
-                    coordination.getInstanceId()
+                    requestedGeneration,
+                    versionNumber,
+                    currentStatus
             );
-            return ExecutionLeaseAcquisitionResult.duplicateTerminal(coordination);
+            coordination.setRecoveryAttempts(0);
+            coordination.setLastCompletedExecutionOrder(null);
         }
 
         long baseNextGen = (coordination.getGeneration() != null ? coordination.getGeneration() : 1L) + 1L;
@@ -207,8 +256,6 @@ public class ExecutionCoordinationService {
         boolean reclaimedExpiredLease = false;
         if (currentStatus == ExecutionCoordinationStatus.DISPATCHED ||
                 currentStatus == ExecutionCoordinationStatus.RUNNING) {
-            long currentGen = coordination.getGeneration() != null ? coordination.getGeneration() : 1L;
-            boolean higherAuthoritativeGeneration = requestedGeneration != null && requestedGeneration > currentGen;
             if (!higherAuthoritativeGeneration
                     && coordination.getLeaseExpiresAt() != null
                     && now.isBefore(coordination.getLeaseExpiresAt())) {
@@ -264,6 +311,12 @@ public class ExecutionCoordinationService {
         coordination.setUpdatedAt(now);
         coordination.setLeaseExpiresAt(leaseExpiresAt);
         coordination.setGeneration(nextGeneration);
+        if (versionId != null) {
+            coordination.setVersionId(versionId);
+        }
+        if (versionNumber != null) {
+            coordination.setVersionNumber(versionNumber);
+        }
         if (payloadJson != null) {
             coordination.setPayloadJson(payloadJson);
         }
