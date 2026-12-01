@@ -18,6 +18,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Search,
+  Server,
   ShieldCheck,
   X,
 } from "lucide-react";
@@ -144,6 +145,12 @@ export default function AppShell({
           router.push("/schedules");
           return;
         }
+        if (keyLower === "r") {
+          e.preventDefault();
+          clearChord();
+          router.push("/workers");
+          return;
+        }
         clearChord();
       }
 
@@ -187,6 +194,9 @@ export default function AppShell({
     }
     if (id === "schedules") {
       return <CalendarClock className={cls} aria-hidden="true" />;
+    }
+    if (id === "workers") {
+      return <Server className={cls} aria-hidden="true" />;
     }
     return <LayoutGrid className={cls} aria-hidden="true" />;
   };
@@ -460,6 +470,7 @@ export default function AppShell({
               { keys: "G then W", desc: "Go to Workspace" },
               { keys: "G then F", desc: "Go to Workflows" },
               { keys: "G then S", desc: "Go to Schedules" },
+              { keys: "G then R", desc: "Go to Resources & Workers" },
               { keys: "G then D", desc: "Go to Workflow Designer" },
               { keys: "G then O", desc: "Go to Observability & Traces" },
               { keys: "[", desc: "Toggle navigation sidebar" },

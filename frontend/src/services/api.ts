@@ -1,5 +1,6 @@
 import type {
   DashboardSummary,
+  PlatformHealth,
   Workflow,
   WorkflowExecution,
   WorkflowExecutionAnalytics,
@@ -152,6 +153,17 @@ export const getDashboardSummary = async (
     `${API_BASE_URL}/api/v1/workflows/dashboard/summary`,
     token,
     "Failed to fetch dashboard summary",
+  );
+  return response.json();
+};
+
+export const getPlatformHealth = async (
+  token?: string,
+): Promise<PlatformHealth> => {
+  const response = await fetchWithCorrelation(
+    `${API_BASE_URL}/api/v1/platform/health`,
+    token,
+    "Failed to fetch platform health",
   );
   return response.json();
 };

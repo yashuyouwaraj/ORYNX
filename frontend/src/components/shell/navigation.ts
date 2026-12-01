@@ -29,6 +29,13 @@ export const PRIMARY_NAV_ITEMS: NavItem[] = [
     description: "Manage scheduled workflow executions and upcoming triggers",
   },
   {
+    id: "workers",
+    label: "Workers",
+    href: "/workers",
+    shortcut: "G R",
+    description: "Platform service health, active workload, and capacity overview",
+  },
+  {
     id: "designer",
     label: "Designer",
     href: "/designer",
@@ -48,6 +55,12 @@ export function resolveRouteContext(pathname: string): {
   title: string;
   section: string;
 } {
+  if (pathname === "/workers" || pathname.startsWith("/workers/")) {
+    return {
+      title: "Resources & Workers",
+      section: "Infrastructure",
+    };
+  }
   if (pathname === "/schedules") {
     return {
       title: "Schedules",

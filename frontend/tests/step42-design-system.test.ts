@@ -24,7 +24,7 @@ test("orynxTokens defines dark-first canvas, surface hierarchy, and semantic tok
 test("navigation config exposes only real application routes and resolves context", () => {
   assert.deepEqual(
     PRIMARY_NAV_ITEMS.map((item) => item.href),
-    ["/", "/workflows", "/schedules", "/designer", "/observability"],
+    ["/", "/workflows", "/schedules", "/workers", "/designer", "/observability"],
   );
   assert.deepEqual(resolveRouteContext("/"), {
     title: "Control Plane",
