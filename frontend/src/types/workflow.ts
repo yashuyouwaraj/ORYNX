@@ -46,3 +46,13 @@ export type WorkflowLifecycleAction =
   | "resume"
   | "cancel"
   | "retry";
+
+export interface DashboardSummary {
+  totalWorkflows: number;
+  runningWorkflows: number;
+  pausedWorkflows: number;
+  completedWorkflows: number;
+  failedWorkflows: number;
+  createdWorkflows: number;
+  cancelledWorkflows: number;
+}
