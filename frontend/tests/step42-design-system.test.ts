@@ -33,6 +33,7 @@ test("navigation config exposes only real application routes and resolves contex
       "/templates",
       "/integrations",
       "/observability",
+      "/analytics",
       "/organization",
       "/permissions",
     ],

@@ -64,6 +64,13 @@ export const PRIMARY_NAV_ITEMS: NavItem[] = [
     description: "Telemetry overview, trace correlation, and Grafana links",
   },
   {
+    id: "analytics",
+    label: "Analytics",
+    href: "/analytics",
+    shortcut: "G A",
+    description: "Execution reliability, duration performance, and trends",
+  },
+  {
     id: "organization",
     label: "Organization",
     href: "/organization",
@@ -83,6 +90,12 @@ export function resolveRouteContext(pathname: string): {
   title: string;
   section: string;
 } {
+  if (pathname === "/analytics" || pathname.startsWith("/analytics/")) {
+    return {
+      title: "Workflow Analytics",
+      section: "Telemetry",
+    };
+  }
   if (pathname === "/integrations" || pathname.startsWith("/integrations/")) {
     return {
       title: "Integrations",

@@ -16,6 +16,11 @@ import type {
   TraceCorrelationResponse,
 } from "@/types/observability";
 import type {
+  GlobalWorkflowAnalytics,
+  WorkflowHealthItem,
+  WorkflowPerformanceItem,
+} from "@/types/analytics";
+import type {
   ApiEnvelope,
   AuthRoleAudit,
   CreateSecretInput,
@@ -207,7 +212,9 @@ export const getWorkflowTasks = async (
   return pageData.content;
 };
 
-export const getAnalytics = async (token?: string) => {
+export const getAnalytics = async (
+  token?: string,
+): Promise<GlobalWorkflowAnalytics> => {
   const response = await fetchWithCorrelation(
     `${API_BASE_URL}/api/v1/analytics`,
     token,
@@ -276,7 +283,9 @@ export const getTimelineEvents = async (
   };
 };
 
-export const getPerformance = async (token?: string) => {
+export const getPerformance = async (
+  token?: string,
+): Promise<WorkflowPerformanceItem[]> => {
   const response = await fetchWithCorrelation(
     `${API_BASE_URL}/api/v1/performance`,
     token,
@@ -296,7 +305,9 @@ export const getPerformanceSummary = async (token?: string) => {
   return response.json();
 };
 
-export const getWorkflowHealth = async (token?: string) => {
+export const getWorkflowHealth = async (
+  token?: string,
+): Promise<WorkflowHealthItem[]> => {
   const response = await fetchWithCorrelation(
     `${API_BASE_URL}/api/v1/performance/health`,
     token,
