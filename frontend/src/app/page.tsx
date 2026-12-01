@@ -399,6 +399,17 @@ export default function Home() {
                     </select>
                   )}
 
+                  {selectedWorkflowId !== null && (
+                    <Button
+                      component={Link}
+                      href={`/workflows/${selectedWorkflowId}`}
+                      variant="outlined"
+                      size="small"
+                    >
+                      Inspect #{selectedWorkflowId}
+                    </Button>
+                  )}
+
                   <div
                     role="group"
                     aria-label="Graph view mode"

@@ -1,4 +1,9 @@
-import type { Workflow } from "@/types/workflow";
+import type {
+  Workflow,
+  WorkflowExecution,
+  WorkflowExecutionAnalytics,
+  WorkflowLifecycleAction,
+} from "@/types/workflow";
 import type { WorkflowTaskNode } from "@/types/graph";
 import type {
   TimelineCursorPage,
@@ -280,6 +285,67 @@ export const createWorkflow = async (
     );
     throw new Error(
       `Failed to create workflow (status=${safeCtx.status}, correlationId=${safeCtx.correlationId}, traceId=${safeCtx.traceId})`,
+    );
+  }
+  return res.json();
+};
+
+export const getWorkflowById = async (
+  workflowId: number,
+  token?: string,
+): Promise<Workflow> => {
+  const response = await fetchWithCorrelation(
+    `${API_BASE_URL}/api/v1/workflows/${workflowId}`,
+    token,
+    "Failed to fetch workflow",
+  );
+  return response.json();
+};
+
+export const getWorkflowExecutionsPage = async (
+  workflowId: number,
+  token?: string,
+  page = 0,
+  size = 20,
+): Promise<PageEnvelope<WorkflowExecution>> => {
+  const response = await fetchWithCorrelation(
+    `${API_BASE_URL}/api/v1/workflows/${workflowId}/executions?page=${page}&size=${size}`,
+    token,
+    "Failed to fetch workflow executions",
+  );
+  const data = (await response.json()) as
+    | WorkflowExecution[]
+    | PageEnvelope<WorkflowExecution>;
+  return unwrapPageEnvelope(data, page, size);
+};
+
+export const getWorkflowAnalyticsById = async (
+  workflowId: number,
+  token?: string,
+): Promise<WorkflowExecutionAnalytics> => {
+  const response = await fetchWithCorrelation(
+    `${API_BASE_URL}/api/v1/workflows/${workflowId}/analytics`,
+    token,
+    "Failed to fetch workflow analytics",
+  );
+  return response.json();
+};
+
+export const triggerWorkflowAction = async (
+  workflowId: number,
+  action: WorkflowLifecycleAction,
+  token?: string,
+): Promise<Workflow> => {
+  const traceCtx = generateTraceContext();
+  const url = `${API_BASE_URL}/api/v1/workflows/${workflowId}/${action}`;
+  const res = await fetch(url, {
+    method: "PATCH",
+    headers: createHeaders(token, traceCtx),
+  });
+  if (!res.ok) {
+    const safeCtx = createSafeApiErrorContext(url, res.status, traceCtx);
+    throw new Error(
+      `Failed to ${action} workflow (status=${safeCtx.status}, correlationId=${safeCtx.correlationId}, traceId=${safeCtx.traceId})`,
     );
   }
   return res.json();

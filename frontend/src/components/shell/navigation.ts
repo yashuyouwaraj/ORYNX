@@ -34,6 +34,13 @@ export function resolveRouteContext(pathname: string): {
   title: string;
   section: string;
 } {
+  if (pathname.startsWith("/workflows/")) {
+    const id = pathname.replace("/workflows/", "").split("/")[0];
+    return {
+      title: id ? `Workflow #${id}` : "Workflow Detail",
+      section: "Executions",
+    };
+  }
   if (pathname.startsWith("/designer")) {
     return {
       title: "Workflow Designer",
