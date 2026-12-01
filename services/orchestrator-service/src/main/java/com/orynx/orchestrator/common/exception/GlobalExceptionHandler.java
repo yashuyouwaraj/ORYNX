@@ -5,11 +5,15 @@ import com.orynx.orchestrator.coordination.admission.WorkflowAdmissionException;
 import com.orynx.orchestrator.outbox.OutboxAdminForbiddenException;
 import com.orynx.orchestrator.outbox.OutboxEventNotFoundException;
 import com.orynx.orchestrator.outbox.OutboxEventNotReplayableException;
+import com.orynx.orchestrator.schedule.ScheduleAccessDeniedException;
+import jakarta.persistence.OptimisticLockException;
 import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.mapping.PropertyReferenceException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.ResponseStatus;
@@ -178,6 +182,48 @@ public class GlobalExceptionHandler {
                         .timestamp(Instant.now().toString())
                         .status(HttpStatus.NOT_FOUND.value())
                         .error("Resource not found")
+                        .path(request.getRequestURI())
+                        .requestId(request.getHeader("X-Request-ID"))
+                        .build()
+        );
+    }
+
+    @ExceptionHandler({ObjectOptimisticLockingFailureException.class, OptimisticLockException.class})
+    @ResponseStatus(HttpStatus.CONFLICT)
+    public ResponseEntity<ApiErrorResponse> handleOptimisticLock(Exception ex, HttpServletRequest request) {
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(
+                ApiErrorResponse.builder()
+                        .timestamp(Instant.now().toString())
+                        .status(HttpStatus.CONFLICT.value())
+                        .error("Concurrent modification conflict; please refresh and retry")
+                        .path(request.getRequestURI())
+                        .requestId(request.getHeader("X-Request-ID"))
+                        .build()
+        );
+    }
+
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    public ResponseEntity<ApiErrorResponse> handleDataIntegrity(DataIntegrityViolationException ex, HttpServletRequest request) {
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(
+                ApiErrorResponse.builder()
+                        .timestamp(Instant.now().toString())
+                        .status(HttpStatus.BAD_REQUEST.value())
+                        .error("Request violates data integrity or length constraints")
+                        .path(request.getRequestURI())
+                        .requestId(request.getHeader("X-Request-ID"))
+                        .build()
+        );
+    }
+
+    @ExceptionHandler(ScheduleAccessDeniedException.class)
+    @ResponseStatus(HttpStatus.FORBIDDEN)
+    public ResponseEntity<ApiErrorResponse> handleAccessDenied(ScheduleAccessDeniedException ex, HttpServletRequest request) {
+        return ResponseEntity.status(HttpStatus.FORBIDDEN).body(
+                ApiErrorResponse.builder()
+                        .timestamp(Instant.now().toString())
+                        .status(HttpStatus.FORBIDDEN.value())
+                        .error(ex.getMessage())
                         .path(request.getRequestURI())
                         .requestId(request.getHeader("X-Request-ID"))
                         .build()

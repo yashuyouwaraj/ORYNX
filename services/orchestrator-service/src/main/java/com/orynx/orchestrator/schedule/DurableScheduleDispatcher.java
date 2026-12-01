@@ -1,6 +1,7 @@
 package com.orynx.orchestrator.schedule;
 
 import com.orynx.orchestrator.workflow.Workflow;
+import com.orynx.orchestrator.workflow.WorkflowRepository;
 import com.orynx.orchestrator.workflow.WorkflowService;
 import com.orynx.orchestrator.workflow.WorkflowStatus;
 import com.orynx.orchestrator.workflow.dto.StartWorkflowExecutionRequest;
@@ -24,7 +25,9 @@ import java.util.UUID;
 /**
  * Durable distributed schedule claim & dispatch engine.
  * Uses PostgreSQL FOR UPDATE SKIP LOCKED claiming, lease expiration/reclaim,
- * schedule generation + claim token fencing, and unique logical_dispatch_key idempotency.
+ * schedule generation + claim token fencing, pre-execution CLAIMED reservation
+ * backed by uk_sched_exec_logical_key, and non-nested REQUIRES_NEW transactions
+ * to avoid HikariCP pool deadlocks and duplicate executions on crash/rollback.
  */
 @Component
 @Slf4j
@@ -38,6 +41,7 @@ public class DurableScheduleDispatcher {
 
     private final WorkflowScheduleRepository scheduleRepository;
     private final ScheduleExecutionRepository scheduleExecutionRepository;
+    private final WorkflowRepository workflowRepository;
     private final WorkflowVersionRepository workflowVersionRepository;
     private final WorkflowService workflowService;
     private final CronScheduleCalculator cronCalculator;
@@ -66,6 +70,7 @@ public class DurableScheduleDispatcher {
     public DurableScheduleDispatcher(
             WorkflowScheduleRepository scheduleRepository,
             ScheduleExecutionRepository scheduleExecutionRepository,
+            WorkflowRepository workflowRepository,
             WorkflowVersionRepository workflowVersionRepository,
             WorkflowService workflowService,
             CronScheduleCalculator cronCalculator,
@@ -74,6 +79,7 @@ public class DurableScheduleDispatcher {
     ) {
         this.scheduleRepository = scheduleRepository;
         this.scheduleExecutionRepository = scheduleExecutionRepository;
+        this.workflowRepository = workflowRepository;
         this.workflowVersionRepository = workflowVersionRepository;
         this.workflowService = workflowService;
         this.cronCalculator = cronCalculator;
@@ -83,6 +89,25 @@ public class DurableScheduleDispatcher {
     }
 
     public record ClaimedSchedule(Long scheduleId, String claimToken, Long generation, long scheduledFireAt) {}
+
+    private record DispatchPlan(
+            Long scheduleId,
+            Long workflowId,
+            Long userId,
+            String cronExpression,
+            String timezone,
+            ScheduleVersionPolicy versionPolicy,
+            Integer pinnedVersionNumber,
+            ScheduleConcurrencyPolicy concurrencyPolicy,
+            Long scheduleGeneration,
+            boolean missedFireHandled,
+            List<Instant> slotsToFire
+    ) {}
+
+    private record SlotReservation(
+            Long scheduleExecutionId,
+            Integer targetVersionNumber
+    ) {}
 
     public int pollAndDispatchDueSchedules() {
         return pollAndDispatchDueSchedules(System.currentTimeMillis(), instanceId);
@@ -136,19 +161,16 @@ public class DurableScheduleDispatcher {
     }
 
     public void dispatchClaimedSchedule(ClaimedSchedule claimed, long nowMs, String callerInstanceId) {
-        requiresNewTx.executeWithoutResult(status -> {
+        // TX 1: Fence check, missed-fire evaluation, and slot planning (no nested TX!)
+        DispatchPlan plan = requiresNewTx.execute(status -> {
             WorkflowSchedule schedule = scheduleRepository.findByIdForUpdate(claimed.scheduleId()).orElse(null);
             if (schedule == null) {
-                return;
+                return null;
             }
-            // Fence check: reject stale claim token, modified generation, or disabled/paused state
-            if (!Boolean.TRUE.equals(schedule.getEnabled())
-                    || Boolean.TRUE.equals(schedule.getPaused())
-                    || !Objects.equals(claimed.claimToken(), schedule.getClaimToken())
-                    || !Objects.equals(claimed.generation(), schedule.getScheduleGeneration())) {
+            if (!isFenceValid(schedule, claimed)) {
                 log.warn("Fenced stale schedule dispatch for schedule {} (claimedGen={}, currentGen={})",
                         claimed.scheduleId(), claimed.generation(), schedule.getScheduleGeneration());
-                return;
+                return null;
             }
 
             long firstDueMs = schedule.getNextFireAt() != null ? schedule.getNextFireAt() : claimed.scheduledFireAt();
@@ -165,10 +187,11 @@ public class DurableScheduleDispatcher {
                 if (metrics != null) {
                     metrics.recordMissedFire();
                 }
-                recordScheduleExecutionSafe(schedule, firstDueMs, nowMs, latenessMs,
+                recordTerminalAuditRow(schedule.getId(), schedule.getWorkflow().getId(),
+                        schedule.getScheduleGeneration(), firstDueMs, nowMs, latenessMs,
                         ScheduleDispatchStatus.SKIPPED_MISSED, true, null, null, null, null, callerInstanceId);
                 advanceAndClearClaim(schedule, nowInstant, nowMs);
-                return;
+                return null;
             }
 
             List<Instant> slotsToFire;
@@ -177,11 +200,19 @@ public class DurableScheduleDispatcher {
                     metrics.recordMissedFire();
                 }
                 Instant windowStart = Instant.ofEpochMilli(Math.max(0L, nowMs - catchUpWindowMs));
-                List<Instant> allMissed = cronCalculator.collectMissedFireInstants(
+                Instant latest = cronCalculator.findLatestMissedFireInstant(
                         schedule.getCronExpression(), schedule.getTimezone(),
-                        firstDueInstant, nowInstant, windowStart, maxCatchUpFires
+                        firstDueInstant, nowInstant, windowStart
                 );
-                slotsToFire = allMissed.isEmpty() ? List.of(firstDueInstant) : List.of(allMissed.get(allMissed.size() - 1));
+                if (latest == null) {
+                    recordTerminalAuditRow(schedule.getId(), schedule.getWorkflow().getId(),
+                            schedule.getScheduleGeneration(), firstDueMs, nowMs, latenessMs,
+                            ScheduleDispatchStatus.SKIPPED_MISSED, true, null, null, null,
+                            "Missed fire outside catch-up window", callerInstanceId);
+                    advanceAndClearClaim(schedule, nowInstant, nowMs);
+                    return null;
+                }
+                slotsToFire = List.of(latest);
             } else if (isMissed && schedule.getMissedFirePolicy() == MissedFirePolicy.CATCH_UP_ALL) {
                 if (metrics != null) {
                     metrics.recordMissedFire();
@@ -192,107 +223,248 @@ public class DurableScheduleDispatcher {
                         firstDueInstant, nowInstant, windowStart, maxCatchUpFires
                 );
                 if (slotsToFire.isEmpty()) {
-                    slotsToFire = List.of(firstDueInstant);
+                    recordTerminalAuditRow(schedule.getId(), schedule.getWorkflow().getId(),
+                            schedule.getScheduleGeneration(), firstDueMs, nowMs, latenessMs,
+                            ScheduleDispatchStatus.SKIPPED_MISSED, true, null, null, null,
+                            "Missed fires outside catch-up window", callerInstanceId);
+                    advanceAndClearClaim(schedule, nowInstant, nowMs);
+                    return null;
                 }
             } else {
                 slotsToFire = List.of(firstDueInstant);
             }
 
-            Instant lastProcessedSlot = firstDueInstant;
-            for (Instant slot : slotsToFire) {
-                lastProcessedSlot = slot;
-                dispatchSingleSlot(schedule, slot.toEpochMilli(), nowMs, isMissed, callerInstanceId);
-            }
+            return new DispatchPlan(
+                    schedule.getId(),
+                    schedule.getWorkflow().getId(),
+                    schedule.getUserId(),
+                    schedule.getCronExpression(),
+                    schedule.getTimezone(),
+                    schedule.getVersionPolicy(),
+                    schedule.getPinnedVersionNumber(),
+                    schedule.getConcurrencyPolicy(),
+                    schedule.getScheduleGeneration(),
+                    isMissed,
+                    slotsToFire
+            );
+        });
 
-            Instant anchor = lastProcessedSlot.isAfter(nowInstant) ? lastProcessedSlot : nowInstant;
+        if (plan == null) {
+            return;
+        }
+
+        Instant nowInstant = Instant.ofEpochMilli(nowMs);
+        Instant lastProcessedSlot = plan.slotsToFire().get(0);
+        Long lastSuccessfulFireAt = null;
+
+        for (Instant slot : plan.slotsToFire()) {
+            lastProcessedSlot = slot;
+            boolean dispatched = dispatchSingleSlot(plan, claimed, slot.toEpochMilli(), nowMs, callerInstanceId);
+            if (dispatched) {
+                lastSuccessfulFireAt = slot.toEpochMilli();
+            }
+        }
+
+        final Long finalLastFireAt = lastSuccessfulFireAt;
+        final Instant anchor = lastProcessedSlot.isAfter(nowInstant) ? lastProcessedSlot : nowInstant;
+
+        // TX 5: Re-verify fence and advance next_fire_at / release claim
+        requiresNewTx.executeWithoutResult(status -> {
+            WorkflowSchedule schedule = scheduleRepository.findByIdForUpdate(claimed.scheduleId()).orElse(null);
+            if (schedule == null || !isFenceValid(schedule, claimed)) {
+                log.warn("Skipped advancing schedule {} because fence changed during dispatch", claimed.scheduleId());
+                return;
+            }
+            if (finalLastFireAt != null) {
+                schedule.setLastFireAt(finalLastFireAt);
+            }
             advanceAndClearClaim(schedule, anchor, nowMs);
         });
     }
 
-    private void dispatchSingleSlot(
-            WorkflowSchedule schedule,
+    private boolean dispatchSingleSlot(
+            DispatchPlan plan,
+            ClaimedSchedule claimed,
             long fireAtMs,
             long nowMs,
-            boolean missedFireHandled,
             String callerInstanceId
     ) {
-        String logicalKey = buildLogicalDispatchKey(schedule.getId(), fireAtMs);
-        if (scheduleExecutionRepository.existsByLogicalDispatchKey(logicalKey)) {
-            if (metrics != null) {
-                metrics.recordDuplicatePrevented();
-            }
-            log.info("Duplicate schedule dispatch prevented for logicalKey={}", logicalKey);
-            return;
-        }
-
-        Workflow workflow = schedule.getWorkflow();
+        String logicalKey = buildLogicalDispatchKey(plan.scheduleId(), fireAtMs);
         long latenessMs = Math.max(0L, nowMs - fireAtMs);
 
-        if ((schedule.getConcurrencyPolicy() == ScheduleConcurrencyPolicy.FORBID_OVERLAPPING
-                || schedule.getConcurrencyPolicy() == ScheduleConcurrencyPolicy.SKIP_IF_RUNNING)
-                && (workflow.getStatus() == WorkflowStatus.RUNNING || workflow.getStatus() == WorkflowStatus.PAUSED)) {
-            if (metrics != null) {
-                metrics.recordConcurrencySkip();
+        // TX 2: Atomically reserve ScheduleExecution in CLAIMED status BEFORE calling startExecution
+        SlotReservation reservation = requiresNewTx.execute(status -> {
+            WorkflowSchedule current = scheduleRepository.findById(plan.scheduleId()).orElse(null);
+            if (current == null || !isFenceValid(current, claimed)) {
+                return null;
             }
-            recordScheduleExecutionSafe(schedule, fireAtMs, nowMs, latenessMs,
-                    ScheduleDispatchStatus.SKIPPED_CONCURRENCY, missedFireHandled,
-                    null, null, null,
-                    "Skipped due to concurrency policy " + schedule.getConcurrencyPolicy()
-                            + " (workflow status=" + workflow.getStatus() + ")",
-                    callerInstanceId);
-            return;
+            if (scheduleExecutionRepository.existsByLogicalDispatchKey(logicalKey)) {
+                if (metrics != null) {
+                    metrics.recordDuplicatePrevented();
+                }
+                log.info("Duplicate schedule dispatch prevented for logicalKey={}", logicalKey);
+                return null;
+            }
+
+            Workflow freshWorkflow = workflowRepository.findById(plan.workflowId()).orElse(null);
+            if (freshWorkflow == null) {
+                recordTerminalAuditRow(plan.scheduleId(), plan.workflowId(), plan.scheduleGeneration(),
+                        fireAtMs, nowMs, latenessMs, ScheduleDispatchStatus.FAILED, plan.missedFireHandled(),
+                        null, null, null, "Workflow " + plan.workflowId() + " not found", callerInstanceId);
+                return null;
+            }
+
+            if ((plan.concurrencyPolicy() == ScheduleConcurrencyPolicy.FORBID_OVERLAPPING
+                    || plan.concurrencyPolicy() == ScheduleConcurrencyPolicy.SKIP_IF_RUNNING)
+                    && (freshWorkflow.getStatus() == WorkflowStatus.RUNNING
+                    || freshWorkflow.getStatus() == WorkflowStatus.PAUSED)) {
+                if (metrics != null) {
+                    metrics.recordConcurrencySkip();
+                }
+                recordTerminalAuditRow(plan.scheduleId(), plan.workflowId(), plan.scheduleGeneration(),
+                        fireAtMs, nowMs, latenessMs, ScheduleDispatchStatus.SKIPPED_CONCURRENCY, plan.missedFireHandled(),
+                        null, null, null,
+                        "Skipped due to concurrency policy " + plan.concurrencyPolicy()
+                                + " (workflow status=" + freshWorkflow.getStatus() + ")",
+                        callerInstanceId);
+                return null;
+            }
+
+            Integer pinnedNum = null;
+            Long pinnedVersionId = null;
+            if (plan.versionPolicy() == ScheduleVersionPolicy.PINNED_VERSION) {
+                if (plan.pinnedVersionNumber() == null) {
+                    recordTerminalAuditRow(plan.scheduleId(), plan.workflowId(), plan.scheduleGeneration(),
+                            fireAtMs, nowMs, latenessMs, ScheduleDispatchStatus.FAILED, plan.missedFireHandled(),
+                            null, null, null, "PINNED_VERSION schedule missing pinnedVersionNumber", callerInstanceId);
+                    return null;
+                }
+                WorkflowVersion pinned = workflowVersionRepository
+                        .findByWorkflowIdAndVersionNumber(plan.workflowId(), plan.pinnedVersionNumber())
+                        .orElse(null);
+                if (pinned == null) {
+                    recordTerminalAuditRow(plan.scheduleId(), plan.workflowId(), plan.scheduleGeneration(),
+                            fireAtMs, nowMs, latenessMs, ScheduleDispatchStatus.FAILED, plan.missedFireHandled(),
+                            null, null, null,
+                            "Workflow " + plan.workflowId() + " version " + plan.pinnedVersionNumber() + " does not exist",
+                            callerInstanceId);
+                    return null;
+                }
+                pinnedNum = pinned.getVersionNumber();
+                pinnedVersionId = pinned.getId();
+            }
+
+            try {
+                ScheduleExecution claimedRow = ScheduleExecution.builder()
+                        .scheduleId(plan.scheduleId())
+                        .workflowId(plan.workflowId())
+                        .resolvedVersionId(pinnedVersionId)
+                        .resolvedVersionNumber(pinnedNum)
+                        .scheduledFireAt(fireAtMs)
+                        .logicalDispatchKey(logicalKey)
+                        .scheduleGeneration(plan.scheduleGeneration())
+                        .dispatchStatus(ScheduleDispatchStatus.CLAIMED)
+                        .actualDispatchAt(nowMs)
+                        .schedulerLatenessMs(latenessMs)
+                        .missedFireHandled(plan.missedFireHandled())
+                        .claimInstanceId(callerInstanceId)
+                        .createdAt(nowMs)
+                        .build();
+                ScheduleExecution saved = scheduleExecutionRepository.saveAndFlush(claimedRow);
+                return new SlotReservation(saved.getId(), pinnedNum);
+            } catch (DataIntegrityViolationException dup) {
+                if (metrics != null) {
+                    metrics.recordDuplicatePrevented();
+                }
+                log.info("Unique constraint uk_sched_exec_logical_key prevented duplicate dispatch for {}", logicalKey);
+                return null;
+            }
+        });
+
+        if (reservation == null) {
+            return false;
         }
 
+        // TX 3: Start workflow execution in its own non-nested transaction
+        // For CURRENT_VERSION_AT_FIRE_TIME, leave versionNumber=null so WorkflowService resolves latest under FOR UPDATE.
+        WorkflowExecutionResponse execResp = null;
+        Exception dispatchError = null;
         try {
-            Integer targetVersionNum = resolveTargetVersionNumber(schedule, workflow);
-            WorkflowVersion resolvedVersion = workflowVersionRepository
-                    .findByWorkflowIdAndVersionNumber(workflow.getId(), targetVersionNum)
-                    .orElseThrow(() -> new IllegalStateException(
-                            "Workflow " + workflow.getId() + " version " + targetVersionNum + " does not exist"
-                    ));
-
             StartWorkflowExecutionRequest startReq = new StartWorkflowExecutionRequest();
-            startReq.setVersionNumber(resolvedVersion.getVersionNumber());
-            WorkflowExecutionResponse execResp = requiresNewTx.execute(tx ->
-                    workflowService.startExecution(workflow.getId(), startReq, schedule.getUserId())
+            startReq.setVersionNumber(reservation.targetVersionNumber());
+            execResp = requiresNewTx.execute(tx ->
+                    workflowService.startExecution(plan.workflowId(), startReq, plan.userId())
             );
+        } catch (Exception ex) {
+            dispatchError = ex;
+        }
 
-            boolean recorded = recordScheduleExecutionSafe(schedule, fireAtMs, nowMs, latenessMs,
-                    ScheduleDispatchStatus.DISPATCHED, missedFireHandled,
-                    execResp.getId(), resolvedVersion.getId(), resolvedVersion.getVersionNumber(),
-                    null, callerInstanceId);
-            if (recorded) {
-                schedule.setLastFireAt(fireAtMs);
+        final WorkflowExecutionResponse finalExec = execResp;
+        final Exception finalError = dispatchError;
+
+        // TX 4: Finalize ScheduleExecution audit row
+        Boolean succeeded = requiresNewTx.execute(tx -> {
+            ScheduleExecution row = scheduleExecutionRepository.findById(reservation.scheduleExecutionId()).orElse(null);
+            if (row == null) {
+                return false;
+            }
+            if (finalError == null && finalExec != null) {
+                row.setDispatchStatus(ScheduleDispatchStatus.DISPATCHED);
+                row.setExecutionId(finalExec.getId());
+                if (finalExec.getVersionId() != null) {
+                    row.setResolvedVersionId(finalExec.getVersionId());
+                }
+                if (finalExec.getVersionNumber() != null) {
+                    row.setResolvedVersionNumber(finalExec.getVersionNumber());
+                }
+                scheduleExecutionRepository.save(row);
                 if (metrics != null) {
                     metrics.recordDispatchSuccess();
                 }
+                return true;
             }
-        } catch (Exception ex) {
-            if (metrics != null) {
-                metrics.recordDispatchFailure();
+
+            String msg = finalError != null && finalError.getMessage() != null
+                    ? finalError.getMessage()
+                    : (finalError != null ? finalError.getClass().getSimpleName() : "Unknown dispatch error");
+            boolean isOverlapConflict = (plan.concurrencyPolicy() == ScheduleConcurrencyPolicy.FORBID_OVERLAPPING
+                    || plan.concurrencyPolicy() == ScheduleConcurrencyPolicy.SKIP_IF_RUNNING)
+                    && finalError instanceof IllegalStateException
+                    && (msg.contains("already RUNNING") || msg.contains("PAUSED"));
+
+            if (isOverlapConflict) {
+                row.setDispatchStatus(ScheduleDispatchStatus.SKIPPED_CONCURRENCY);
+                row.setFailureReason("Skipped due to concurrent execution: " + msg.substring(0, Math.min(msg.length(), 400)));
+                scheduleExecutionRepository.save(row);
+                if (metrics != null) {
+                    metrics.recordConcurrencySkip();
+                }
+            } else {
+                row.setDispatchStatus(ScheduleDispatchStatus.FAILED);
+                row.setFailureReason(msg.substring(0, Math.min(msg.length(), 500)));
+                scheduleExecutionRepository.save(row);
+                if (metrics != null) {
+                    metrics.recordDispatchFailure();
+                }
+                log.warn("Schedule {} failed to dispatch slot {}: {}", plan.scheduleId(), fireAtMs, row.getFailureReason());
             }
-            String reason = ex.getMessage() != null
-                    ? ex.getMessage().substring(0, Math.min(ex.getMessage().length(), 500))
-                    : ex.getClass().getSimpleName();
-            recordScheduleExecutionSafe(schedule, fireAtMs, nowMs, latenessMs,
-                    ScheduleDispatchStatus.FAILED, missedFireHandled,
-                    null, null, null, reason, callerInstanceId);
-            log.warn("Schedule {} failed to dispatch slot {}: {}", schedule.getId(), fireAtMs, reason);
-        }
+            return false;
+        });
+
+        return Boolean.TRUE.equals(succeeded);
     }
 
-    private Integer resolveTargetVersionNumber(WorkflowSchedule schedule, Workflow workflow) {
-        if (schedule.getVersionPolicy() == ScheduleVersionPolicy.PINNED_VERSION) {
-            if (schedule.getPinnedVersionNumber() == null) {
-                throw new IllegalStateException("PINNED_VERSION schedule missing pinnedVersionNumber");
-            }
-            return schedule.getPinnedVersionNumber();
-        }
-        return workflow.getCurrentVersion() != null ? workflow.getCurrentVersion() : 1;
+    private boolean isFenceValid(WorkflowSchedule schedule, ClaimedSchedule claimed) {
+        return Boolean.TRUE.equals(schedule.getEnabled())
+                && !Boolean.TRUE.equals(schedule.getPaused())
+                && Objects.equals(claimed.claimToken(), schedule.getClaimToken())
+                && Objects.equals(claimed.generation(), schedule.getScheduleGeneration());
     }
 
-    private boolean recordScheduleExecutionSafe(
-            WorkflowSchedule schedule,
+    private boolean recordTerminalAuditRow(
+            Long scheduleId,
+            Long workflowId,
+            Long scheduleGeneration,
             long scheduledFireAt,
             long actualDispatchAt,
             long latenessMs,
@@ -304,17 +476,17 @@ public class DurableScheduleDispatcher {
             String failureReason,
             String callerInstanceId
     ) {
-        String logicalKey = buildLogicalDispatchKey(schedule.getId(), scheduledFireAt);
+        String logicalKey = buildLogicalDispatchKey(scheduleId, scheduledFireAt);
         try {
             ScheduleExecution exec = ScheduleExecution.builder()
-                    .scheduleId(schedule.getId())
-                    .workflowId(schedule.getWorkflow().getId())
+                    .scheduleId(scheduleId)
+                    .workflowId(workflowId)
                     .executionId(executionId)
                     .resolvedVersionId(resolvedVersionId)
                     .resolvedVersionNumber(resolvedVersionNumber)
                     .scheduledFireAt(scheduledFireAt)
                     .logicalDispatchKey(logicalKey)
-                    .scheduleGeneration(schedule.getScheduleGeneration())
+                    .scheduleGeneration(scheduleGeneration)
                     .dispatchStatus(status)
                     .actualDispatchAt(actualDispatchAt)
                     .schedulerLatenessMs(latenessMs)

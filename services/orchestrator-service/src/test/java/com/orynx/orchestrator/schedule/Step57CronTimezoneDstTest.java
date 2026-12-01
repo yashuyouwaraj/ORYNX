@@ -84,4 +84,38 @@ class Step57CronTimezoneDstTest {
             assertThat(preview.get(i)).isAfter(preview.get(i - 1));
         }
     }
+
+    @Test
+    void rejectsUnmatchableAndOversizedCronExpressions() {
+        assertThatThrownBy(() -> calculator.normalizeAndValidateCron("0 0 0 30 2 *"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> calculator.normalizeAndValidateCron("0 ".repeat(70) + "* * * * *"))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void missedFireWindowJumpPreventsPreWindowSpinAndFindsLatestSlot() {
+        Instant now = Instant.parse("2026-06-01T12:00:00Z");
+        Instant thirtyDaysAgo = now.minusSeconds(30L * 24L * 3600L);
+        Instant windowStart = now.minusSeconds(60);
+
+        List<Instant> bounded = calculator.collectMissedFireInstants(
+                "* * * * * *", "UTC", thirtyDaysAgo, now, windowStart, 5
+        );
+        assertThat(bounded).hasSize(5);
+        assertThat(bounded.get(0)).isEqualTo(windowStart);
+
+        Instant latest = calculator.findLatestMissedFireInstant(
+                "* * * * * *", "UTC", thirtyDaysAgo, now, windowStart
+        );
+        assertThat(latest).isEqualTo(now);
+
+        // Yearly cron whose only due instant predated windowStart -> returns null
+        Instant twoYearsAgo = Instant.parse("2024-01-01T00:00:00Z");
+        Instant outsideWindow = calculator.findLatestMissedFireInstant(
+                "0 0 0 1 1 *", "UTC", twoYearsAgo, Instant.parse("2024-06-01T00:00:00Z"),
+                Instant.parse("2024-05-01T00:00:00Z")
+        );
+        assertThat(outsideWindow).isNull();
+    }
 }

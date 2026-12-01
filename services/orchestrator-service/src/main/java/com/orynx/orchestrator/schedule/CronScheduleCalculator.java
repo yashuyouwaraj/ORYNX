@@ -31,6 +31,9 @@ public class CronScheduleCalculator {
             throw new IllegalArgumentException("cronExpression must not be blank");
         }
         String trimmed = rawExpression.trim().replaceAll("\\s+", " ");
+        if (trimmed.length() > 128) {
+            throw new IllegalArgumentException("cronExpression must not exceed 128 characters");
+        }
         String[] parts = trimmed.split(" ");
         String normalized;
         if (parts.length == 5) {
@@ -42,8 +45,14 @@ public class CronScheduleCalculator {
                     "cronExpression must have 5 fields (min hour dom mon dow) or 6 fields (sec min hour dom mon dow), got " + parts.length
             );
         }
+        if (normalized.length() > 128) {
+            throw new IllegalArgumentException("Normalized cronExpression must not exceed 128 characters");
+        }
         try {
-            CronExpression.parse(normalized);
+            CronExpression parsed = CronExpression.parse(normalized);
+            if (parsed.next(ZonedDateTime.now(ZoneId.of("UTC"))) == null) {
+                throw new IllegalArgumentException("Cron expression '" + rawExpression + "' produces no future fire times");
+            }
         } catch (IllegalArgumentException ex) {
             throw new IllegalArgumentException("Invalid cronExpression '" + rawExpression + "': " + ex.getMessage(), ex);
         }
@@ -95,6 +104,8 @@ public class CronScheduleCalculator {
     /**
      * Collects missed fire instants starting from {@code firstDueInstant} up to {@code nowInstant},
      * bounded by {@code windowStartInstant} and {@code maxCount} to prevent execution storms.
+     * Jumps directly to {@code windowStartInstant} when {@code firstDueInstant} predates the window
+     * and parses the cron expression once per call.
      */
     public List<Instant> collectMissedFireInstants(
             String cronExpression,
@@ -105,20 +116,80 @@ public class CronScheduleCalculator {
             int maxCount
     ) {
         List<Instant> fires = new ArrayList<>();
-        if (firstDueInstant.isAfter(nowInstant)) {
+        if (firstDueInstant.isAfter(nowInstant) || maxCount <= 0) {
             return fires;
         }
+        String normalized = normalizeAndValidateCron(cronExpression);
+        ZoneId zone = validateTimezone(timezone);
+        CronExpression cron = CronExpression.parse(normalized);
+
         Instant cursor = firstDueInstant;
-        while (!cursor.isAfter(nowInstant) && fires.size() < maxCount) {
-            if (!cursor.isBefore(windowStartInstant)) {
-                fires.add(cursor);
+        if (cursor.isBefore(windowStartInstant)) {
+            ZonedDateTime jumped = cron.next(ZonedDateTime.ofInstant(windowStartInstant.minusNanos(1), zone));
+            if (jumped == null) {
+                return fires;
             }
-            Instant next = nextFireInstant(cronExpression, timezone, cursor);
-            if (!next.isAfter(cursor)) {
+            cursor = jumped.toInstant();
+        }
+
+        while (!cursor.isAfter(nowInstant) && fires.size() < maxCount) {
+            fires.add(cursor);
+            ZonedDateTime next = cron.next(ZonedDateTime.ofInstant(cursor, zone));
+            if (next == null) {
                 break;
             }
-            cursor = next;
+            Instant nextInstant = next.toInstant();
+            if (!nextInstant.isAfter(cursor)) {
+                break;
+            }
+            cursor = nextInstant;
         }
         return fires;
+    }
+
+    /**
+     * Finds the single most recent missed fire instant within {@code [windowStartInstant, nowInstant]},
+     * bounded by a safety iteration cap so high-frequency crons cannot spin unboundedly.
+     */
+    public Instant findLatestMissedFireInstant(
+            String cronExpression,
+            String timezone,
+            Instant firstDueInstant,
+            Instant nowInstant,
+            Instant windowStartInstant
+    ) {
+        if (firstDueInstant.isAfter(nowInstant)) {
+            return null;
+        }
+        String normalized = normalizeAndValidateCron(cronExpression);
+        ZoneId zone = validateTimezone(timezone);
+        CronExpression cron = CronExpression.parse(normalized);
+
+        Instant cursor = firstDueInstant;
+        if (cursor.isBefore(windowStartInstant)) {
+            ZonedDateTime jumped = cron.next(ZonedDateTime.ofInstant(windowStartInstant.minusNanos(1), zone));
+            if (jumped == null) {
+                return null;
+            }
+            cursor = jumped.toInstant();
+        }
+
+        Instant latest = null;
+        int guard = 0;
+        final int maxScan = 100_000;
+        while (!cursor.isAfter(nowInstant) && guard < maxScan) {
+            latest = cursor;
+            guard++;
+            ZonedDateTime next = cron.next(ZonedDateTime.ofInstant(cursor, zone));
+            if (next == null) {
+                break;
+            }
+            Instant nextInstant = next.toInstant();
+            if (!nextInstant.isAfter(cursor)) {
+                break;
+            }
+            cursor = nextInstant;
+        }
+        return latest;
     }
 }

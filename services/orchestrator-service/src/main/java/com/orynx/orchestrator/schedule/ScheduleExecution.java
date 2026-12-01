@@ -25,7 +25,7 @@ public class ScheduleExecution {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(name = "schedule_id", nullable = false)
+    @Column(name = "schedule_id")
     private Long scheduleId;
 
     @Column(name = "workflow_id", nullable = false)
