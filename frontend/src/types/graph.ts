@@ -25,4 +25,13 @@ export interface WorkflowTaskNode {
   dependsOn?: string[];
   retryCount?: number;
   maxRetries?: number;
+  configJson?: string | null;
+  whenJson?: string | null;
+  joinPolicy?: string | null;
+  retryPolicyJson?: string | null;
+  timeoutMs?: number | null;
+  outputJson?: string | null;
+  errorMessage?: string | null;
+  startedAt?: number | null;
+  completedAt?: number | null;
 }
