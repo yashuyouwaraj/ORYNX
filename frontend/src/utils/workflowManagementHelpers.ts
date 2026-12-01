@@ -155,20 +155,25 @@ function normalizeJoinPolicy(raw?: string): JoinPolicy {
 }
 
 function parseSanitizedObject(
-  raw?: string | null,
+  raw: string | null | undefined,
+  contextLabel: string,
 ): Record<string, unknown> | undefined {
   if (!raw || raw.trim() === "") return undefined;
   const sanitized = sanitizeJsonPayload(raw, Number.MAX_SAFE_INTEGER);
   if (!sanitized) return undefined;
   try {
-    const parsed = JSON.parse(sanitized.formatted);
+    const parsed: unknown = JSON.parse(sanitized.formatted);
     if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
       return parsed as Record<string, unknown>;
     }
-  } catch {
-    // Ignore malformed JSON from legacy tasks
+    throw new Error(`${contextLabel} must be a JSON object.`);
+  } catch (err) {
+    throw new Error(
+      err instanceof Error && err.message.includes("must be a JSON object")
+        ? err.message
+        : `Cannot safely duplicate workflow: malformed ${contextLabel}.`,
+    );
   }
-  return undefined;
 }
 
 /**
@@ -199,10 +204,17 @@ export function buildDuplicateWorkflowPayload(
       const dependsOn = Array.isArray(task.dependsOn)
         ? task.dependsOn.filter((d) => typeof d === "string" && d.trim() !== "")
         : [];
-      const config = parseSanitizedObject(task.configJson);
-      const when = parseSanitizedObject(task.whenJson);
+      const config = parseSanitizedObject(
+        task.configJson,
+        `task '${taskKey}' configJson`,
+      );
+      const when = parseSanitizedObject(
+        task.whenJson,
+        `task '${taskKey}' whenJson`,
+      );
       const retryPolicy = parseSanitizedObject(
         task.retryPolicyJson,
+        `task '${taskKey}' retryPolicyJson`,
       ) as RetryPolicySpec | undefined;
 
       return {
