@@ -107,17 +107,33 @@ export const BACKEND_CAPABILITY_MATRIX: BackendCapabilityRow[] = [
 ];
 
 /**
- * Infers the latest recorded role from an ascending AuthRoleAudit list.
- * Returns null when no audit records exist (since no user-lookup endpoint exists).
+ * Infers the latest recorded role from AuthRoleAudit records by timestamp (and ID tie-breaker).
+ * Returns null when no valid audit records exist (since no user-lookup endpoint exists).
  */
 export function inferLatestRoleFromAudit(
   rows: AuthRoleAudit[],
 ): { role: string; email: string; updatedAt: string } | null {
   if (!Array.isArray(rows) || rows.length === 0) return null;
-  const latest = rows[rows.length - 1];
+  let latest: AuthRoleAudit | null = null;
+  let latestMs = -Infinity;
+
+  for (const row of rows) {
+    if (!row || typeof row.newRole !== "string" || !row.newRole.trim()) continue;
+    const parsedMs = Date.parse(row.createdAt ?? "");
+    const score = Number.isFinite(parsedMs) ? parsedMs : 0;
+    if (
+      latest === null ||
+      score > latestMs ||
+      (score === latestMs && row.id > latest.id)
+    ) {
+      latest = row;
+      latestMs = score;
+    }
+  }
+
   if (!latest) return null;
   return {
-    role: latest.newRole,
+    role: latest.newRole.trim(),
     email: latest.targetEmail,
     updatedAt: latest.createdAt,
   };

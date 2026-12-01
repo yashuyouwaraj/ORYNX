@@ -96,6 +96,7 @@ export function sanitizeDisplayText(value: unknown, maxLen = 240): string {
     .replace(/[\u0000-\u001F\u007F]/g, " ")
     .replace(/-----BEGIN [A-Z0-9 ]+-----[\s\S]*?(-----END [A-Z0-9 ]+-----|$)/gi, "[REDACTED_KEY]")
     .replace(/\beyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]*/g, "[REDACTED_JWT]")
+    .replace(/\b(https?:\/\/)([^:@\s/]+):([^@\s/]+)@/gi, "$1[REDACTED]@")
     .replace(/\bBearer\s+[A-Za-z0-9._-]+/gi, "Bearer [REDACTED]")
     .replace(
       /\b(password|secret|token|apiKey|api_key)\s*[:=]\s*\S+/gi,
@@ -158,17 +159,21 @@ export function validateSecretInput(
   return null;
 }
 
+export function parsePositiveUserId(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  const userId = Number(trimmed);
+  if (!Number.isSafeInteger(userId) || userId <= 0) return null;
+  return userId;
+}
+
 export function validateRoleUpdateInput(
   userIdRaw: string,
   role: string,
   reason: string,
 ): { userId: number; role: "USER" | "ADMIN"; reason: string } | { error: string } {
-  const trimmedId = userIdRaw.trim();
-  if (!/^\d+$/.test(trimmedId)) {
-    return { error: "Target user ID must be a positive integer." };
-  }
-  const userId = Number(trimmedId);
-  if (!Number.isSafeInteger(userId) || userId <= 0) {
+  const userId = parsePositiveUserId(userIdRaw);
+  if (userId === null) {
     return { error: "Target user ID must be a valid positive integer." };
   }
   const normalizedRole = role.trim().toUpperCase();
