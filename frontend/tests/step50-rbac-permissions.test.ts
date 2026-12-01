@@ -37,6 +37,7 @@ import {
 } from "../src/components/shell/navigation.ts";
 import {
   extractHttpStatus,
+  parsePositiveUserId,
   sanitizeDisplayText,
   validateRoleUpdateInput,
 } from "../src/utils/organizationHelpers.ts";
@@ -202,4 +203,46 @@ test("RBAC validation, sanitization, and 401/403 API contract enforcement", asyn
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test("Audit remediation: out-of-order audit timestamps, safe user ID bounds, and URL credential redaction", () => {
+  // Out-of-order audit rows must still select the newest timestamp
+  const inferred = inferLatestRoleFromAudit([
+    {
+      id: 99,
+      targetUserId: 5,
+      targetEmail: "u5@orynx.dev",
+      previousRole: "USER",
+      newRole: "ADMIN",
+      initiatedBy: "admin:1",
+      action: "ROLE_UPDATED",
+      reason: "Newer",
+      createdAt: "2026-12-01T12:00:00Z",
+    },
+    {
+      id: 100,
+      targetUserId: 5,
+      targetEmail: "u5@orynx.dev",
+      previousRole: "ADMIN",
+      newRole: "USER",
+      initiatedBy: "admin:1",
+      action: "ROLE_UPDATED",
+      reason: "Older",
+      createdAt: "2026-11-01T12:00:00Z",
+    },
+  ]);
+  assert.equal(inferred?.role, "ADMIN");
+
+  // parsePositiveUserId rejects unsafe integers and malformed values
+  assert.equal(parsePositiveUserId("0"), null);
+  assert.equal(parsePositiveUserId("-4"), null);
+  assert.equal(parsePositiveUserId("999999999999999999999"), null);
+  assert.equal(parsePositiveUserId(" 42 "), 42);
+
+  // sanitizeDisplayText scrubs embedded URL credentials
+  const scrubbedUrl = sanitizeDisplayText(
+    "Failed connecting to https://opsuser:s3cr3tPass@internal.orynx.local:8081/api",
+  );
+  assert.equal(scrubbedUrl.includes("s3cr3tPass"), false);
+  assert.ok(scrubbedUrl.includes("https://[REDACTED]@internal.orynx.local:8081/api"));
 });

@@ -43,6 +43,7 @@ import {
   decodeJwtClaims,
   extractHttpStatus,
   isTokenExpired,
+  parsePositiveUserId,
   sanitizeDisplayText,
   validateRoleUpdateInput,
 } from "@/utils/organizationHelpers";
@@ -256,12 +257,11 @@ export default function PermissionsView() {
 
   const handleLookupAudit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const trimmed = lookupUserId.trim();
-    if (!/^\d+$/.test(trimmed) || Number(trimmed) <= 0) {
+    const targetId = parsePositiveUserId(lookupUserId);
+    if (targetId === null) {
       setAuditError("Enter a valid positive integer User ID.");
       return;
     }
-    const targetId = Number(trimmed);
     const token = readAuthToken();
     if (!token) return;
 
@@ -332,6 +332,18 @@ export default function PermissionsView() {
       setRoleModalOpen(false);
       setRoleReason("");
       setRoleConfirmed(false);
+      if (
+        jwtClaims?.userId !== null &&
+        jwtClaims?.userId !== undefined &&
+        validated.userId === jwtClaims.userId &&
+        validated.role === "USER"
+      ) {
+        resetAccessState();
+        setError(
+          "Your role was updated to USER and your session tokens were revoked. Sign in again.",
+        );
+        return;
+      }
       setActionBanner(
         `Role updated for user #${audit.targetUserId} (${audit.previousRole ?? "NONE"} -> ${audit.newRole}). Active tokens revoked.`,
       );
@@ -354,9 +366,9 @@ export default function PermissionsView() {
   const handleConfirmRevocation = async (e: React.FormEvent) => {
     e.preventDefault();
     if (revokeSubmitting || !revokeConfirmed) return;
-    const trimmedId = revokeTargetUserId.trim();
-    if (!/^\d+$/.test(trimmedId) || Number(trimmedId) <= 0) {
-      setRevokeFormError("Target user ID must be a positive integer.");
+    const targetId = parsePositiveUserId(revokeTargetUserId);
+    if (targetId === null) {
+      setRevokeFormError("Target user ID must be a valid positive integer.");
       return;
     }
     const token = readAuthToken();
@@ -366,13 +378,24 @@ export default function PermissionsView() {
     setRevokeFormError(null);
     try {
       const result = await revokeUserTokens(
-        Number(trimmedId),
+        targetId,
         revokeReason.trim() || undefined,
         token,
       );
       setRevokeModalOpen(false);
       setRevokeReason("");
       setRevokeConfirmed(false);
+      if (
+        jwtClaims?.userId !== null &&
+        jwtClaims?.userId !== undefined &&
+        targetId === jwtClaims.userId
+      ) {
+        resetAccessState();
+        setError(
+          "All active tokens for your account were revoked. Sign in again.",
+        );
+        return;
+      }
       setActionBanner(
         `Revoked all active tokens for user #${result.userId} (valid after ${result.tokensValidAfter}).`,
       );
