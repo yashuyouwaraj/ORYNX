@@ -106,6 +106,11 @@ export default function AppShell({
           target.isContentEditable);
       if (isInput) return;
 
+      if (document.querySelector('[role="dialog"]')) {
+        clearChord();
+        return;
+      }
+
       const keyLower = e.key.toLowerCase();
       if (gChordActiveRef.current && !e.metaKey && !e.ctrlKey && !e.altKey) {
         if (keyLower === "w") {

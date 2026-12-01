@@ -277,3 +277,89 @@ test("getWorkflowsByStatusPage and getDashboardSummary propagate auth and correl
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test("buildDuplicateWorkflowPayload redacts nested credentials, PEM keys, Bearer tokens, and credential URLs while keeping {{secret:...}} refs", () => {
+  const source: Workflow = {
+    id: 77,
+    name: "sec-workflow",
+    goal: "Security test",
+    status: "COMPLETED",
+  };
+
+  const tasks: WorkflowTaskNode[] = [
+    {
+      id: 1,
+      taskKey: "call-1",
+      name: "Call",
+      taskType: "HTTP_CALL",
+      dependsOn: [],
+      configJson: JSON.stringify({
+        url: "https://svcuser:topsecret@api.internal/v1",
+        authRef: "{{secret:DB_PASS}}",
+        nested: [
+          {
+            password: "p1",
+            passwd: "p2",
+            Client_Secret: "cs1",
+            access_token: "at1",
+            refresh_token: "rt1",
+            api_key: "ak1",
+            apikey: "ak2",
+            credential: "cred1",
+            private_key: "-----BEGIN RSA PRIVATE KEY-----\nMIIE...\n-----END RSA PRIVATE KEY-----",
+            note: "Bearer supersecrettoken12345",
+          },
+        ],
+      }),
+    },
+  ];
+
+  const payload = buildDuplicateWorkflowPayload(source, tasks);
+  const serialized = JSON.stringify(payload);
+  assert.equal(serialized.includes("topsecret"), false);
+  assert.equal(serialized.includes("p1"), false);
+  assert.equal(serialized.includes("p2"), false);
+  assert.equal(serialized.includes("cs1"), false);
+  assert.equal(serialized.includes("at1"), false);
+  assert.equal(serialized.includes("rt1"), false);
+  assert.equal(serialized.includes("ak1"), false);
+  assert.equal(serialized.includes("ak2"), false);
+  assert.equal(serialized.includes("cred1"), false);
+  assert.equal(serialized.includes("MIIE..."), false);
+  assert.equal(serialized.includes("supersecrettoken12345"), false);
+  assert.equal(serialized.includes("{{secret:DB_PASS}}"), true);
+});
+
+test("buildDuplicateWorkflowPayload fails closed on malformed task JSON", () => {
+  const source: Workflow = {
+    id: 88,
+    name: "corrupt-wf",
+    goal: "Corrupt config",
+    status: "FAILED",
+  };
+  const tasks: WorkflowTaskNode[] = [
+    {
+      id: 1,
+      taskKey: "bad-task",
+      name: "Bad Task",
+      taskType: "HTTP_CALL",
+      configJson: "{not-valid-json",
+    },
+  ];
+  assert.throws(() => buildDuplicateWorkflowPayload(source, tasks), /malformed/);
+});
+
+test("getWorkflowsByStatusPage emits safe correlation errors on HTTP failure", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () =>
+    new Response("Forbidden", { status: 403 })) as typeof fetch;
+  try {
+    await assert.rejects(
+      () => getWorkflowsByStatusPage("RUNNING", "secret-jwt"),
+      /Failed to fetch workflows by status \(status=403, correlationId=.*traceId=/,
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

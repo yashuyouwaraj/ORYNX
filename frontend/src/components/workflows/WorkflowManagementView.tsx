@@ -41,7 +41,7 @@ import {
   getDashboardSummary,
   getWorkflowsByStatusPage,
   getWorkflowsPage,
-  getWorkflowTasks,
+  getWorkflowTasksPage,
   triggerWorkflowAction,
 } from "@/services/api";
 import { useUiStore } from "@/store/ui-store";
@@ -139,8 +139,14 @@ export default function WorkflowManagementView() {
               ),
           getDashboardSummary(token).catch(() => null),
         ]);
+        const nextTotalPages =
+          pageRes.totalPages ?? (pageRes.content.length > 0 ? 1 : 0);
+        if (targetPage > 0 && nextTotalPages > 0 && targetPage >= nextTotalPages) {
+          setPage(Math.max(0, nextTotalPages - 1));
+          return;
+        }
         setWorkflows(pageRes.content);
-        setTotalPages(pageRes.totalPages ?? (pageRes.content.length > 0 ? 1 : 0));
+        setTotalPages(nextTotalPages);
         setTotalElements(pageRes.totalElements ?? pageRes.content.length);
         setSummary(summaryRes);
         if (targetStatus === "ALL") {
@@ -173,8 +179,14 @@ export default function WorkflowManagementView() {
     ])
       .then(([pageRes, summaryRes]) => {
         if (!active) return;
+        const nextTotalPages =
+          pageRes.totalPages ?? (pageRes.content.length > 0 ? 1 : 0);
+        if (page > 0 && nextTotalPages > 0 && page >= nextTotalPages) {
+          setPage(Math.max(0, nextTotalPages - 1));
+          return;
+        }
         setWorkflows(pageRes.content);
-        setTotalPages(pageRes.totalPages ?? (pageRes.content.length > 0 ? 1 : 0));
+        setTotalPages(nextTotalPages);
         setTotalElements(pageRes.totalElements ?? pageRes.content.length);
         setSummary(summaryRes);
         setError(null);
@@ -237,6 +249,7 @@ export default function WorkflowManagementView() {
   };
 
   const handleCreateSubmit = async () => {
+    if (creating) return;
     const validation = validateWorkflowCreateInput(createName, createGoal);
     if (!validation.valid) {
       setCreateError(validation.error);
@@ -276,7 +289,7 @@ export default function WorkflowManagementView() {
   };
 
   const handleDuplicateSubmit = async () => {
-    if (!duplicateTarget) return;
+    if (!duplicateTarget || duplicating) return;
     const validation = validateWorkflowCreateInput(
       duplicateName,
       duplicateGoal,
@@ -289,12 +302,28 @@ export default function WorkflowManagementView() {
     setDuplicating(true);
     setDuplicateError(null);
     try {
-      const sourceTasks = await getWorkflowTasks(
-        duplicateTarget.id,
-        token,
-        0,
-        100,
-      );
+      const sourceTasks = [];
+      let taskPage = 0;
+      let taskTotalPages = 1;
+      const MAX_TASK_PAGES = 20;
+      while (taskPage < taskTotalPages) {
+        if (taskPage >= MAX_TASK_PAGES) {
+          throw new Error(
+            "Workflow has too many task pages to safely duplicate in browser.",
+          );
+        }
+        const pageData = await getWorkflowTasksPage(
+          duplicateTarget.id,
+          token,
+          taskPage,
+          100,
+        );
+        sourceTasks.push(...pageData.content);
+        taskTotalPages = pageData.totalPages ?? (pageData.last ? taskPage + 1 : taskPage + 2);
+        if (pageData.last || pageData.content.length === 0) break;
+        taskPage += 1;
+      }
+
       const payload = buildDuplicateWorkflowPayload(
         duplicateTarget,
         sourceTasks,
@@ -333,17 +362,15 @@ export default function WorkflowManagementView() {
         cancelled: summary.cancelledWorkflows,
       };
     }
-    const countBy = (s: string) =>
-      workflows.filter((w) => w.status.toUpperCase() === s).length;
     return {
-      total: totalElements || workflows.length,
-      running: countBy("RUNNING"),
-      paused: countBy("PAUSED"),
-      completed: countBy("COMPLETED"),
-      failed: countBy("FAILED"),
-      cancelled: countBy("CANCELLED"),
+      total: totalElements > 0 ? totalElements : "—",
+      running: "—",
+      paused: "—",
+      completed: "—",
+      failed: "—",
+      cancelled: "—",
     };
-  }, [summary, workflows, totalElements]);
+  }, [summary, totalElements]);
 
   return (
     <div className="space-y-5">
@@ -725,7 +752,8 @@ export default function WorkflowManagementView() {
               </Tooltip>
               <span>
                 Showing {visibleWorkflows.length} workflow(s) on page {page + 1}
-                {totalPages > 0 ? ` of ${totalPages}` : ""} ({totalElements} total).
+                {totalPages > 0 ? ` of ${totalPages}` : ""} ({totalElements} total)
+                {totalPages > 1 ? " · search & sort apply to current page." : "."}
               </span>
             </div>
 
@@ -873,7 +901,13 @@ export default function WorkflowManagementView() {
         fullWidth
         aria-labelledby="create-workflow-dialog-title"
       >
-        <div className="border border-[#30363D] bg-[#161A1F] p-5">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void handleCreateSubmit();
+          }}
+          className="border border-[#30363D] bg-[#161A1F] p-5"
+        >
           <div className="flex items-center justify-between border-b border-[#30363D] pb-3">
             <div>
               <h2
@@ -955,16 +989,16 @@ export default function WorkflowManagementView() {
                 Cancel
               </Button>
               <Button
+                type="submit"
                 variant="contained"
                 size="small"
                 disabled={creating}
-                onClick={() => void handleCreateSubmit()}
               >
                 {creating ? "Creating..." : "Create Workflow"}
               </Button>
             </div>
           </div>
-        </div>
+        </form>
       </Dialog>
 
       {/* Duplicate Workflow Dialog */}
@@ -975,7 +1009,13 @@ export default function WorkflowManagementView() {
         fullWidth
         aria-labelledby="duplicate-workflow-dialog-title"
       >
-        <div className="border border-[#30363D] bg-[#161A1F] p-5">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void handleDuplicateSubmit();
+          }}
+          className="border border-[#30363D] bg-[#161A1F] p-5"
+        >
           <div className="flex items-center justify-between border-b border-[#30363D] pb-3">
             <div>
               <h2
@@ -1044,16 +1084,16 @@ export default function WorkflowManagementView() {
               Cancel
             </Button>
             <Button
+              type="submit"
               variant="contained"
               size="small"
               disabled={duplicating}
-              onClick={() => void handleDuplicateSubmit()}
               startIcon={<Copy className="h-3.5 w-3.5" />}
             >
               {duplicating ? "Duplicating..." : "Create Duplicate"}
             </Button>
           </div>
-        </div>
+        </form>
       </Dialog>
 
       {/* Cancel Confirmation Dialog */}
@@ -1087,6 +1127,7 @@ export default function WorkflowManagementView() {
               variant="contained"
               color="error"
               size="small"
+              disabled={actionBusyId !== null}
               onClick={() => {
                 if (!cancelTarget) return;
                 const wf = cancelTarget;
