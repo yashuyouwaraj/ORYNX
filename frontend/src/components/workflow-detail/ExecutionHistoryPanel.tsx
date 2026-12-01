@@ -127,7 +127,11 @@ export default function ExecutionHistoryPanel({
                       </TableCell>
                       <TableCell align="right">
                         <span className="font-mono text-xs tabular-nums text-zinc-200">
-                          {formatDurationMs(exec.startedAt, exec.completedAt)}
+                          {exec.status === "RUNNING" &&
+                          exec.startedAt &&
+                          !exec.completedAt
+                            ? "In progress"
+                            : formatDurationMs(exec.startedAt, exec.completedAt)}
                         </span>
                       </TableCell>
                     </TableRow>

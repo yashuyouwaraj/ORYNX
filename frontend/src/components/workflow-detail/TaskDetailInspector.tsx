@@ -11,6 +11,7 @@ import type { Workflow } from "@/types/workflow";
 import {
   formatDurationMs,
   formatEpochTimestamp,
+  sanitizeDisplayText,
   sanitizeJsonPayload,
 } from "@/utils/workflowDetailHelpers";
 
@@ -173,7 +174,9 @@ export default function TaskDetailInspector({
             className="flex items-start gap-2 rounded-md border border-rose-500/30 bg-rose-500/[0.08] p-2.5 text-[11px] text-rose-200"
           >
             <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-400" />
-            <span className="break-words font-mono">{task.errorMessage}</span>
+            <span className="break-words font-mono">
+              {sanitizeDisplayText(task.errorMessage)}
+            </span>
           </div>
         )}
 
