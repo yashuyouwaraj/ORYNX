@@ -33,17 +33,27 @@ public final class DagConditionEvaluator {
             Set<String> allowedAncestors,
             Map<String, Map<String, Object>> outputsByTaskKey
     ) {
+        return evaluate(condition, allowedAncestors, outputsByTaskKey, Collections.emptyMap());
+    }
+
+    public static boolean evaluate(
+            Map<String, Object> condition,
+            Set<String> allowedAncestors,
+            Map<String, Map<String, Object>> outputsByTaskKey,
+            Map<String, Object> executionInput
+    ) {
         if (condition == null || condition.isEmpty()) {
             return true;
         }
         int[] predicateCount = new int[]{0};
-        return evalNode(condition, allowedAncestors, outputsByTaskKey, 1, predicateCount);
+        return evalNode(condition, allowedAncestors, outputsByTaskKey, executionInput, 1, predicateCount);
     }
 
     private static boolean evalNode(
             Map<String, Object> node,
             Set<String> allowedAncestors,
             Map<String, Map<String, Object>> outputsByTaskKey,
+            Map<String, Object> executionInput,
             int depth,
             int[] predicateCount
     ) {
@@ -71,7 +81,7 @@ public final class DagConditionEvaluator {
                 }
                 @SuppressWarnings("unchecked")
                 Map<String, Object> childMap = (Map<String, Object>) rawMap;
-                boolean res = evalNode(childMap, allowedAncestors, outputsByTaskKey, depth + 1, predicateCount);
+                boolean res = evalNode(childMap, allowedAncestors, outputsByTaskKey, executionInput, depth + 1, predicateCount);
                 if (hasAll && !res) {
                     return false;
                 }
@@ -95,7 +105,7 @@ public final class DagConditionEvaluator {
             throw new ConditionEvaluationException("Condition predicate requires 'left' operand");
         }
 
-        Object left = resolveOperandSafe(node.get("left"), allowedAncestors, outputsByTaskKey);
+        Object left = resolveOperandSafe(node.get("left"), allowedAncestors, outputsByTaskKey, executionInput);
         if ("EXISTS".equals(op)) {
             if (node.containsKey("right")) {
                 throw new ConditionEvaluationException("EXISTS operator must not specify 'right'");
@@ -112,7 +122,7 @@ public final class DagConditionEvaluator {
         if (!node.containsKey("right")) {
             throw new ConditionEvaluationException("Operator '" + op + "' requires 'right' operand");
         }
-        Object right = resolveOperandSafe(node.get("right"), allowedAncestors, outputsByTaskKey);
+        Object right = resolveOperandSafe(node.get("right"), allowedAncestors, outputsByTaskKey, executionInput);
 
         try {
             return switch (op) {
@@ -134,10 +144,11 @@ public final class DagConditionEvaluator {
     private static Object resolveOperandSafe(
             Object operand,
             Set<String> allowedAncestors,
-            Map<String, Map<String, Object>> outputsByTaskKey
+            Map<String, Map<String, Object>> outputsByTaskKey,
+            Map<String, Object> executionInput
     ) {
         try {
-            return DagDataflowResolver.resolveConditionOperand(operand, allowedAncestors, outputsByTaskKey);
+            return DagDataflowResolver.resolveConditionOperand(operand, allowedAncestors, outputsByTaskKey, executionInput);
         } catch (DagDataflowResolver.DataflowResolutionException dre) {
             throw new ConditionEvaluationException(dre.getMessage());
         }

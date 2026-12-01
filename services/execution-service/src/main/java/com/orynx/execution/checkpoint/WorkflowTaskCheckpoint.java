@@ -10,13 +10,13 @@ import java.time.Instant;
         name = "workflow_task_checkpoints",
         uniqueConstraints = {
                 @UniqueConstraint(
-                        name = "uk_wf_task_checkpoint",
-                        columnNames = {"workflow_id", "task_key"}
+                        name = "uk_exec_task_checkpoint",
+                        columnNames = {"execution_id", "task_key"}
                 )
         },
         indexes = {
-                @Index(name = "idx_wf_task_cp_wf", columnList = "workflow_id"),
-                @Index(name = "idx_wf_task_cp_wf_status", columnList = "workflow_id, status")
+                @Index(name = "idx_exec_task_cp_exec", columnList = "execution_id"),
+                @Index(name = "idx_exec_task_cp_exec_status", columnList = "execution_id, status")
         }
 )
 @Getter
@@ -29,6 +29,9 @@ public class WorkflowTaskCheckpoint {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
+
+    @Column(name = "execution_id", nullable = false)
+    private Long executionId;
 
     @Column(name = "workflow_id", nullable = false)
     private Long workflowId;

@@ -150,7 +150,7 @@ class DagRedeliveryAndTimeoutLivenessTest {
         // Simulate expired-lease reclaim for a redelivered INITIAL event
         WorkflowExecutionCoordination reclaimedCoord = WorkflowExecutionCoordination.builder()
                 .workflowId(10L).workflowName("Redelivered-Initial").generation(2L).instanceId("worker-2").build();
-        when(coordinationService.tryAcquireLease(eq(10L), anyString(), eq("worker-2"), anyLong(), any(), eq(false), eq(1L)))
+        when(coordinationService.tryAcquireLease(any(), eq(10L), anyString(), eq("worker-2"), anyLong(), any(), any(), eq(false), eq(1L), any(), any(), anyBoolean()))
                 .thenReturn(ExecutionLeaseAcquisitionResult.reclaimed(reclaimedCoord));
 
         WorkflowExecutionRequestEvent initialRedelivery = WorkflowExecutionRequestEvent.builder()
@@ -201,7 +201,7 @@ class DagRedeliveryAndTimeoutLivenessTest {
 
         WorkflowExecutionCoordination retryCoord = WorkflowExecutionCoordination.builder()
                 .workflowId(11L).workflowName("User-Retry").generation(2L).instanceId("worker-2").build();
-        when(coordinationService.tryAcquireLease(eq(11L), anyString(), eq("worker-2"), anyLong(), any(), eq(false), eq(2L)))
+        when(coordinationService.tryAcquireLease(any(), eq(11L), anyString(), eq("worker-2"), anyLong(), any(), any(), eq(false), eq(2L), any(), any(), anyBoolean()))
                 .thenReturn(ExecutionLeaseAcquisitionResult.acquired(retryCoord));
 
         WorkflowExecutionRequestEvent retryEvent = WorkflowExecutionRequestEvent.builder()

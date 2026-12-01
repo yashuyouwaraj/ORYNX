@@ -9,6 +9,7 @@ import lombok.*;
 @Builder
 public class WorkflowCompletedEvent {
     private Long workflowId;
+    private Long executionId;
     private String workflowName;
     private boolean success;
     private Long generation;

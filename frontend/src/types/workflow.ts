@@ -32,6 +32,8 @@ export interface WorkflowExecution {
   executionGeneration?: number | null;
   versionId?: number | null;
   versionNumber?: number | null;
+  inputJson?: string | null;
+  outputJson?: string | null;
 }
 
 export interface WorkflowVersionTaskSpec {

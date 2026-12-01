@@ -58,4 +58,7 @@ public class Workflow {
 
     @Column(name = "current_version_id")
     private Long currentVersionId;
+
+    @Column(name = "max_concurrent_executions")
+    private Integer maxConcurrentExecutions;
 }

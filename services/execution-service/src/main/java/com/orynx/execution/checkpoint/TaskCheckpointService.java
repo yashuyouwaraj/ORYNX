@@ -59,13 +59,27 @@ public class TaskCheckpointService {
         return outboxWriter != null && outboxWriter.isWriteEnabled();
     }
 
+    private static final ThreadLocal<Long> WORKFLOW_ID_CONTEXT = new ThreadLocal<>();
+
+    public static void setWorkflowIdContext(Long workflowId) {
+        if (workflowId != null) {
+            WORKFLOW_ID_CONTEXT.set(workflowId);
+        } else {
+            WORKFLOW_ID_CONTEXT.remove();
+        }
+    }
+
+    public static void clearWorkflowIdContext() {
+        WORKFLOW_ID_CONTEXT.remove();
+    }
+
     @Transactional(readOnly = true)
-    public Map<String, WorkflowTaskCheckpoint> loadCheckpointsByTaskKey(Long workflowId) {
+    public Map<String, WorkflowTaskCheckpoint> loadCheckpointsByTaskKey(Long executionId) {
         Map<String, WorkflowTaskCheckpoint> map = new LinkedHashMap<>();
-        if (workflowId == null) {
+        if (executionId == null) {
             return map;
         }
-        List<WorkflowTaskCheckpoint> rows = repository.findByWorkflowId(workflowId);
+        List<WorkflowTaskCheckpoint> rows = repository.findByExecutionId(executionId);
         if (rows != null) {
             for (WorkflowTaskCheckpoint row : rows) {
                 if (row.getTaskKey() != null) {
@@ -77,11 +91,11 @@ public class TaskCheckpointService {
     }
 
     @Transactional
-    public void resetCheckpointsForFreshRun(Long workflowId, Long newGeneration) {
-        if (workflowId == null) {
+    public void resetCheckpointsForFreshRun(Long executionId, Long newGeneration) {
+        if (executionId == null) {
             return;
         }
-        List<WorkflowTaskCheckpoint> existing = repository.findByWorkflowId(workflowId);
+        List<WorkflowTaskCheckpoint> existing = repository.findByExecutionId(executionId);
         if (existing == null || existing.isEmpty()) {
             return;
         }
@@ -89,11 +103,11 @@ public class TaskCheckpointService {
         for (WorkflowTaskCheckpoint cp : existing) {
             if (cp.getExecutionGeneration() != null && cp.getExecutionGeneration() > gen) {
                 throw new StaleWorkerExecutionException(
-                        "Cannot reset checkpoints for workflow " + workflowId + " with stale generation " + gen
+                        "Cannot reset checkpoints for execution " + executionId + " with stale generation " + gen
                 );
             }
         }
-        repository.deleteByWorkflowId(workflowId);
+        repository.deleteByExecutionId(executionId);
     }
 
     public boolean markTaskRunning(
@@ -151,8 +165,7 @@ public class TaskCheckpointService {
     ) {
         long effectiveGen = generation != null ? generation : 1L;
         Instant now = Instant.now();
-        Optional<WorkflowTaskCheckpoint> existingOpt =
-                repository.findByWorkflowIdAndTaskKeyForUpdate(workflowId, taskKey);
+        Optional<WorkflowTaskCheckpoint> existingOpt = findForUpdate(workflowId, taskKey);
 
         if (existingOpt.isPresent()) {
             WorkflowTaskCheckpoint existing = existingOpt.get();
@@ -187,8 +200,10 @@ public class TaskCheckpointService {
             return true;
         }
 
+        Long realWorkflowId = WORKFLOW_ID_CONTEXT.get() != null ? WORKFLOW_ID_CONTEXT.get() : workflowId;
         WorkflowTaskCheckpoint created = WorkflowTaskCheckpoint.builder()
-                .workflowId(workflowId)
+                .executionId(workflowId)
+                .workflowId(realWorkflowId)
                 .taskKey(taskKey)
                 .taskName(taskName)
                 .taskType(taskType)
@@ -205,12 +220,24 @@ public class TaskCheckpointService {
         return true;
     }
 
+    private Optional<WorkflowTaskCheckpoint> findForUpdate(Long executionId, String taskKey) {
+        Optional<WorkflowTaskCheckpoint> byExec = repository.findByExecutionIdAndTaskKeyForUpdate(executionId, taskKey);
+        if (byExec.isPresent()) {
+            return byExec;
+        }
+        Long wfCtx = WORKFLOW_ID_CONTEXT.get();
+        if (wfCtx == null || executionId.equals(wfCtx)) {
+            return repository.findByWorkflowIdAndTaskKeyForUpdate(executionId, taskKey);
+        }
+        return Optional.empty();
+    }
+
     @Transactional(readOnly = true)
     public Optional<WorkflowTaskCheckpoint> findCheckpoint(Long workflowId, String taskKey) {
         if (workflowId == null || taskKey == null) {
             return Optional.empty();
         }
-        return repository.findByWorkflowIdAndTaskKey(workflowId, taskKey);
+        return repository.findByExecutionIdAndTaskKey(workflowId, taskKey);
     }
 
     public void markTaskTerminal(
@@ -304,8 +331,7 @@ public class TaskCheckpointService {
         long effectiveGen = generation != null ? generation : 1L;
         Instant now = Instant.now();
         String safeError = sanitizeError(errorMessage);
-        Optional<WorkflowTaskCheckpoint> existingOpt =
-                repository.findByWorkflowIdAndTaskKeyForUpdate(workflowId, taskKey);
+        Optional<WorkflowTaskCheckpoint> existingOpt = findForUpdate(workflowId, taskKey);
 
         if (existingOpt.isPresent()) {
             WorkflowTaskCheckpoint existing = existingOpt.get();
@@ -347,8 +373,10 @@ public class TaskCheckpointService {
             return true;
         }
 
+        Long realWorkflowId = WORKFLOW_ID_CONTEXT.get() != null ? WORKFLOW_ID_CONTEXT.get() : workflowId;
         WorkflowTaskCheckpoint created = WorkflowTaskCheckpoint.builder()
-                .workflowId(workflowId)
+                .executionId(workflowId)
+                .workflowId(realWorkflowId)
                 .taskKey(taskKey)
                 .taskName(taskName)
                 .taskType(taskType)

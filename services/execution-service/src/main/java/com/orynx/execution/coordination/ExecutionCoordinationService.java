@@ -131,13 +131,47 @@ public class ExecutionCoordinationService {
             Integer versionNumber,
             boolean allowTerminalRestart
     ) {
+        return tryAcquireLease(
+                workflowId,
+                workflowId,
+                workflowName,
+                instanceId,
+                leaseDurationSeconds,
+                payloadJson,
+                null,
+                isResumeRequest,
+                requestedGeneration,
+                versionId,
+                versionNumber,
+                allowTerminalRestart
+        );
+    }
+
+    @Transactional
+    public ExecutionLeaseAcquisitionResult tryAcquireLease(
+            Long executionId,
+            Long workflowId,
+            String workflowName,
+            String instanceId,
+            long leaseDurationSeconds,
+            String payloadJson,
+            String inputJson,
+            boolean isResumeRequest,
+            Long requestedGeneration,
+            Long versionId,
+            Integer versionNumber,
+            boolean allowTerminalRestart
+    ) {
+        long coordKey = executionId != null ? executionId : workflowId;
         try {
             return doAcquireLease(
+                    coordKey,
                     workflowId,
                     workflowName,
                     instanceId,
                     leaseDurationSeconds,
                     payloadJson,
+                    inputJson,
                     isResumeRequest,
                     requestedGeneration,
                     versionId,
@@ -146,11 +180,12 @@ public class ExecutionCoordinationService {
             );
         } catch (DataIntegrityViolationException e) {
             log.warn(
-                    "Concurrent lease creation race detected for workflow {} on instance {}. Treating as duplicate active lease.",
+                    "Concurrent lease creation race detected for execution {} (workflow {}) on instance {}. Treating as duplicate active lease.",
+                    coordKey,
                     workflowId,
                     instanceId
             );
-            return repository.findById(workflowId)
+            return repository.findById(coordKey)
                     .map(ExecutionLeaseAcquisitionResult::duplicateActive)
                     .orElseGet(() -> new ExecutionLeaseAcquisitionResult(
                             ExecutionLeaseAcquisitionResult.Status.DUPLICATE_ACTIVE,
@@ -161,18 +196,20 @@ public class ExecutionCoordinationService {
     }
 
     private ExecutionLeaseAcquisitionResult doAcquireLease(
+            Long coordKey,
             Long workflowId,
             String workflowName,
             String instanceId,
             long leaseDurationSeconds,
             String payloadJson,
+            String inputJson,
             boolean isResumeRequest,
             Long requestedGeneration,
             Long versionId,
             Integer versionNumber,
             boolean allowTerminalRestart
     ) {
-        Optional<WorkflowExecutionCoordination> existingOpt = repository.findByWorkflowIdForUpdate(workflowId);
+        Optional<WorkflowExecutionCoordination> existingOpt = findForUpdate(coordKey, workflowId);
 
         Instant now = Instant.now();
         Instant leaseExpiresAt = now.plusSeconds(leaseDurationSeconds);
@@ -182,6 +219,7 @@ public class ExecutionCoordinationService {
                     ? requestedGeneration
                     : 1L;
             WorkflowExecutionCoordination coordination = WorkflowExecutionCoordination.builder()
+                    .executionId(coordKey)
                     .workflowId(workflowId)
                     .workflowName(workflowName)
                     .status(ExecutionCoordinationStatus.DISPATCHED)
@@ -192,13 +230,14 @@ public class ExecutionCoordinationService {
                     .generation(initialGeneration)
                     .recoveryAttempts(0)
                     .payloadJson(payloadJson)
+                    .inputJson(inputJson)
                     .versionId(versionId)
                     .versionNumber(versionNumber)
                     .build();
 
             WorkflowExecutionCoordination saved = repository.save(coordination);
-            log.info("Acquired initial execution lease for workflow {} (gen={}, version={}) on instance {}",
-                    workflowId, initialGeneration, versionNumber, instanceId);
+            log.info("Acquired initial execution lease for execution {} (workflow {}, gen={}, version={}) on instance {}",
+                    coordKey, workflowId, initialGeneration, versionNumber, instanceId);
             return ExecutionLeaseAcquisitionResult.acquired(saved);
         }
 
@@ -351,6 +390,17 @@ public class ExecutionCoordinationService {
             );
         }
         log.info("Marked workflow {} as RUNNING (gen={}) on instance {}", workflowId, generation, instanceId);
+    }
+
+    private Optional<WorkflowExecutionCoordination> findForUpdate(Long coordKey, Long workflowId) {
+        Optional<WorkflowExecutionCoordination> byExec = repository.findByExecutionIdForUpdate(coordKey);
+        if (byExec.isPresent()) {
+            return byExec;
+        }
+        if (workflowId != null && coordKey.equals(workflowId)) {
+            return repository.findByWorkflowIdForUpdate(workflowId);
+        }
+        return Optional.empty();
     }
 
     @Transactional

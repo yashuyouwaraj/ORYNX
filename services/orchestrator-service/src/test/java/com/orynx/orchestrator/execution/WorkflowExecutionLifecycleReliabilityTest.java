@@ -94,8 +94,8 @@ class WorkflowExecutionLifecycleReliabilityTest {
 
         consumer.consumeWorkflowCompleted(event);
 
-        // Workflow updated to COMPLETED, but cancelled execution is preserved as CANCELLED
-        verify(workflowRepository).save(runningWorkflow);
+        // Step 58: cancelled execution suppresses late completion event without mutating workflow or execution
+        verify(workflowRepository, never()).save(runningWorkflow);
         assertThat(cancelledExecution.getStatus()).isEqualTo(WorkflowStatus.CANCELLED);
         verify(workflowExecutionRepository, never()).save(cancelledExecution);
     }
@@ -207,9 +207,9 @@ class WorkflowExecutionLifecycleReliabilityTest {
 
         consumer.consumeTaskCompleted(event);
 
-        // Task marked completed, but cancelled execution is untouched
-        assertThat(task.getStatus()).isEqualTo(TaskStatus.COMPLETED);
-        verify(workflowTaskRepository).save(task);
+        // Step 58: cancelled execution suppresses late task completion without advancing watermark
+        assertThat(task.getStatus()).isEqualTo(TaskStatus.RUNNING);
+        verify(workflowTaskRepository, never()).save(task);
         assertThat(cancelledExecution.getLastCompletedExecutionOrder()).isEqualTo(1);
         verify(workflowExecutionRepository, never()).save(cancelledExecution);
     }

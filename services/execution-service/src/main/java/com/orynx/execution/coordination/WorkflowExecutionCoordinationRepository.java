@@ -16,12 +16,16 @@ import java.util.Optional;
 public interface WorkflowExecutionCoordinationRepository extends JpaRepository<WorkflowExecutionCoordination, Long> {
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @Query("SELECT c FROM WorkflowExecutionCoordination c WHERE c.workflowId = :workflowId")
+    @Query("SELECT c FROM WorkflowExecutionCoordination c WHERE c.executionId = :workflowId")
     Optional<WorkflowExecutionCoordination> findByWorkflowIdForUpdate(@Param("workflowId") Long workflowId);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT c FROM WorkflowExecutionCoordination c WHERE c.executionId = :executionId")
+    Optional<WorkflowExecutionCoordination> findByExecutionIdForUpdate(@Param("executionId") Long executionId);
 
     @Modifying
     @Query("UPDATE WorkflowExecutionCoordination c SET c.updatedAt = :now, c.leaseExpiresAt = :expiresAt " +
-           "WHERE c.workflowId = :workflowId AND c.generation = :generation AND c.instanceId = :instanceId AND c.status = 'RUNNING'")
+           "WHERE c.executionId = :workflowId AND c.generation = :generation AND c.instanceId = :instanceId AND c.status = 'RUNNING'")
     int updateHeartbeat(
             @Param("workflowId") Long workflowId,
             @Param("generation") Long generation,
@@ -32,7 +36,7 @@ public interface WorkflowExecutionCoordinationRepository extends JpaRepository<W
 
     @Modifying
     @Query("UPDATE WorkflowExecutionCoordination c SET c.status = 'RUNNING', c.updatedAt = :now, c.leaseExpiresAt = :expiresAt " +
-           "WHERE c.workflowId = :workflowId AND c.generation = :generation AND c.instanceId = :instanceId")
+           "WHERE c.executionId = :workflowId AND c.generation = :generation AND c.instanceId = :instanceId")
     int markRunningFenced(
             @Param("workflowId") Long workflowId,
             @Param("generation") Long generation,
@@ -43,7 +47,7 @@ public interface WorkflowExecutionCoordinationRepository extends JpaRepository<W
 
     @Modifying
     @Query("UPDATE WorkflowExecutionCoordination c SET c.status = :status, c.updatedAt = :now, c.leaseExpiresAt = null " +
-           "WHERE c.workflowId = :workflowId AND c.generation = :generation AND c.instanceId = :instanceId " +
+           "WHERE c.executionId = :workflowId AND c.generation = :generation AND c.instanceId = :instanceId " +
            "AND c.status NOT IN ('CANCELLED', 'COMPLETED')")
     int markCompletedFenced(
             @Param("workflowId") Long workflowId,
@@ -55,7 +59,7 @@ public interface WorkflowExecutionCoordinationRepository extends JpaRepository<W
 
     @Modifying
     @Query("UPDATE WorkflowExecutionCoordination c SET c.status = 'PAUSED', c.lastCompletedExecutionOrder = :order, c.updatedAt = :now, c.leaseExpiresAt = null " +
-           "WHERE c.workflowId = :workflowId AND c.generation = :generation AND c.instanceId = :instanceId " +
+           "WHERE c.executionId = :workflowId AND c.generation = :generation AND c.instanceId = :instanceId " +
            "AND c.status NOT IN ('CANCELLED', 'COMPLETED', 'FAILED')")
     int markPausedFenced(
             @Param("workflowId") Long workflowId,

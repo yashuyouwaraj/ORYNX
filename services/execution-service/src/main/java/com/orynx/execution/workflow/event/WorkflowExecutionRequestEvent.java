@@ -48,4 +48,6 @@ public class WorkflowExecutionRequestEvent {
 
     private Integer versionNumber;
 
+    private java.util.Map<String, Object> input;
+
 }

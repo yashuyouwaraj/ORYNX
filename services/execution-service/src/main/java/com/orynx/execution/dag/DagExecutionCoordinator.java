@@ -154,14 +154,16 @@ public class DagExecutionCoordinator {
 
     public void executeDag(WorkflowExecutionRequestEvent event, Long generation, String instanceId) {
         Long workflowId = event.getWorkflowId();
+        Long coordKey = event.getExecutionId() != null ? event.getExecutionId() : workflowId;
         String workflowName = event.getWorkflowName();
         long effectiveGen = generation != null ? generation : 1L;
         long startMs = System.currentTimeMillis();
         String canonicalExecutionId = ExecutionKafkaTracePropagator.resolveCanonicalExecutionId(event, effectiveGen);
         List<TaskExecutionRequest> tasks = event.getTasks();
+        Map<String, Object> executionInput = event.getInput() != null ? event.getInput() : Collections.emptyMap();
 
         if (tasks == null || tasks.isEmpty()) {
-            completeWorkflowSuccess(workflowId, workflowName, effectiveGen, instanceId, startMs);
+            completeWorkflowSuccess(coordKey, workflowId, event.getExecutionId(), workflowName, effectiveGen, instanceId, startMs);
             return;
         }
 
@@ -173,12 +175,17 @@ public class DagExecutionCoordinator {
         Map<String, WorkflowTaskCheckpoint> existingCheckpoints = Collections.emptyMap();
         boolean preserveCheckpoints = (mode == ExecutionMode.RECOVERY || mode == ExecutionMode.RESUME);
         if (checkpointService != null) {
-            if (preserveCheckpoints) {
-                existingCheckpoints = checkpointService.loadCheckpointsByTaskKey(workflowId);
-            } else {
-                // INITIAL or RETRY: clear prior run checkpoints so user retries never silently
-                // skip tasks that orchestrator-service reset to PENDING.
-                checkpointService.resetCheckpointsForFreshRun(workflowId, effectiveGen);
+            TaskCheckpointService.setWorkflowIdContext(workflowId);
+            try {
+                if (preserveCheckpoints) {
+                    existingCheckpoints = checkpointService.loadCheckpointsByTaskKey(coordKey);
+                } else {
+                    // INITIAL or RETRY: clear prior run checkpoints so user retries never silently
+                    // skip tasks that orchestrator-service reset to PENDING.
+                    checkpointService.resetCheckpointsForFreshRun(coordKey, effectiveGen);
+                }
+            } finally {
+                TaskCheckpointService.clearWorkflowIdContext();
             }
         }
 
@@ -248,9 +255,9 @@ public class DagExecutionCoordinator {
         int initialRemaining = graph.nodes.size() - preSettledCount;
         if (initialRemaining <= 0) {
             if (recoveredFailure) {
-                completeWorkflowFailure(workflowId, workflowName, effectiveGen, instanceId, startMs);
+                completeWorkflowFailure(coordKey, workflowId, event.getExecutionId(), workflowName, effectiveGen, instanceId, startMs);
             } else {
-                completeWorkflowSuccess(workflowId, workflowName, effectiveGen, instanceId, startMs);
+                completeWorkflowSuccess(coordKey, workflowId, event.getExecutionId(), workflowName, effectiveGen, instanceId, startMs);
             }
             return;
         }
@@ -258,6 +265,7 @@ public class DagExecutionCoordinator {
         // 4. Initialize non-blocking frontier state
         int perWorkflowLimit = Math.max(1, properties != null ? properties.getMaxPerWorkflowConcurrency() : 4);
         DagRunState runState = new DagRunState(
+                coordKey,
                 workflowId,
                 workflowName,
                 event.getUserId(),
@@ -267,6 +275,7 @@ public class DagExecutionCoordinator {
                 canonicalExecutionId,
                 graph,
                 outputsByTaskKey,
+                executionInput,
                 initialRemaining,
                 perWorkflowLimit,
                 maxCompletedOrder,
@@ -302,35 +311,35 @@ public class DagExecutionCoordinator {
         }
 
         // 5. Finalize workflow outcome
-        if (runState.fenced.get() || isFenced(workflowId, effectiveGen, instanceId)) {
-            log.warn("Workflow {} (gen={}) fenced during DAG execution. Suppressing terminal events.",
-                    workflowId, effectiveGen);
+        if (runState.fenced.get() || isFenced(coordKey, effectiveGen, instanceId)) {
+            log.warn("Workflow {} (exec={}, gen={}) fenced during DAG execution. Suppressing terminal events.",
+                    workflowId, coordKey, effectiveGen);
             return;
         }
 
         if (runState.shuttingDown.get()) {
-            log.warn("Workflow {} (gen={}) aborted during graceful worker shutdown. Suppressing terminal events for lease-expiry recovery.",
-                    workflowId, effectiveGen);
+            log.warn("Workflow {} (exec={}, gen={}) aborted during graceful worker shutdown. Suppressing terminal events for lease-expiry recovery.",
+                    workflowId, coordKey, effectiveGen);
             return;
         }
 
-        if (runState.cancelled.get() || isCancelled(workflowId)) {
-            handleWorkflowCancelled(workflowId, effectiveGen, instanceId);
+        if (runState.cancelled.get() || isCancelled(coordKey)) {
+            handleWorkflowCancelled(coordKey, effectiveGen, instanceId);
             return;
         }
 
-        if (runState.paused.get() || isPaused(workflowId)) {
+        if (runState.paused.get() || isPaused(coordKey)) {
             Integer contiguousWatermark = computeContiguousCompletedOrder(runState);
-            handleWorkflowPaused(workflowId, workflowName, effectiveGen, instanceId, contiguousWatermark);
+            handleWorkflowPaused(coordKey, workflowName, effectiveGen, instanceId, contiguousWatermark);
             return;
         }
 
         if (runState.failed.get()) {
-            completeWorkflowFailure(workflowId, workflowName, effectiveGen, instanceId, startMs);
+            completeWorkflowFailure(coordKey, workflowId, event.getExecutionId(), workflowName, effectiveGen, instanceId, startMs);
             return;
         }
 
-        completeWorkflowSuccess(workflowId, workflowName, effectiveGen, instanceId, startMs);
+        completeWorkflowSuccess(coordKey, workflowId, event.getExecutionId(), workflowName, effectiveGen, instanceId, startMs);
     }
 
     private void drainReadyQueue(DagRunState state) {
@@ -428,16 +437,16 @@ public class DagExecutionCoordinator {
                 .startSpan();
 
         try (Scope ignored = taskSpan.makeCurrent()) {
-            if (isFenced(state.workflowId, state.generation, state.instanceId)) {
+            if (isFenced(state.coordKey, state.generation, state.instanceId)) {
                 state.fenced.set(true);
                 return;
             }
-            if (isCancelled(state.workflowId)) {
+            if (isCancelled(state.coordKey)) {
                 state.cancelled.set(true);
                 markNodeCancelled(state, node);
                 return;
             }
-            if (isPaused(state.workflowId)) {
+            if (isPaused(state.coordKey)) {
                 state.paused.set(true);
                 return;
             }
@@ -452,11 +461,11 @@ public class DagExecutionCoordinator {
                 return;
             }
 
-            // 2. Evaluate optional `when` condition against upstream outputs
+            // 2. Evaluate optional `when` condition against upstream outputs and execution input
             if (node.when != null && !node.when.isEmpty()) {
                 boolean shouldExecute;
                 try {
-                    shouldExecute = DagConditionEvaluator.evaluate(node.when, node.ancestorKeys, state.outputsByTaskKey);
+                    shouldExecute = DagConditionEvaluator.evaluate(node.when, node.ancestorKeys, state.outputsByTaskKey, state.executionInput);
                 } catch (DagConditionEvaluator.ConditionEvaluationException cex) {
                     taskSpan.setStatus(StatusCode.ERROR, cex.getMessage());
                     handleTaskFailure(state, node, 0, "Condition evaluation error: " + cex.getMessage(),
@@ -470,12 +479,12 @@ public class DagExecutionCoordinator {
                 }
             }
 
-            // 3. Resolve inter-task dataflow expressions for non-HTTP_CALL tasks
-            // (HTTP_CALL resolves dataflow + secrets in a single non-recursive pass inside HttpCallTaskHandler)
+            // 3. Resolve inter-task dataflow and runtime input expressions for non-HTTP_CALL tasks
+            // (HTTP_CALL resolves dataflow + input + secrets in a single non-recursive pass inside HttpCallTaskHandler)
             Map<String, Object> effectiveConfig = node.config;
             if (!"HTTP_CALL".equals(node.taskType)) {
                 try {
-                    effectiveConfig = DagDataflowResolver.resolveConfig(node.config, node.ancestorKeys, state.outputsByTaskKey);
+                    effectiveConfig = DagDataflowResolver.resolveConfig(node.config, node.ancestorKeys, state.outputsByTaskKey, state.executionInput);
                 } catch (DagDataflowResolver.DataflowResolutionException dre) {
                     taskSpan.setStatus(StatusCode.ERROR, dre.getMessage());
                     handleTaskFailure(state, node, 0, "Dataflow resolution error: " + dre.getMessage(),
@@ -494,22 +503,25 @@ public class DagExecutionCoordinator {
 
             TaskStartedEvent taskStartedEvent = TaskStartedEvent.builder()
                     .workflowId(state.workflowId)
+                    .executionId(state.runExecutionId)
                     .workflowName(state.workflowName)
                     .taskKey(node.taskKey)
                     .taskName(node.name)
                     .taskType(node.taskType)
                     .executionOrder(node.executionOrder)
                     .generation(state.generation)
-                    .eventId("wf:" + state.workflowId + ":gen:" + state.generation + ":task-started:" + node.taskKey)
+                    .eventId("wf:" + state.workflowId + ":exec:" + state.coordKey + ":gen:" + state.generation + ":task-started:" + node.taskKey)
                     .build();
 
             boolean enqueuedTaskStartedViaOutbox = false;
             // Durable RUNNING checkpoint (idempotent & generation-fenced)
             if (checkpointService != null) {
+                TaskCheckpointService.setWorkflowIdContext(state.workflowId);
+                try {
                 boolean shouldRun;
                 if (checkpointService.isOutboxConfigured()) {
                     shouldRun = checkpointService.markTaskRunning(
-                            state.workflowId,
+                            state.coordKey,
                             node.taskKey,
                             node.name,
                             node.taskType,
@@ -523,7 +535,7 @@ public class DagExecutionCoordinator {
                     enqueuedTaskStartedViaOutbox = shouldRun;
                 } else {
                     shouldRun = checkpointService.markTaskRunning(
-                            state.workflowId,
+                            state.coordKey,
                             node.taskKey,
                             node.name,
                             node.taskType,
@@ -537,7 +549,7 @@ public class DagExecutionCoordinator {
                 if (!shouldRun) {
                     // Distinguish already-COMPLETED vs already-SKIPPED vs already-FAILED in durable store
                     Optional<WorkflowTaskCheckpoint> existingCp =
-                            checkpointService.findCheckpoint(state.workflowId, node.taskKey);
+                            checkpointService.findCheckpoint(state.coordKey, node.taskKey);
                     if (existingCp.isPresent()) {
                         WorkflowTaskCheckpoint cp = existingCp.get();
                         if (cp.getStatus() == TaskCheckpointStatus.SKIPPED) {
@@ -565,6 +577,9 @@ public class DagExecutionCoordinator {
                     handleTaskSuccess(state, node, 1, Map.of(), System.currentTimeMillis() - taskStartMs);
                     return;
                 }
+                } finally {
+                    TaskCheckpointService.clearWorkflowIdContext();
+                }
             }
 
             if (!enqueuedTaskStartedViaOutbox) {
@@ -585,11 +600,11 @@ public class DagExecutionCoordinator {
                 if (node.terminal.get()) {
                     return;
                 }
-                if (isFenced(state.workflowId, state.generation, state.instanceId)) {
+                if (isFenced(state.coordKey, state.generation, state.instanceId)) {
                     state.fenced.set(true);
                     return;
                 }
-                if (isCancelled(state.workflowId)) {
+                if (isCancelled(state.coordKey)) {
                     state.cancelled.set(true);
                     markNodeCancelled(state, node);
                     return;
@@ -608,10 +623,11 @@ public class DagExecutionCoordinator {
                         .timeoutMs(node.timeoutMs)
                         .config(effectiveConfig)
                         .upstreamOutputs(upstreamOutputs)
+                        .executionInput(state.executionInput)
                         .ancestorKeys(node.ancestorKeys)
                         .cancellationCheck(() -> node.terminal.get()
-                                || isCancelled(state.workflowId)
-                                || isFenced(state.workflowId, state.generation, state.instanceId))
+                                || isCancelled(state.coordKey)
+                                || isFenced(state.coordKey, state.generation, state.instanceId))
                         .build();
 
                 boolean isFinalAttempt = (attempt == maxAttempts);
@@ -638,7 +654,7 @@ public class DagExecutionCoordinator {
                     break;
                 }
 
-                if (isCancelled(state.workflowId)) {
+                if (isCancelled(state.coordKey)) {
                     state.cancelled.set(true);
                     markNodeCancelled(state, node);
                     return;
@@ -673,7 +689,7 @@ public class DagExecutionCoordinator {
             taskSpan.setAttribute("orynx.task.attempts", attemptsUsed);
             taskSpan.setAttribute("orynx.task.success", finalResult.isSuccess());
 
-            if (isFenced(state.workflowId, state.generation, state.instanceId)) {
+            if (isFenced(state.coordKey, state.generation, state.instanceId)) {
                 state.fenced.set(true);
                 return;
             }
@@ -803,7 +819,7 @@ public class DagExecutionCoordinator {
             AtomicBoolean slotReleased
     ) {
         try {
-            if (state.fenced.get() || isFenced(state.workflowId, state.generation, state.instanceId)) {
+            if (state.fenced.get() || isFenced(state.coordKey, state.generation, state.instanceId)) {
                 state.fenced.set(true);
                 state.interruptActiveTasks();
                 log.warn("Suppressing timeout durable settlement for fenced workflow {} (gen={}) task {}",
@@ -868,6 +884,7 @@ public class DagExecutionCoordinator {
 
             TaskCompletedEvent completedEvent = TaskCompletedEvent.builder()
                     .workflowId(state.workflowId)
+                    .executionId(state.runExecutionId)
                     .workflowName(state.workflowName)
                     .taskKey(node.taskKey)
                     .taskName(node.name)
@@ -876,20 +893,20 @@ public class DagExecutionCoordinator {
                     .success(true)
                     .attempts(attempts)
                     .generation(state.generation)
-                    .eventId("wf:" + state.workflowId + ":gen:" + state.generation + ":task-completed:" + node.taskKey)
+                    .eventId("wf:" + state.workflowId + ":exec:" + state.coordKey + ":gen:" + state.generation + ":task-completed:" + node.taskKey)
                     .outputJson(outputJson)
                     .build();
 
             if (checkpointService != null && checkpointService.isOutboxConfigured()) {
                 checkpointService.markTaskTerminal(
-                        state.workflowId, node.taskKey, node.name, node.taskType, node.executionOrder,
+                        state.coordKey, node.taskKey, node.name, node.taskType, node.executionOrder,
                         node.dependsOnJson, TaskCheckpointStatus.COMPLETED, state.generation, state.instanceId,
                         attempts, outputJson, null, null, ExecutionOutboxSpec.forTaskCompleted(completedEvent)
                 );
             } else {
                 if (checkpointService != null) {
                     checkpointService.markTaskTerminal(
-                            state.workflowId, node.taskKey, node.name, node.taskType, node.executionOrder,
+                            state.coordKey, node.taskKey, node.name, node.taskType, node.executionOrder,
                             node.dependsOnJson, TaskCheckpointStatus.COMPLETED, state.generation, state.instanceId,
                             attempts, outputJson, null
                     );
@@ -930,6 +947,7 @@ public class DagExecutionCoordinator {
         try {
             TaskCompletedEvent failedEvent = TaskCompletedEvent.builder()
                     .workflowId(state.workflowId)
+                    .executionId(state.runExecutionId)
                     .workflowName(state.workflowName)
                     .taskKey(node.taskKey)
                     .taskName(node.name)
@@ -938,20 +956,20 @@ public class DagExecutionCoordinator {
                     .success(false)
                     .attempts(attempts)
                     .generation(state.generation)
-                    .eventId("wf:" + state.workflowId + ":gen:" + state.generation + ":task-completed:" + node.taskKey)
+                    .eventId("wf:" + state.workflowId + ":exec:" + state.coordKey + ":gen:" + state.generation + ":task-completed:" + node.taskKey)
                     .errorMessage(errorMessage)
                     .build();
 
             if (checkpointService != null && checkpointService.isOutboxConfigured()) {
                 checkpointService.markTaskTerminal(
-                        state.workflowId, node.taskKey, node.name, node.taskType, node.executionOrder,
+                        state.coordKey, node.taskKey, node.name, node.taskType, node.executionOrder,
                         node.dependsOnJson, TaskCheckpointStatus.FAILED, state.generation, state.instanceId,
                         attempts, null, errorMessage, null, ExecutionOutboxSpec.forTaskCompleted(failedEvent)
                 );
             } else {
                 if (checkpointService != null) {
                     checkpointService.markTaskTerminal(
-                            state.workflowId, node.taskKey, node.name, node.taskType, node.executionOrder,
+                            state.coordKey, node.taskKey, node.name, node.taskType, node.executionOrder,
                             node.dependsOnJson, TaskCheckpointStatus.FAILED, state.generation, state.instanceId,
                             attempts, null, errorMessage
                     );
@@ -1072,6 +1090,7 @@ public class DagExecutionCoordinator {
         try {
             TaskCompletedEvent branchSkipEvent = TaskCompletedEvent.builder()
                     .workflowId(state.workflowId)
+                    .executionId(state.runExecutionId)
                     .workflowName(state.workflowName)
                     .taskKey(node.taskKey)
                     .taskName(node.name)
@@ -1082,19 +1101,19 @@ public class DagExecutionCoordinator {
                     .skipReason(skipReason.name())
                     .attempts(0)
                     .generation(state.generation)
-                    .eventId("wf:" + state.workflowId + ":gen:" + state.generation + ":task-skipped:" + node.taskKey)
+                    .eventId("wf:" + state.workflowId + ":exec:" + state.coordKey + ":gen:" + state.generation + ":task-skipped:" + node.taskKey)
                     .errorMessage(message)
                     .build();
             if (checkpointService != null && checkpointService.isOutboxConfigured()) {
                 checkpointService.markTaskTerminal(
-                        state.workflowId, node.taskKey, node.name, node.taskType, node.executionOrder,
+                        state.coordKey, node.taskKey, node.name, node.taskType, node.executionOrder,
                         node.dependsOnJson, TaskCheckpointStatus.SKIPPED, state.generation, state.instanceId,
                         0, null, message, skipReason, ExecutionOutboxSpec.forTaskCompleted(branchSkipEvent)
                 );
             } else {
                 if (checkpointService != null) {
                     checkpointService.markTaskTerminal(
-                            state.workflowId, node.taskKey, node.name, node.taskType, node.executionOrder,
+                            state.coordKey, node.taskKey, node.name, node.taskType, node.executionOrder,
                             node.dependsOnJson, TaskCheckpointStatus.SKIPPED, state.generation, state.instanceId,
                             0, null, message, skipReason
                     );
@@ -1127,6 +1146,7 @@ public class DagExecutionCoordinator {
         try {
             TaskCompletedEvent cancelledEvent = TaskCompletedEvent.builder()
                     .workflowId(state.workflowId)
+                    .executionId(state.runExecutionId)
                     .workflowName(state.workflowName)
                     .taskKey(node.taskKey)
                     .taskName(node.name)
@@ -1136,19 +1156,19 @@ public class DagExecutionCoordinator {
                     .cancelled(true)
                     .attempts(0)
                     .generation(state.generation)
-                    .eventId("wf:" + state.workflowId + ":gen:" + state.generation + ":task-cancelled:" + node.taskKey)
+                    .eventId("wf:" + state.workflowId + ":exec:" + state.coordKey + ":gen:" + state.generation + ":task-cancelled:" + node.taskKey)
                     .errorMessage("Workflow cancelled")
                     .build();
             if (checkpointService != null && checkpointService.isOutboxConfigured()) {
                 checkpointService.markTaskTerminal(
-                        state.workflowId, node.taskKey, node.name, node.taskType, node.executionOrder,
+                        state.coordKey, node.taskKey, node.name, node.taskType, node.executionOrder,
                         node.dependsOnJson, TaskCheckpointStatus.CANCELLED, state.generation, state.instanceId,
                         0, null, "Workflow cancelled", null, ExecutionOutboxSpec.forTaskCompleted(cancelledEvent)
                 );
             } else {
                 if (checkpointService != null) {
                     checkpointService.markTaskTerminal(
-                            state.workflowId, node.taskKey, node.name, node.taskType, node.executionOrder,
+                            state.coordKey, node.taskKey, node.name, node.taskType, node.executionOrder,
                             node.dependsOnJson, TaskCheckpointStatus.CANCELLED, state.generation, state.instanceId,
                             0, null, "Workflow cancelled"
                     );
@@ -1164,12 +1184,12 @@ public class DagExecutionCoordinator {
     }
 
     private boolean shouldStopScheduling(DagRunState state) {
-        if (state.fenced.get() || isFenced(state.workflowId, state.generation, state.instanceId)) {
+        if (state.fenced.get() || isFenced(state.coordKey, state.generation, state.instanceId)) {
             state.fenced.set(true);
             state.interruptActiveTasks();
             return true;
         }
-        if (state.cancelled.get() || isCancelled(state.workflowId)) {
+        if (state.cancelled.get() || isCancelled(state.coordKey)) {
             state.cancelled.set(true);
             state.interruptActiveTasks();
             return true;
@@ -1177,7 +1197,7 @@ public class DagExecutionCoordinator {
         if (state.shuttingDown.get()) {
             return true;
         }
-        if (state.paused.get() || isPaused(state.workflowId)) {
+        if (state.paused.get() || isPaused(state.coordKey)) {
             state.paused.set(true);
             return true;
         }
@@ -1194,27 +1214,28 @@ public class DagExecutionCoordinator {
         }
     }
 
-    private void completeWorkflowSuccess(Long workflowId, String workflowName, long generation, String instanceId, long startMs) {
+    private void completeWorkflowSuccess(Long coordKey, Long workflowId, Long runExecutionId, String workflowName, long generation, String instanceId, long startMs) {
         WorkflowCompletedEvent completedEvent = WorkflowCompletedEvent.builder()
                 .workflowId(workflowId)
+                .executionId(runExecutionId)
                 .workflowName(workflowName)
                 .success(true)
                 .generation(generation)
-                .eventId("wf:" + workflowId + ":gen:" + generation + ":workflow-completed")
+                .eventId("wf:" + workflowId + ":exec:" + coordKey + ":gen:" + generation + ":workflow-completed")
                 .build();
         if (coordinationService != null && coordinationService.isOutboxConfigured()) {
             ExecutionOutboxSpec spec = ExecutionOutboxSpec.forWorkflowCompleted(completedEvent);
             if (instanceId != null) {
-                coordinationService.markCompleted(workflowId, generation, instanceId, true, spec);
+                coordinationService.markCompleted(coordKey, generation, instanceId, true, spec);
             } else {
-                coordinationService.markCompleted(workflowId, true, spec);
+                coordinationService.markCompleted(coordKey, true, spec);
             }
         } else {
             if (coordinationService != null) {
                 if (instanceId != null) {
-                    coordinationService.markCompleted(workflowId, generation, instanceId, true);
+                    coordinationService.markCompleted(coordKey, generation, instanceId, true);
                 } else {
-                    coordinationService.markCompleted(workflowId, true);
+                    coordinationService.markCompleted(coordKey, true);
                 }
             }
             executionEventProducer.publishWorkflowCompleted(completedEvent);
@@ -1224,20 +1245,21 @@ public class DagExecutionCoordinator {
         }
     }
 
-    private void completeWorkflowFailure(Long workflowId, String workflowName, long generation, String instanceId, long startMs) {
+    private void completeWorkflowFailure(Long coordKey, Long workflowId, Long runExecutionId, String workflowName, long generation, String instanceId, long startMs) {
         WorkflowCompletedEvent completedEvent = WorkflowCompletedEvent.builder()
                 .workflowId(workflowId)
+                .executionId(runExecutionId)
                 .workflowName(workflowName)
                 .success(false)
                 .generation(generation)
-                .eventId("wf:" + workflowId + ":gen:" + generation + ":workflow-completed")
+                .eventId("wf:" + workflowId + ":exec:" + coordKey + ":gen:" + generation + ":workflow-completed")
                 .build();
         if (coordinationService != null && coordinationService.isOutboxConfigured()) {
             ExecutionOutboxSpec spec = ExecutionOutboxSpec.forWorkflowCompleted(completedEvent);
             if (instanceId != null) {
-                coordinationService.markCompleted(workflowId, generation, instanceId, false, spec);
+                coordinationService.markCompleted(coordKey, generation, instanceId, false, spec);
             } else {
-                coordinationService.markCompleted(workflowId, false, spec);
+                coordinationService.markCompleted(coordKey, false, spec);
             }
         } else {
             if (coordinationService != null) {
@@ -1334,18 +1356,18 @@ public class DagExecutionCoordinator {
                 Thread.sleep(slice);
             } catch (InterruptedException ie) {
                 Thread.currentThread().interrupt();
-                if (isFenced(state.workflowId, state.generation, state.instanceId)) {
+                if (isFenced(state.coordKey, state.generation, state.instanceId)) {
                     state.fenced.set(true);
                     if (executionMetrics != null) {
                         executionMetrics.recordDagTaskRetryOutcome(node.taskType, "FENCED_DURING_BACKOFF");
                     }
-                } else if (isCancelled(state.workflowId)) {
+                } else if (isCancelled(state.coordKey)) {
                     state.cancelled.set(true);
                     markNodeCancelled(state, node);
                     if (executionMetrics != null) {
                         executionMetrics.recordDagTaskRetryOutcome(node.taskType, "CANCELLED_DURING_BACKOFF");
                     }
-                } else if (isPaused(state.workflowId)) {
+                } else if (isPaused(state.coordKey)) {
                     state.paused.set(true);
                     if (executionMetrics != null) {
                         executionMetrics.recordDagTaskRetryOutcome(node.taskType, "PAUSED_DURING_BACKOFF");
@@ -1365,14 +1387,14 @@ public class DagExecutionCoordinator {
         if (node.terminal.get()) {
             return true;
         }
-        if (isFenced(state.workflowId, state.generation, state.instanceId)) {
+        if (isFenced(state.coordKey, state.generation, state.instanceId)) {
             state.fenced.set(true);
             if (executionMetrics != null) {
                 executionMetrics.recordDagTaskRetryOutcome(node.taskType, "FENCED_DURING_BACKOFF");
             }
             return true;
         }
-        if (isCancelled(state.workflowId)) {
+        if (isCancelled(state.coordKey)) {
             state.cancelled.set(true);
             markNodeCancelled(state, node);
             if (executionMetrics != null) {
@@ -1380,7 +1402,7 @@ public class DagExecutionCoordinator {
             }
             return true;
         }
-        if (isPaused(state.workflowId)) {
+        if (isPaused(state.coordKey)) {
             state.paused.set(true);
             if (executionMetrics != null) {
                 executionMetrics.recordDagTaskRetryOutcome(node.taskType, "PAUSED_DURING_BACKOFF");
@@ -1632,6 +1654,7 @@ public class DagExecutionCoordinator {
     }
 
     private static final class DagRunState {
+        final Long coordKey;
         final Long workflowId;
         final String workflowName;
         final Long userId;
@@ -1641,6 +1664,7 @@ public class DagExecutionCoordinator {
         final String canonicalExecutionId;
         final DagGraph graph;
         final Map<String, Map<String, Object>> outputsByTaskKey;
+        final Map<String, Object> executionInput;
         final AtomicInteger remainingNodes;
         final int maxPerWorkflowConcurrency;
         final AtomicInteger maxCompletedOrder;
@@ -1657,10 +1681,11 @@ public class DagExecutionCoordinator {
         final AtomicBoolean fenced = new AtomicBoolean(false);
         final AtomicBoolean shuttingDown = new AtomicBoolean(false);
 
-        DagRunState(Long workflowId, String workflowName, Long userId, Long runExecutionId, long generation, String instanceId,
+        DagRunState(Long coordKey, Long workflowId, String workflowName, Long userId, Long runExecutionId, long generation, String instanceId,
                     String canonicalExecutionId, DagGraph graph, Map<String, Map<String, Object>> outputsByTaskKey,
-                    int initialRemaining, int maxPerWorkflowConcurrency, AtomicInteger maxCompletedOrder,
+                    Map<String, Object> executionInput, int initialRemaining, int maxPerWorkflowConcurrency, AtomicInteger maxCompletedOrder,
                     Context parentOtelContext, Map<String, String> callerMdc) {
+            this.coordKey = coordKey;
             this.workflowId = workflowId;
             this.workflowName = workflowName;
             this.userId = userId;
@@ -1670,6 +1695,7 @@ public class DagExecutionCoordinator {
             this.canonicalExecutionId = canonicalExecutionId;
             this.graph = graph;
             this.outputsByTaskKey = outputsByTaskKey;
+            this.executionInput = executionInput != null ? executionInput : Collections.emptyMap();
             this.remainingNodes = new AtomicInteger(initialRemaining);
             this.maxPerWorkflowConcurrency = maxPerWorkflowConcurrency;
             this.maxCompletedOrder = maxCompletedOrder;

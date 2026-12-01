@@ -17,4 +17,6 @@ public class WorkflowExecutionResponse {
     private Long executionGeneration;
     private Long versionId;
     private Integer versionNumber;
+    private String inputJson;
+    private String outputJson;
 }

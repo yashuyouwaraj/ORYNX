@@ -122,57 +122,49 @@ public class ExecutionRequestConsumer {
         }
 
         String payloadJson = null;
+        String inputJson = null;
         try {
             payloadJson = objectMapper.writeValueAsString(event);
+            if (event.getInput() != null && !event.getInput().isEmpty()) {
+                inputJson = objectMapper.writeValueAsString(event.getInput());
+            }
         } catch (Exception e) {
             log.warn("Could not serialize execution payload for recovery: {}", e.getMessage());
         }
 
-        // Distributed duplicate execution & lease acquisition check
+        // Distributed duplicate execution & lease acquisition check (keyed by executionId when present)
+        Long coordExecutionId = event.getExecutionId() != null ? event.getExecutionId() : workflowId;
         ExecutionLeaseAcquisitionResult leaseResult;
         if (event.getGeneration() != null) {
-            boolean hasVersionOrNewExec = event.getVersionId() != null
-                    || event.getVersionNumber() != null
-                    || "NEW_EXECUTION".equals(event.getExecutionMode());
-            leaseResult = hasVersionOrNewExec
-                    ? coordinationService.tryAcquireLease(
-                            workflowId,
-                            workflowName,
-                            dispatcher.getInstanceId(),
-                            properties.getLeaseDurationSeconds(),
-                            payloadJson,
-                            isResume,
-                            event.getGeneration(),
-                            event.getVersionId(),
-                            event.getVersionNumber(),
-                            "NEW_EXECUTION".equals(event.getExecutionMode())
-                    )
-                    : coordinationService.tryAcquireLease(
-                            workflowId,
-                            workflowName,
-                            dispatcher.getInstanceId(),
-                            properties.getLeaseDurationSeconds(),
-                            payloadJson,
-                            isResume,
-                            event.getGeneration()
-                    );
+            leaseResult = coordinationService.tryAcquireLease(
+                    coordExecutionId,
+                    workflowId,
+                    workflowName,
+                    dispatcher.getInstanceId(),
+                    properties.getLeaseDurationSeconds(),
+                    payloadJson,
+                    inputJson,
+                    isResume,
+                    event.getGeneration(),
+                    event.getVersionId(),
+                    event.getVersionNumber(),
+                    "NEW_EXECUTION".equals(event.getExecutionMode())
+            );
         } else {
-            leaseResult = isResume
-                    ? coordinationService.tryAcquireLease(
-                            workflowId,
-                            workflowName,
-                            dispatcher.getInstanceId(),
-                            properties.getLeaseDurationSeconds(),
-                            payloadJson,
-                            true
-                    )
-                    : coordinationService.tryAcquireLease(
-                            workflowId,
-                            workflowName,
-                            dispatcher.getInstanceId(),
-                            properties.getLeaseDurationSeconds(),
-                            payloadJson
-                    );
+            leaseResult = coordinationService.tryAcquireLease(
+                    coordExecutionId,
+                    workflowId,
+                    workflowName,
+                    dispatcher.getInstanceId(),
+                    properties.getLeaseDurationSeconds(),
+                    payloadJson,
+                    inputJson,
+                    isResume,
+                    null,
+                    null,
+                    null,
+                    false
+            );
         }
 
         if (!leaseResult.isAcquired()) {

@@ -518,14 +518,54 @@ export const startWorkflowExecution = async (
   workflowId: number,
   versionNumber?: number,
   token?: string,
+  input?: Record<string, unknown>,
 ): Promise<WorkflowExecution> => {
+  const payload: {
+    versionNumber?: number;
+    input?: Record<string, unknown>;
+  } = {};
+  if (versionNumber !== undefined) {
+    payload.versionNumber = versionNumber;
+  }
+  if (input !== undefined && Object.keys(input).length > 0) {
+    payload.input = input;
+  }
   return mutateWithCorrelation<WorkflowExecution>(
     `${API_BASE_URL}/api/v1/workflows/${workflowId}/executions`,
     "POST",
     token,
-    versionNumber !== undefined ? { versionNumber } : {},
+    payload,
     "Failed to start workflow execution",
   );
+};
+
+export const getWorkflowExecutionById = async (
+  workflowId: number,
+  executionId: number,
+  token?: string,
+): Promise<WorkflowExecution> => {
+  const response = await fetchWithCorrelation(
+    `${API_BASE_URL}/api/v1/workflows/${workflowId}/executions/${executionId}`,
+    token,
+    "Failed to fetch workflow execution",
+  );
+  return response.json();
+};
+
+export const getWorkflowExecutionTasks = async (
+  workflowId: number,
+  executionId: number,
+  token?: string,
+): Promise<WorkflowTaskNode[]> => {
+  const response = await fetchWithCorrelation(
+    `${API_BASE_URL}/api/v1/workflows/${workflowId}/executions/${executionId}/tasks`,
+    token,
+    "Failed to fetch execution tasks",
+  );
+  const data = (await response.json()) as
+    | WorkflowTaskNode[]
+    | PageEnvelope<WorkflowTaskNode>;
+  return unwrapPageEnvelope(data, 0, 200).content;
 };
 
 export const verifyUserProfile = async (
