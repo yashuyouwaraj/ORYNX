@@ -20,6 +20,11 @@ export const DAG_BOUNDS = {
 
 const VALID_KEY_REGEX = /^[A-Za-z0-9._-]{1,64}$/;
 const SECRET_SYNTAX_REGEX = /\{\{\s*secret:/i;
+const SECRET_REF_REGEX = /^\{\{secret:([A-Za-z0-9._-]{1,64})\}\}$/;
+const DATAFLOW_EXPR_REGEX =
+  /^\{\{tasks\.([A-Za-z0-9._-]{1,64})\.output((?:\.[A-Za-z0-9_-]{1,64}|\[(?:0|[1-9][0-9]{0,3})\])+)\}\}$/;
+const PATH_TOKEN_REGEX = /\.([A-Za-z0-9_-]{1,64})|\[(0|[1-9][0-9]{0,3})\]/g;
+const ALLOWED_JOIN_POLICIES = new Set(["ALL_SUCCESS", "ANY_SUCCESS"]);
 const ALLOWED_TYPES = new Set([
   "HTTP_CALL",
   "TRANSFORM",
@@ -172,6 +177,16 @@ export function validateDesignerDraft(draft: DesignerDraft): ValidationReport {
         severity: "error",
         code: "UNSUPPORTED_TASK_TYPE",
         message: `Unsupported task type '${node.taskType}'.`,
+        nodeId: node.id,
+      });
+    }
+
+    if (!ALLOWED_JOIN_POLICIES.has(node.joinPolicy)) {
+      issues.push({
+        id: `node-join-policy-${node.id}`,
+        severity: "error",
+        code: "UNSUPPORTED_JOIN_POLICY",
+        message: `Task '${node.taskKey}' has unsupported joinPolicy '${node.joinPolicy}'.`,
         nodeId: node.id,
       });
     }
@@ -483,6 +498,88 @@ export function validateDesignerDraft(draft: DesignerDraft): ValidationReport {
       code: "CYCLE_DETECTED",
       message: "Cycle detected in workflow graph. Workflows must be acyclic (DAG).",
     });
+  } else {
+    // Compute transitive ancestors per taskKey and validate dataflow & secret expressions
+    const ancestorsById = new Map<string, Set<string>>();
+    for (const node of draft.nodes) {
+      ancestorsById.set(node.id, new Set<string>());
+    }
+    const topoIn = new Map<string, number>();
+    for (const node of draft.nodes) {
+      topoIn.set(node.id, 0);
+    }
+    for (const pair of seenEdges) {
+      const targetId = pair.split("->")[1]!;
+      topoIn.set(targetId, (topoIn.get(targetId) ?? 0) + 1);
+    }
+    const ancQueue: string[] = [];
+    for (const node of draft.nodes) {
+      if ((topoIn.get(node.id) ?? 0) === 0) ancQueue.push(node.id);
+    }
+    while (ancQueue.length > 0) {
+      const curId = ancQueue.shift()!;
+      const curKey = nodeById.get(curId)?.taskKey.trim();
+      const curAnc = ancestorsById.get(curId) ?? new Set<string>();
+      for (const nextId of adj.get(curId) ?? []) {
+        const nextAnc = ancestorsById.get(nextId)!;
+        if (curKey) nextAnc.add(curKey);
+        for (const a of curAnc) nextAnc.add(a);
+        const rem = (topoIn.get(nextId) ?? 0) - 1;
+        topoIn.set(nextId, rem);
+        if (rem === 0) ancQueue.push(nextId);
+      }
+    }
+
+    for (const node of draft.nodes) {
+      const taskKey = node.taskKey.trim();
+      const allowedAncestors = ancestorsById.get(node.id) ?? new Set<string>();
+      const valuesToScan: unknown[] = [];
+
+      if (node.taskType === "HTTP_CALL") {
+        if (node.config.url) {
+          if (SECRET_SYNTAX_REGEX.test(node.config.url)) {
+            issues.push({
+              id: `node-url-secret-${node.id}`,
+              severity: "error",
+              code: "SECRET_FORBIDDEN_IN_URL",
+              message: `HTTP_CALL '${taskKey}' URL must not reference {{secret:...}}; place secrets in headers or body.`,
+              nodeId: node.id,
+            });
+          }
+          valuesToScan.push(node.config.url);
+        }
+        const headersParsed = tryParseJsonObject(node.config.headersJson);
+        if (headersParsed.ok && headersParsed.value) {
+          valuesToScan.push(headersParsed.value);
+        }
+        if (node.config.bodyText) {
+          valuesToScan.push(node.config.bodyText);
+        }
+      } else {
+        const cfgParsed = tryParseJsonObject(node.config.rawConfigJson);
+        if (cfgParsed.ok && cfgParsed.value) {
+          valuesToScan.push(cfgParsed.value);
+        }
+      }
+
+      const whenParsed = tryParseJsonObject(node.whenJson);
+      if (whenParsed.ok && whenParsed.value) {
+        valuesToScan.push(whenParsed.value);
+      }
+
+      const exprCount = { value: 0 };
+      for (const val of valuesToScan) {
+        validateExpressionsInValue(
+          node.id,
+          taskKey,
+          val,
+          allowedAncestors,
+          node.taskType === "HTTP_CALL",
+          exprCount,
+          issues,
+        );
+      }
+    }
   }
 
   if (maxDepth > DAG_BOUNDS.MAX_DEPTH) {
@@ -534,4 +631,185 @@ function finalizeReport(
     maxDepth,
     issues,
   };
+}
+
+function validateExpressionsInValue(
+  nodeId: string,
+  taskKey: string,
+  value: unknown,
+  allowedAncestors: Set<string>,
+  allowSecrets: boolean,
+  exprCount: { value: number },
+  issues: ValidationIssue[],
+): void {
+  if (typeof value === "string") {
+    validateExpressionsInString(
+      nodeId,
+      taskKey,
+      value,
+      allowedAncestors,
+      allowSecrets,
+      exprCount,
+      issues,
+    );
+  } else if (Array.isArray(value)) {
+    for (const item of value) {
+      validateExpressionsInValue(
+        nodeId,
+        taskKey,
+        item,
+        allowedAncestors,
+        allowSecrets,
+        exprCount,
+        issues,
+      );
+    }
+  } else if (value !== null && typeof value === "object") {
+    for (const v of Object.values(value)) {
+      validateExpressionsInValue(
+        nodeId,
+        taskKey,
+        v,
+        allowedAncestors,
+        allowSecrets,
+        exprCount,
+        issues,
+      );
+    }
+  }
+}
+
+function validateExpressionsInString(
+  nodeId: string,
+  taskKey: string,
+  text: string,
+  allowedAncestors: Set<string>,
+  allowSecrets: boolean,
+  exprCount: { value: number },
+  issues: ValidationIssue[],
+): void {
+  if (!text.includes("{{")) return;
+  let idx = 0;
+  while (idx < text.length) {
+    const open = text.indexOf("{{", idx);
+    if (open < 0) return;
+    if (open > 0 && text.charAt(open - 1) === "\\") {
+      idx = open + 2;
+      continue;
+    }
+    const close = text.indexOf("}}", open + 2);
+    if (close < 0) {
+      if (text.startsWith("{{tasks", open)) {
+        issues.push({
+          id: `node-expr-unclosed-${nodeId}-${open}`,
+          severity: "error",
+          code: "UNCLOSED_DATAFLOW_EXPRESSION",
+          message: `Task '${taskKey}' contains an unclosed dataflow expression.`,
+          nodeId,
+        });
+      } else if (text.startsWith("{{secret:", open)) {
+        issues.push({
+          id: `node-secret-unclosed-${nodeId}-${open}`,
+          severity: "error",
+          code: "UNCLOSED_SECRET_PLACEHOLDER",
+          message: `Task '${taskKey}' contains an unclosed secret placeholder.`,
+          nodeId,
+        });
+      }
+      idx = open + 2;
+      continue;
+    }
+
+    const token = text.slice(open, close + 2);
+    if (token.startsWith("{{secret:")) {
+      if (allowSecrets && !SECRET_REF_REGEX.test(token)) {
+        issues.push({
+          id: `node-secret-malformed-${nodeId}-${open}`,
+          severity: "error",
+          code: "MALFORMED_SECRET_PLACEHOLDER",
+          message: `Task '${taskKey}' contains a malformed secret placeholder.`,
+          nodeId,
+        });
+      }
+      idx = close + 2;
+      continue;
+    }
+
+    if (token.startsWith("{{tasks")) {
+      exprCount.value++;
+      if (exprCount.value > 64) {
+        issues.push({
+          id: `node-expr-count-${nodeId}`,
+          severity: "error",
+          code: "DATAFLOW_EXPRESSION_LIMIT",
+          message: `Task '${taskKey}' exceeds maximum dataflow expression limit of 64.`,
+          nodeId,
+        });
+      } else if (token.length > 256) {
+        issues.push({
+          id: `node-expr-len-${nodeId}-${open}`,
+          severity: "error",
+          code: "DATAFLOW_EXPRESSION_TOO_LONG",
+          message: `Task '${taskKey}' dataflow expression exceeds maximum length of 256.`,
+          nodeId,
+        });
+      } else {
+        const match = DATAFLOW_EXPR_REGEX.exec(token);
+        if (!match) {
+          issues.push({
+            id: `node-expr-malformed-${nodeId}-${open}`,
+            severity: "error",
+            code: "MALFORMED_DATAFLOW_EXPRESSION",
+            message: `Task '${taskKey}' has malformed dataflow expression '${token}'. Expected {{tasks.<key>.output.<field>}}.`,
+            nodeId,
+          });
+        } else {
+          const refKey = match[1]!;
+          const pathPart = match[2]!;
+          if (refKey === taskKey) {
+            issues.push({
+              id: `node-expr-self-${nodeId}-${open}`,
+              severity: "error",
+              code: "SELF_DATAFLOW_REFERENCE",
+              message: `Task '${taskKey}' cannot reference its own output in dataflow expression.`,
+              nodeId,
+            });
+          } else if (!allowedAncestors.has(refKey)) {
+            issues.push({
+              id: `node-expr-anc-${nodeId}-${open}`,
+              severity: "error",
+              code: "NON_ANCESTOR_DATAFLOW_REFERENCE",
+              message: `Task '${taskKey}' references non-ancestor task '${refKey}' in dataflow expression.`,
+              nodeId,
+            });
+          }
+          PATH_TOKEN_REGEX.lastIndex = 0;
+          let segments = 0;
+          while (PATH_TOKEN_REGEX.exec(pathPart) !== null) {
+            segments++;
+            if (segments > 8) {
+              issues.push({
+                id: `node-expr-depth-${nodeId}-${open}`,
+                severity: "error",
+                code: "DATAFLOW_PATH_TOO_DEEP",
+                message: `Task '${taskKey}' dataflow path exceeds maximum depth of 8.`,
+                nodeId,
+              });
+              break;
+            }
+          }
+        }
+      }
+    } else {
+      issues.push({
+        id: `node-expr-unsupported-${nodeId}-${open}`,
+        severity: "error",
+        code: "UNSUPPORTED_EXPRESSION_SYNTAX",
+        message: `Task '${taskKey}' contains unsupported expression syntax '${token}'.`,
+        nodeId,
+      });
+    }
+
+    idx = close + 2;
+  }
 }

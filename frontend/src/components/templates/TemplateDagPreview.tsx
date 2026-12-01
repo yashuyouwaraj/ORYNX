@@ -79,6 +79,17 @@ function TemplateDagPreviewCanvas({ draft }: TemplateDagPreviewProps) {
     [draft.edges],
   );
 
+  if (draft.nodes.length === 0) {
+    return (
+      <div
+        className="flex h-[240px] w-full items-center justify-center rounded-md border border-[#30363D] bg-[#111418] text-xs text-[#737D88]"
+        aria-label="Read-only template DAG preview"
+      >
+        No tasks defined in this template.
+      </div>
+    );
+  }
+
   return (
     <div
       className="h-[240px] w-full overflow-hidden rounded-md border border-[#30363D] bg-[#111418]"
@@ -92,6 +103,11 @@ function TemplateDagPreviewCanvas({ draft }: TemplateDagPreviewProps) {
         nodesDraggable={false}
         nodesConnectable={false}
         elementsSelectable={false}
+        nodesFocusable={false}
+        edgesFocusable={false}
+        deleteKeyCode={null}
+        selectionKeyCode={null}
+        multiSelectionKeyCode={null}
         panOnDrag={false}
         zoomOnScroll={false}
         zoomOnPinch={false}
