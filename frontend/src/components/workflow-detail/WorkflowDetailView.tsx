@@ -19,6 +19,7 @@ import {
   RefreshCw,
   RotateCcw,
   Square,
+  X,
 } from "lucide-react";
 
 import AppShell from "@/components/shell/AppShell";
@@ -26,6 +27,7 @@ import WorkflowTimeline from "@/components/WorkflowTimeline";
 import ExecutionGraphView from "@/components/workflow-detail/ExecutionGraphView";
 import ExecutionHistoryPanel from "@/components/workflow-detail/ExecutionHistoryPanel";
 import LogsAndErrorsPanel from "@/components/workflow-detail/LogsAndErrorsPanel";
+import OperationalControlBar from "@/components/workflow-detail/OperationalControlBar";
 import TaskDetailInspector from "@/components/workflow-detail/TaskDetailInspector";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { StatStrip, StatTile } from "@/components/ui/StatTile";
@@ -56,6 +58,12 @@ import {
   formatDurationMs,
   parseWorkflowIdParam,
 } from "@/utils/workflowDetailHelpers";
+import {
+  buildFailedTaskDiagnostics,
+  computeExecutionOperationalSummary,
+  getActionConfirmationSpec,
+  getOperationalLifecycleActions,
+} from "@/utils/operationalControlHelpers";
 
 type DetailTab = "graph" | "executions" | "timeline" | "logs";
 
@@ -103,10 +111,12 @@ export default function WorkflowDetailView({
   const [activeTab, setActiveTab] = useState<DetailTab>("graph");
   const [selectedTaskId, setSelectedTaskId] = useState<number | null>(null);
   const [inspectorDrawerOpen, setInspectorDrawerOpen] = useState(false);
-  const [cancelConfirmOpen, setCancelConfirmOpen] = useState(false);
+  const [pendingConfirmAction, setPendingConfirmAction] =
+    useState<WorkflowLifecycleAction | null>(null);
   const [actionInFlight, setActionInFlight] =
     useState<WorkflowLifecycleAction | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [actionSuccess, setActionSuccess] = useState<string | null>(null);
 
   const fetchGenerationRef = useRef(0);
   const execPageRef = useRef(0);
@@ -183,7 +193,11 @@ export default function WorkflowDetailView({
     }
 
     if (timelineRes.status === "fulfilled") {
-      setTimelineEvents(timelineRes.value.content);
+      setTimelineEvents(
+        Array.isArray(timelineRes.value?.content)
+          ? timelineRes.value.content
+          : [],
+      );
     }
 
     setWorkflowLoading(false);
@@ -259,7 +273,7 @@ export default function WorkflowDetailView({
   }, [workflowId, setWsStatus]);
 
   const handleLifecycleAction = async (action: WorkflowLifecycleAction) => {
-    if (workflowId === null || actionInFlight) return;
+    if (workflowId === null || actionInFlight || !workflow) return;
     const token = getStoredToken();
     if (!token) {
       setActionError("Authentication required to control workflow lifecycle.");
@@ -267,9 +281,13 @@ export default function WorkflowDetailView({
     }
     setActionInFlight(action);
     setActionError(null);
+    setActionSuccess(null);
     try {
       const updated = await triggerWorkflowAction(workflowId, action, token);
       setWorkflow(updated);
+      setActionSuccess(
+        `Action '${action}' succeeded. Workflow #${updated.id} is now ${updated.status}.`,
+      );
       void loadAll();
     } catch (err) {
       setActionError(
@@ -331,7 +349,17 @@ export default function WorkflowDetailView({
     ),
   );
 
-  const statusUpper = (workflow?.status ?? "").toUpperCase();
+  const lifecycleActions = getOperationalLifecycleActions(workflow?.status);
+  const operationalSummary = computeExecutionOperationalSummary(
+    workflow,
+    tasks,
+    executions,
+    selectedExecutionId,
+  );
+  const failedDiagnostics = buildFailedTaskDiagnostics(tasks);
+  const confirmSpec = pendingConfirmAction
+    ? getActionConfirmationSpec(pendingConfirmAction, workflow?.name, workflowId)
+    : null;
 
   return (
     <AppShell>
@@ -346,84 +374,71 @@ export default function WorkflowDetailView({
           }
           breadcrumbs={[
             { label: "Workspace", href: "/" },
+            { label: "Workflows", href: "/workflows" },
             { label: `Workflow #${workflowId}` },
           ]}
           actions={
             <div className="flex flex-wrap items-center gap-2">
               {workflow && <StatusBadge status={workflow.status} size="md" />}
 
-              {statusUpper === "CREATED" && (
+              {lifecycleActions.immediate.map((action) => (
                 <Button
-                  variant="contained"
+                  key={action}
+                  variant={
+                    action === "start" || action === "resume"
+                      ? "contained"
+                      : "outlined"
+                  }
                   size="small"
                   disabled={actionInFlight !== null}
-                  onClick={() => void handleLifecycleAction("start")}
-                  startIcon={<Play className="h-3.5 w-3.5" />}
+                  onClick={() => {
+                    const spec = getActionConfirmationSpec(
+                      action,
+                      workflow?.name,
+                      workflowId,
+                    );
+                    if (spec.requiresConfirm) {
+                      setPendingConfirmAction(action);
+                    } else {
+                      void handleLifecycleAction(action);
+                    }
+                  }}
+                  startIcon={
+                    action === "pause" ? (
+                      <Pause className="h-3.5 w-3.5" />
+                    ) : action === "retry" ? (
+                      <RotateCcw className="h-3.5 w-3.5" />
+                    ) : (
+                      <Play className="h-3.5 w-3.5" />
+                    )
+                  }
                 >
-                  Start
+                  {actionInFlight === action
+                    ? `${action.charAt(0).toUpperCase() + action.slice(1)}...`
+                    : action.charAt(0).toUpperCase() + action.slice(1)}
                 </Button>
-              )}
-              {statusUpper === "RUNNING" && (
-                <>
-                  <Button
-                    variant="outlined"
-                    size="small"
-                    disabled={actionInFlight !== null}
-                    onClick={() => void handleLifecycleAction("pause")}
-                    startIcon={<Pause className="h-3.5 w-3.5" />}
-                  >
-                    Pause
-                  </Button>
-                  <Button
-                    variant="outlined"
-                    color="error"
-                    size="small"
-                    disabled={actionInFlight !== null}
-                    onClick={() => setCancelConfirmOpen(true)}
-                    startIcon={<Square className="h-3.5 w-3.5" />}
-                  >
-                    Cancel
-                  </Button>
-                </>
-              )}
-              {statusUpper === "PAUSED" && (
-                <>
-                  <Button
-                    variant="contained"
-                    size="small"
-                    disabled={actionInFlight !== null}
-                    onClick={() => void handleLifecycleAction("resume")}
-                    startIcon={<Play className="h-3.5 w-3.5" />}
-                  >
-                    Resume
-                  </Button>
-                  <Button
-                    variant="outlined"
-                    color="error"
-                    size="small"
-                    disabled={actionInFlight !== null}
-                    onClick={() => setCancelConfirmOpen(true)}
-                    startIcon={<Square className="h-3.5 w-3.5" />}
-                  >
-                    Cancel
-                  </Button>
-                </>
-              )}
-              {statusUpper === "FAILED" && (
+              ))}
+
+              {lifecycleActions.confirmRequired.map((action) => (
                 <Button
+                  key={action}
                   variant="outlined"
+                  color="error"
                   size="small"
                   disabled={actionInFlight !== null}
-                  onClick={() => void handleLifecycleAction("retry")}
-                  startIcon={<RotateCcw className="h-3.5 w-3.5" />}
+                  onClick={() => setPendingConfirmAction(action)}
+                  startIcon={<Square className="h-3.5 w-3.5" />}
                 >
-                  Retry
+                  {actionInFlight === action
+                    ? `${action.charAt(0).toUpperCase() + action.slice(1)}...`
+                    : action.charAt(0).toUpperCase() + action.slice(1)}
                 </Button>
-              )}
+              ))}
 
               <Button
                 variant="outlined"
                 size="small"
+                disabled={actionInFlight !== null}
                 onClick={() => void loadAll()}
                 startIcon={<RefreshCw className="h-3.5 w-3.5" />}
               >
@@ -477,6 +492,23 @@ export default function WorkflowDetailView({
             message={actionError}
             compact
           />
+        )}
+
+        {actionSuccess && (
+          <div
+            role="status"
+            className="flex items-center justify-between gap-2 rounded-lg border border-[#3D9970]/40 bg-[#3D9970]/12 px-3.5 py-2 text-xs text-[#5CC293]"
+          >
+            <span>{actionSuccess}</span>
+            <button
+              type="button"
+              onClick={() => setActionSuccess(null)}
+              aria-label="Dismiss status message"
+              className="rounded p-0.5 text-[#5CC293] hover:bg-[#3D9970]/20"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
         )}
 
         {/* Summary Strip */}
@@ -533,6 +565,20 @@ export default function WorkflowDetailView({
               meta="in timeline"
             />
           </StatStrip>
+        )}
+
+        {workflow && (
+          <OperationalControlBar
+            summary={operationalSummary}
+            failedDiagnostics={failedDiagnostics}
+            actionInFlight={actionInFlight}
+            onRequestRetry={() => setPendingConfirmAction("retry")}
+            onInspectFailures={() => setActiveTab("logs")}
+            onSelectTask={(id) => {
+              setSelectedTaskId(id);
+              setActiveTab("graph");
+            }}
+          />
         )}
 
         {/* Split Workspace + Inspector */}
@@ -622,13 +668,16 @@ export default function WorkflowDetailView({
 
                 {activeTab === "logs" && (
                   <LogsAndErrorsPanel
+                    workflowStatus={workflow?.status}
                     tasks={tasks}
                     timelineEvents={timelineEvents}
+                    actionInFlight={actionInFlight}
                     onRefresh={() => void loadAll()}
                     onSelectTask={(id) => {
                       setSelectedTaskId(id);
                       setActiveTab("graph");
                     }}
+                    onRequestRetry={() => setPendingConfirmAction("retry")}
                   />
                 )}
               </div>
@@ -670,44 +719,51 @@ export default function WorkflowDetailView({
         />
       </Drawer>
 
-      {/* Cancel Confirmation Dialog */}
+      {/* Operational Action Confirmation Dialog */}
       <Dialog
-        open={cancelConfirmOpen}
-        onClose={() => setCancelConfirmOpen(false)}
+        open={Boolean(pendingConfirmAction && confirmSpec)}
+        onClose={() => !actionInFlight && setPendingConfirmAction(null)}
         maxWidth="xs"
         fullWidth
-        aria-labelledby="cancel-workflow-dialog-title"
+        aria-labelledby="operational-confirm-dialog-title"
       >
-        <div className="bg-[#161A1F] p-4">
-          <h2
-            id="cancel-workflow-dialog-title"
-            className="text-sm font-semibold text-[#E6E8EB]"
-          >
-            Cancel workflow #{workflowId}?
-          </h2>
-          <p className="mt-1.5 text-xs leading-5 text-zinc-400">
-            Cancelling is terminal in orchestrator-service; cancelled workflows
-            cannot be resumed or retried.
-          </p>
-          <div className="mt-4 flex justify-end gap-2">
-            <Button
-              variant="outlined"
-              onClick={() => setCancelConfirmOpen(false)}
+        {confirmSpec && (
+          <div className="border border-[#30363D] bg-[#161A1F] p-5">
+            <h2
+              id="operational-confirm-dialog-title"
+              className="text-sm font-semibold text-[#E6E8EB]"
             >
-              Keep Running
-            </Button>
-            <Button
-              variant="contained"
-              color="error"
-              onClick={() => {
-                setCancelConfirmOpen(false);
-                void handleLifecycleAction("cancel");
-              }}
-            >
-              Confirm Cancel
-            </Button>
+              {confirmSpec.title}
+            </h2>
+            <p className="mt-1.5 text-xs leading-5 text-[#9AA3AD]">
+              {confirmSpec.description}
+            </p>
+            <div className="mt-5 flex justify-end gap-2">
+              <Button
+                variant="outlined"
+                size="small"
+                disabled={actionInFlight !== null}
+                onClick={() => setPendingConfirmAction(null)}
+              >
+                Keep Current State
+              </Button>
+              <Button
+                variant="contained"
+                color={confirmSpec.tone === "error" ? "error" : "primary"}
+                size="small"
+                disabled={actionInFlight !== null}
+                onClick={() => {
+                  if (!pendingConfirmAction) return;
+                  const act = pendingConfirmAction;
+                  setPendingConfirmAction(null);
+                  void handleLifecycleAction(act);
+                }}
+              >
+                {confirmSpec.confirmLabel}
+              </Button>
+            </div>
           </div>
-        </div>
+        )}
       </Dialog>
     </AppShell>
   );
