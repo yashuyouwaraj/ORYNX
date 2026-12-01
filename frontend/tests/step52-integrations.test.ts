@@ -185,3 +185,51 @@ test("navigation exposes /integrations and getTenantSecrets sends correlation he
     globalThis.fetch = originalFetch;
   }
 });
+
+test("Audit remediation: filterIntegrations handles trimming, case-insensitivity, combined filters, and availability classification", () => {
+  assert.equal(isOperationalAvailability("Available"), true);
+  assert.equal(isOperationalAvailability("Configurable"), true);
+  assert.equal(isOperationalAvailability("Supported via HTTP"), true);
+  assert.equal(isOperationalAvailability("Planned"), false);
+  assert.equal(isOperationalAvailability("Not implemented"), false);
+
+  const combined = filterIntegrations(
+    INTEGRATION_CAPABILITIES,
+    "  WEBHOOK  ",
+    "Webhooks",
+    "Supported via HTTP",
+  );
+  assert.equal(combined.length, 1);
+  assert.equal(combined[0]?.id, "outbound-webhooks");
+
+  const none = filterIntegrations(
+    INTEGRATION_CAPABILITIES,
+    "github",
+    "Webhooks",
+    "ALL",
+  );
+  assert.equal(none.length, 0);
+});
+
+test("Audit remediation: getTenantSecrets preserves 401 and 403 status codes on auth/permission failures", async () => {
+  const { getTenantSecrets } = await import("../src/services/api.ts");
+  const { extractHttpStatus } = await import(
+    "../src/utils/organizationHelpers.ts"
+  );
+  const originalFetch = globalThis.fetch;
+
+  for (const status of [401, 403]) {
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ message: "Denied" }), {
+        status,
+      })) as typeof fetch;
+    try {
+      await assert.rejects(
+        () => getTenantSecrets("expired-jwt"),
+        (err: unknown) => extractHttpStatus(err) === status,
+      );
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  }
+});

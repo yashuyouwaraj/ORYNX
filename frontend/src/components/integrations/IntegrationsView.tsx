@@ -174,11 +174,9 @@ export default function IntegrationsView() {
   );
 
   const selectedCapability: IntegrationCapability | null = useMemo(() => {
+    if (filtered.length === 0) return null;
     return (
-      filtered.find((item) => item.id === selectedId) ??
-      filtered[0] ??
-      INTEGRATION_CAPABILITIES.find((item) => item.id === selectedId) ??
-      null
+      filtered.find((item) => item.id === selectedId) ?? filtered[0] ?? null
     );
   }, [filtered, selectedId]);
 
@@ -254,7 +252,11 @@ export default function IntegrationsView() {
               resolution
               {secrets.length > 0 && (
                 <span className="ml-1.5 font-mono text-[11px] text-[#737D88]">
-                  ({secrets.map((s) => s.secretKey).slice(0, 4).join(", ")}
+                  (
+                  {secrets
+                    .map((s) => sanitizeDisplayText(s.secretKey))
+                    .slice(0, 4)
+                    .join(", ")}
                   {secrets.length > 4 ? `, +${secrets.length - 4} more` : ""})
                 </span>
               )}
