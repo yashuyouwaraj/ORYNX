@@ -15,6 +15,7 @@ import {
   Keyboard,
   Layers,
   LayoutGrid,
+  Lock,
   Menu,
   PanelLeftClose,
   PanelLeftOpen,
@@ -158,6 +159,12 @@ export default function AppShell({
           router.push("/organization");
           return;
         }
+        if (keyLower === "p") {
+          e.preventDefault();
+          clearChord();
+          router.push("/permissions");
+          return;
+        }
         clearChord();
       }
 
@@ -207,6 +214,9 @@ export default function AppShell({
     }
     if (id === "organization") {
       return <Building2 className={cls} aria-hidden="true" />;
+    }
+    if (id === "permissions") {
+      return <Lock className={cls} aria-hidden="true" />;
     }
     return <LayoutGrid className={cls} aria-hidden="true" />;
   };
@@ -484,6 +494,7 @@ export default function AppShell({
               { keys: "G then D", desc: "Go to Workflow Designer" },
               { keys: "G then O", desc: "Go to Observability & Traces" },
               { keys: "G then T", desc: "Go to Tenant & Organization" },
+              { keys: "G then P", desc: "Go to RBAC & Permissions" },
               { keys: "[", desc: "Toggle navigation sidebar" },
               { keys: "?", desc: "Show keyboard shortcuts" },
               { keys: "Esc", desc: "Close active modal or palette" },
