@@ -119,3 +119,98 @@ export interface PlatformHealth {
   orchestrator?: string;
   planning?: string;
 }
+
+export type ScheduleType = "CRON";
+
+export type ScheduleVersionPolicy =
+  | "PINNED_VERSION"
+  | "CURRENT_VERSION_AT_FIRE_TIME";
+
+export type MissedFirePolicy = "SKIP" | "CATCH_UP_ONCE" | "CATCH_UP_ALL";
+
+export type ScheduleConcurrencyPolicy =
+  | "ALLOW"
+  | "FORBID_OVERLAPPING"
+  | "SKIP_IF_RUNNING";
+
+export type ScheduleDispatchStatus =
+  | "DISPATCHED"
+  | "SKIPPED_OVERLAP"
+  | "SKIPPED_MISSED"
+  | "SKIPPED_DISABLED"
+  | "SKIPPED_PAUSED"
+  | "FAILED";
+
+export type ScheduleLifecycleAction = "pause" | "resume" | "enable" | "disable";
+
+export interface WorkflowSchedule {
+  id: number;
+  workflowId: number;
+  workflowName: string;
+  name: string;
+  scheduleType: ScheduleType;
+  cronExpression: string;
+  timezone: string;
+  enabled: boolean;
+  paused: boolean;
+  nextFireAt: number | null;
+  lastFireAt: number | null;
+  versionPolicy: ScheduleVersionPolicy;
+  pinnedVersionNumber: number | null;
+  missedFirePolicy: MissedFirePolicy;
+  concurrencyPolicy: ScheduleConcurrencyPolicy;
+  scheduleGeneration: number;
+  version: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface ScheduleExecution {
+  id: number;
+  scheduleId: number;
+  workflowId: number;
+  executionId: number | null;
+  resolvedVersionId: number | null;
+  resolvedVersionNumber: number | null;
+  scheduledFireAt: number;
+  actualDispatchAt: number | null;
+  schedulerLatenessMs: number | null;
+  dispatchStatus: ScheduleDispatchStatus;
+  missedFireHandled: boolean;
+  failureReason: string | null;
+  scheduleGeneration: number;
+  createdAt: number;
+}
+
+export interface NextFirePreview {
+  scheduleId: number | null;
+  cronExpression: string;
+  timezone: string;
+  enabled: boolean;
+  paused: boolean;
+  nextFireAt: number | null;
+  upcomingFireTimes: number[];
+}
+
+export interface CreateSchedulePayload {
+  workflowId: number;
+  name: string;
+  cronExpression: string;
+  timezone: string;
+  enabled?: boolean;
+  versionPolicy?: ScheduleVersionPolicy;
+  pinnedVersionNumber?: number | null;
+  missedFirePolicy?: MissedFirePolicy;
+  concurrencyPolicy?: ScheduleConcurrencyPolicy;
+}
+
+export interface UpdateSchedulePayload {
+  name: string;
+  cronExpression: string;
+  timezone: string;
+  versionPolicy: ScheduleVersionPolicy;
+  pinnedVersionNumber?: number | null;
+  missedFirePolicy: MissedFirePolicy;
+  concurrencyPolicy: ScheduleConcurrencyPolicy;
+  expectedVersion: number;
+}
