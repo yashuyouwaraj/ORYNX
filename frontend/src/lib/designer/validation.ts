@@ -16,6 +16,13 @@ export const DAG_BOUNDS = {
   MAX_RETRY_BACKOFF_MS: 60_000,
   MIN_RETRY_MULTIPLIER: 1.0,
   MAX_RETRY_MULTIPLIER: 10.0,
+  MAX_CONFIG_BYTES: 16_384,
+  MAX_TOTAL_WORKFLOW_CONFIG_BYTES: 262_144,
+  MAX_CONFIG_NESTING_DEPTH: 8,
+  MAX_CONFIG_KEYS: 64,
+  MAX_CONDITION_DEPTH: 3,
+  MAX_CONDITION_PREDICATES: 16,
+  MAX_IN_LIST_SIZE: 128,
 } as const;
 
 const VALID_KEY_REGEX = /^[A-Za-z0-9._-]{1,64}$/;
@@ -25,6 +32,18 @@ const DATAFLOW_EXPR_REGEX =
   /^\{\{tasks\.([A-Za-z0-9._-]{1,64})\.output((?:\.[A-Za-z0-9_-]{1,64}|\[(?:0|[1-9][0-9]{0,3})\])+)\}\}$/;
 const PATH_TOKEN_REGEX = /\.([A-Za-z0-9_-]{1,64})|\[(0|[1-9][0-9]{0,3})\]/g;
 const ALLOWED_JOIN_POLICIES = new Set(["ALL_SUCCESS", "ANY_SUCCESS"]);
+const ALLOWED_CONDITION_OPERATORS = new Set([
+  "EQ",
+  "NEQ",
+  "GT",
+  "GTE",
+  "LT",
+  "LTE",
+  "CONTAINS",
+  "IN",
+  "EXISTS",
+  "NOT_EXISTS",
+]);
 const ALLOWED_TYPES = new Set([
   "HTTP_CALL",
   "TRANSFORM",
@@ -565,6 +584,14 @@ export function validateDesignerDraft(draft: DesignerDraft): ValidationReport {
       const whenParsed = tryParseJsonObject(node.whenJson);
       if (whenParsed.ok && whenParsed.value) {
         valuesToScan.push(whenParsed.value);
+        validateWhenConditionObject(
+          node.id,
+          taskKey,
+          whenParsed.value,
+          1,
+          { value: 0 },
+          issues,
+        );
       }
 
       const exprCount = { value: 0 };
@@ -579,6 +606,48 @@ export function validateDesignerDraft(draft: DesignerDraft): ValidationReport {
           issues,
         );
       }
+    }
+
+    // Validate per-task and total config payload bounds (aligned with DagValidator)
+    let totalConfigBytes = 0;
+    for (const node of draft.nodes) {
+      const taskKey = node.taskKey.trim();
+      let configObj: Record<string, unknown> | undefined;
+      if (node.taskType === "HTTP_CALL") {
+        const httpCfg: Record<string, unknown> = {
+          method: node.config.method ?? "GET",
+          url: node.config.url?.trim() ?? "",
+        };
+        const headersParsed = tryParseJsonObject(node.config.headersJson);
+        if (headersParsed.ok && headersParsed.value) {
+          httpCfg.headers = headersParsed.value;
+        }
+        if (node.config.bodyText && node.config.bodyText.trim() !== "") {
+          httpCfg.body = node.config.bodyText;
+        }
+        configObj = httpCfg;
+      } else {
+        const cfgParsed = tryParseJsonObject(node.config.rawConfigJson);
+        if (cfgParsed.ok && cfgParsed.value) {
+          configObj = cfgParsed.value;
+        }
+      }
+      if (configObj) {
+        totalConfigBytes += validateConfigPayloadBounds(
+          node.id,
+          taskKey,
+          configObj,
+          issues,
+        );
+      }
+    }
+    if (totalConfigBytes > DAG_BOUNDS.MAX_TOTAL_WORKFLOW_CONFIG_BYTES) {
+      issues.push({
+        id: "dag-total-config-bytes",
+        severity: "error",
+        code: "TOTAL_CONFIG_BYTES_EXCEEDED",
+        message: `Workflow DAG total config payload exceeds maximum limit of ${DAG_BOUNDS.MAX_TOTAL_WORKFLOW_CONFIG_BYTES} bytes.`,
+      });
     }
   }
 
@@ -811,5 +880,212 @@ function validateExpressionsInString(
     }
 
     idx = close + 2;
+  }
+}
+
+function validateWhenConditionObject(
+  nodeId: string,
+  taskKey: string,
+  cond: Record<string, unknown>,
+  depth: number,
+  predicateCount: { value: number },
+  issues: ValidationIssue[],
+): void {
+  if (depth > DAG_BOUNDS.MAX_CONDITION_DEPTH) {
+    issues.push({
+      id: `node-when-depth-${nodeId}-${depth}`,
+      severity: "error",
+      code: "WHEN_DEPTH_EXCEEDED",
+      message: `Task '${taskKey}' 'when' condition exceeds maximum nesting depth of ${DAG_BOUNDS.MAX_CONDITION_DEPTH}.`,
+      nodeId,
+    });
+    return;
+  }
+
+  const hasAll = Object.prototype.hasOwnProperty.call(cond, "all");
+  const hasAny = Object.prototype.hasOwnProperty.call(cond, "any");
+  const hasOp = Object.prototype.hasOwnProperty.call(cond, "operator");
+  const forms = (hasAll ? 1 : 0) + (hasAny ? 1 : 0) + (hasOp ? 1 : 0);
+
+  if (forms !== 1) {
+    issues.push({
+      id: `node-when-form-${nodeId}-${depth}`,
+      severity: "error",
+      code: "INVALID_WHEN_FORM",
+      message: `Task '${taskKey}' 'when' condition must specify exactly one of 'all', 'any', or leaf 'operator'.`,
+      nodeId,
+    });
+    return;
+  }
+
+  if (hasAll || hasAny) {
+    const rawList = hasAll ? cond.all : cond.any;
+    if (!Array.isArray(rawList) || rawList.length === 0) {
+      issues.push({
+        id: `node-when-list-${nodeId}-${depth}`,
+        severity: "error",
+        code: "INVALID_WHEN_COMBINATOR",
+        message: `Task '${taskKey}' 'when' combinator must contain a non-empty array of conditions.`,
+        nodeId,
+      });
+      return;
+    }
+    for (const child of rawList) {
+      if (child === null || typeof child !== "object" || Array.isArray(child)) {
+        issues.push({
+          id: `node-when-child-${nodeId}-${depth}`,
+          severity: "error",
+          code: "INVALID_WHEN_CHILD",
+          message: `Task '${taskKey}' 'when' combinator entry must be a condition object.`,
+          nodeId,
+        });
+        return;
+      }
+      validateWhenConditionObject(
+        nodeId,
+        taskKey,
+        child as Record<string, unknown>,
+        depth + 1,
+        predicateCount,
+        issues,
+      );
+    }
+    return;
+  }
+
+  predicateCount.value++;
+  if (predicateCount.value > DAG_BOUNDS.MAX_CONDITION_PREDICATES) {
+    issues.push({
+      id: `node-when-pred-limit-${nodeId}`,
+      severity: "error",
+      code: "WHEN_PREDICATE_LIMIT",
+      message: `Task '${taskKey}' 'when' condition exceeds maximum predicate count of ${DAG_BOUNDS.MAX_CONDITION_PREDICATES}.`,
+      nodeId,
+    });
+    return;
+  }
+
+  const rawOp = cond.operator;
+  if (typeof rawOp !== "string" || !rawOp.trim()) {
+    issues.push({
+      id: `node-when-op-missing-${nodeId}`,
+      severity: "error",
+      code: "WHEN_OPERATOR_REQUIRED",
+      message: `Task '${taskKey}' 'when' predicate requires a non-blank 'operator'.`,
+      nodeId,
+    });
+    return;
+  }
+  const op = rawOp.trim().toUpperCase();
+  if (!ALLOWED_CONDITION_OPERATORS.has(op)) {
+    issues.push({
+      id: `node-when-op-invalid-${nodeId}`,
+      severity: "error",
+      code: "UNSUPPORTED_WHEN_OPERATOR",
+      message: `Task '${taskKey}' 'when' has unsupported operator '${rawOp}'.`,
+      nodeId,
+    });
+    return;
+  }
+
+  if (!Object.prototype.hasOwnProperty.call(cond, "left")) {
+    issues.push({
+      id: `node-when-left-${nodeId}`,
+      severity: "error",
+      code: "WHEN_LEFT_REQUIRED",
+      message: `Task '${taskKey}' 'when' predicate requires 'left' operand.`,
+      nodeId,
+    });
+  }
+
+  const unary = op === "EXISTS" || op === "NOT_EXISTS";
+  const hasRight = Object.prototype.hasOwnProperty.call(cond, "right");
+  if (unary && hasRight) {
+    issues.push({
+      id: `node-when-unary-right-${nodeId}`,
+      severity: "error",
+      code: "WHEN_UNARY_FORBIDS_RIGHT",
+      message: `Task '${taskKey}' 'when' unary operator '${op}' must not specify 'right'.`,
+      nodeId,
+    });
+  } else if (!unary && !hasRight) {
+    issues.push({
+      id: `node-when-right-${nodeId}`,
+      severity: "error",
+      code: "WHEN_RIGHT_REQUIRED",
+      message: `Task '${taskKey}' 'when' operator '${op}' requires 'right' operand.`,
+      nodeId,
+    });
+  }
+
+  if (
+    op === "IN" &&
+    Array.isArray(cond.right) &&
+    cond.right.length > DAG_BOUNDS.MAX_IN_LIST_SIZE
+  ) {
+    issues.push({
+      id: `node-when-in-limit-${nodeId}`,
+      severity: "error",
+      code: "WHEN_IN_LIST_TOO_LARGE",
+      message: `Task '${taskKey}' 'when' IN list exceeds maximum size of ${DAG_BOUNDS.MAX_IN_LIST_SIZE}.`,
+      nodeId,
+    });
+  }
+}
+
+function validateConfigPayloadBounds(
+  nodeId: string,
+  taskKey: string,
+  config: Record<string, unknown>,
+  issues: ValidationIssue[],
+): number {
+  if (Object.keys(config).length > DAG_BOUNDS.MAX_CONFIG_KEYS) {
+    issues.push({
+      id: `node-config-keys-${nodeId}`,
+      severity: "error",
+      code: "CONFIG_KEYS_EXCEEDED",
+      message: `Task '${taskKey}' config exceeds maximum top-level key limit of ${DAG_BOUNDS.MAX_CONFIG_KEYS}.`,
+      nodeId,
+    });
+  }
+
+  const checkDepth = (val: unknown, depth: number): boolean => {
+    if (depth > DAG_BOUNDS.MAX_CONFIG_NESTING_DEPTH) {
+      return false;
+    }
+    if (Array.isArray(val)) {
+      return val.every((item) => checkDepth(item, depth + 1));
+    }
+    if (val !== null && typeof val === "object") {
+      return Object.values(val).every((v) => checkDepth(v, depth + 1));
+    }
+    return true;
+  };
+
+  if (!checkDepth(config, 1)) {
+    issues.push({
+      id: `node-config-depth-${nodeId}`,
+      severity: "error",
+      code: "CONFIG_DEPTH_EXCEEDED",
+      message: `Task '${taskKey}' config exceeds maximum nesting depth of ${DAG_BOUNDS.MAX_CONFIG_NESTING_DEPTH}.`,
+      nodeId,
+    });
+  }
+
+  try {
+    const serialized = JSON.stringify(config);
+    const bytes = new TextEncoder().encode(serialized).length;
+    if (bytes > DAG_BOUNDS.MAX_CONFIG_BYTES) {
+      issues.push({
+        id: `node-config-bytes-${nodeId}`,
+        severity: "error",
+        code: "CONFIG_BYTES_EXCEEDED",
+        message: `Task '${taskKey}' config exceeds maximum serialized size of ${DAG_BOUNDS.MAX_CONFIG_BYTES} bytes.`,
+        nodeId,
+      });
+    }
+    return bytes;
+  } catch {
+    return 0;
   }
 }

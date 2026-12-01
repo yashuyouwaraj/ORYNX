@@ -18,6 +18,7 @@ import {
   formatEpochTimestamp,
   sanitizeDisplayText,
 } from "@/utils/workflowDetailHelpers";
+import { classifyTaskFailure } from "@/utils/developerExperienceHelpers";
 
 export interface LogsAndErrorsPanelProps {
   workflowStatus?: string;
@@ -126,7 +127,9 @@ export default function LogsAndErrorsPanel({
           />
         ) : (
           <div className="space-y-2">
-            {failedTasks.map((task) => (
+            {failedTasks.map((task) => {
+              const diagnosis = classifyTaskFailure(task.errorMessage);
+              return (
               <div
                 key={task.id}
                 className="rounded-md border border-rose-500/25 bg-rose-500/[0.05] p-3 text-xs"
@@ -142,13 +145,35 @@ export default function LogsAndErrorsPanel({
                       ({task.taskKey ?? `#${task.id}`})
                     </span>
                   </button>
-                  <StatusBadge status={task.status ?? "FAILED"} />
+                  <div className="flex items-center gap-1.5">
+                    {diagnosis && (
+                      <span className="rounded border border-rose-500/30 bg-rose-500/10 px-1.5 py-0.5 font-mono text-[10px] text-rose-200">
+                        {diagnosis.label}
+                      </span>
+                    )}
+                    <StatusBadge status={task.status ?? "FAILED"} />
+                  </div>
                 </div>
 
                 {task.errorMessage && (
                   <p className="mt-2 break-words rounded border border-[#252A31] bg-[#111418] p-2 font-mono text-[11px] text-rose-200">
                     {sanitizeDisplayText(task.errorMessage)}
                   </p>
+                )}
+
+                {diagnosis && (
+                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#9AA3AD]">
+                    <span>{diagnosis.guidance}</span>
+                    {diagnosis.actionHref && diagnosis.actionLabel && (
+                      <Link
+                        href={diagnosis.actionHref}
+                        className="inline-flex items-center gap-1 font-medium text-[#4FB8A9] hover:text-[#66CBB8]"
+                      >
+                        {diagnosis.actionLabel}
+                        <ExternalLink className="h-3 w-3" />
+                      </Link>
+                    )}
+                  </div>
                 )}
 
                 <div className="mt-2 flex flex-wrap items-center gap-3 font-mono text-[10px] text-zinc-500">
@@ -160,7 +185,8 @@ export default function LogsAndErrorsPanel({
                   </span>
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

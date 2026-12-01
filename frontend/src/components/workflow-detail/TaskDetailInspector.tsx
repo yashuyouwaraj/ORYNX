@@ -14,6 +14,7 @@ import {
   sanitizeDisplayText,
   sanitizeJsonPayload,
 } from "@/utils/workflowDetailHelpers";
+import { classifyTaskFailure } from "@/utils/developerExperienceHelpers";
 
 export interface TaskDetailInspectorProps {
   workflow: Workflow | null;
@@ -144,6 +145,7 @@ export default function TaskDetailInspector({
 
   const duration = formatDurationMs(task.startedAt, task.completedAt);
   const deps = task.dependsOn ?? [];
+  const failureDiagnosis = classifyTaskFailure(task.errorMessage);
 
   return (
     <div className="flex h-full flex-col bg-[#161A1F]">
@@ -171,12 +173,35 @@ export default function TaskDetailInspector({
         {task.errorMessage && (
           <div
             role="alert"
-            className="flex items-start gap-2 rounded-md border border-rose-500/30 bg-rose-500/[0.08] p-2.5 text-[11px] text-rose-200"
+            className="space-y-2 rounded-md border border-rose-500/30 bg-rose-500/[0.08] p-2.5 text-[11px] text-rose-200"
           >
-            <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-400" />
-            <span className="break-words font-mono">
-              {sanitizeDisplayText(task.errorMessage)}
-            </span>
+            <div className="flex items-start gap-2">
+              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-400" />
+              <div className="min-w-0 flex-1 space-y-1">
+                {failureDiagnosis && (
+                  <span className="inline-block rounded border border-rose-500/35 bg-rose-500/15 px-1.5 py-0.5 font-mono text-[10px] text-rose-200">
+                    {failureDiagnosis.label}
+                  </span>
+                )}
+                <p className="break-words font-mono">
+                  {sanitizeDisplayText(task.errorMessage)}
+                </p>
+              </div>
+            </div>
+            {failureDiagnosis && (
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-rose-500/20 pt-2 text-[11px] text-zinc-300">
+                <span>{failureDiagnosis.guidance}</span>
+                {failureDiagnosis.actionHref && failureDiagnosis.actionLabel && (
+                  <Link
+                    href={failureDiagnosis.actionHref}
+                    className="inline-flex items-center gap-1 font-medium text-[#4FB8A9] hover:text-[#66CBB8]"
+                  >
+                    {failureDiagnosis.actionLabel}
+                    <ExternalLink className="h-3 w-3" />
+                  </Link>
+                )}
+              </div>
+            )}
           </div>
         )}
 

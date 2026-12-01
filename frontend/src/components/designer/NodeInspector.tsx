@@ -1,7 +1,17 @@
 "use client";
 
 import Button from "@mui/material/Button";
-import { AlertCircle, AlertTriangle, Trash2 } from "lucide-react";
+import {
+  AlertCircle,
+  AlertTriangle,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  RotateCcw,
+  Trash2,
+} from "lucide-react";
+import { useState } from "react";
 
 import type {
   DesignerDraft,
@@ -13,6 +23,14 @@ import type {
   ValidationReport,
 } from "@/lib/designer/types";
 import { StatusBadge } from "@/components/ui/StatusBadge";
+import {
+  buildSanitizedTaskConfigSnippet,
+  getUpstreamAncestors,
+  HTTP_CALL_SNIPPETS,
+  SUPPORTED_TRANSFORM_OPERATIONS,
+  TRANSFORM_SNIPPETS,
+  WHEN_PREDICATE_SNIPPETS,
+} from "@/utils/developerExperienceHelpers";
 
 export interface NodeInspectorProps {
   draft: DesignerDraft;
@@ -56,6 +74,18 @@ export default function NodeInspector({
   onDeleteEdge,
   onSelectNode,
 }: NodeInspectorProps) {
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [dataflowOpen, setDataflowOpen] = useState(true);
+
+  const copyText = (id: string, text: string) => {
+    if (typeof navigator !== "undefined" && navigator.clipboard) {
+      void navigator.clipboard.writeText(text);
+    }
+    setCopiedId(id);
+    setTimeout(() => {
+      setCopiedId((prev) => (prev === id ? null : prev));
+    }, 1500);
+  };
   if (selectedEdge) {
     const sourceNode = draft.nodes.find((n) => n.id === selectedEdge.source);
     const targetNode = draft.nodes.find((n) => n.id === selectedEdge.target);
@@ -112,10 +142,35 @@ export default function NodeInspector({
     const nodeIssues = validation.issues.filter(
       (i) => i.nodeId === selectedNode.id,
     );
+    const upstreamAncestors = getUpstreamAncestors(draft, selectedNode.id);
+
+    const handleCopyTaskJson = () => {
+      const snippet = buildSanitizedTaskConfigSnippet(selectedNode);
+      copyText("task-json", JSON.stringify(snippet, null, 2));
+    };
+
+    const handleResetConfig = () => {
+      if (selectedNode.taskType === "HTTP_CALL") {
+        onUpdateNode(selectedNode.id, {
+          config: {
+            method: "GET",
+            url: "",
+            headersJson: "",
+            bodyText: "",
+          },
+          whenJson: "",
+        });
+      } else {
+        onUpdateNode(selectedNode.id, {
+          config: { rawConfigJson: "" },
+          whenJson: "",
+        });
+      }
+    };
 
     return (
       <div className="flex h-full flex-col bg-[#161A1F]">
-        <div className="flex items-center justify-between border-b border-[#252A31] px-3.5 py-2.5">
+        <div className="flex items-center justify-between gap-2 border-b border-[#252A31] px-3.5 py-2.5">
           <div className="min-w-0">
             <p className="text-[11px] font-semibold uppercase tracking-[0.05em] text-zinc-400">
               Task Inspector
@@ -124,15 +179,45 @@ export default function NodeInspector({
               {selectedNode.taskKey}
             </p>
           </div>
-          <Button
-            variant="text"
-            size="small"
-            onClick={() => onDeleteNode(selectedNode.id)}
-            aria-label="Delete selected node"
-            sx={{ color: "#FDA4AF", minWidth: "auto", px: 1 }}
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-          </Button>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={handleCopyTaskJson}
+              title="Copy sanitized task JSON"
+              aria-label="Copy task JSON"
+              className="inline-flex h-7 items-center gap-1 rounded border border-[#30363D] bg-[#20252B] px-2 text-[10px] text-zinc-300 transition-colors hover:border-[#2F8F83] hover:text-white"
+            >
+              {copiedId === "task-json" ? (
+                <>
+                  <Check className="h-3 w-3 text-[#4FB8A9]" />
+                  <span>Copied</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="h-3 w-3" />
+                  <span>JSON</span>
+                </>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={handleResetConfig}
+              title="Reset task configuration"
+              aria-label="Reset task configuration"
+              className="inline-flex h-7 items-center rounded border border-[#30363D] bg-[#20252B] px-1.5 text-zinc-400 transition-colors hover:border-amber-500/40 hover:text-amber-300"
+            >
+              <RotateCcw className="h-3 w-3" />
+            </button>
+            <Button
+              variant="text"
+              size="small"
+              onClick={() => onDeleteNode(selectedNode.id)}
+              aria-label="Delete selected node"
+              sx={{ color: "#FDA4AF", minWidth: "auto", px: 0.75 }}
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </Button>
+          </div>
         </div>
 
         <div className="flex-1 space-y-3.5 overflow-y-auto p-3.5">
@@ -250,9 +335,32 @@ export default function NodeInspector({
           {/* Task Type Configuration */}
           {selectedNode.taskType === "HTTP_CALL" ? (
             <div className="space-y-2.5 border-t border-[#252A31] pt-3">
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-                HTTP Call Configuration
-              </p>
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                  HTTP Call Configuration
+                </p>
+                <div className="flex flex-wrap gap-1">
+                  {HTTP_CALL_SNIPPETS.map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() =>
+                        onUpdateNode(selectedNode.id, {
+                          config: {
+                            method: preset.method,
+                            url: preset.url,
+                            headersJson: preset.headersJson,
+                            bodyText: preset.bodyText,
+                          },
+                        })
+                      }
+                      className="rounded border border-[#30363D] bg-[#20252B] px-1.5 py-0.5 text-[10px] text-[#4FB8A9] transition-colors hover:border-[#2F8F83]"
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
 
               <div className="grid grid-cols-[92px_minmax(0,1fr)] gap-2">
                 <div>
@@ -343,19 +451,46 @@ export default function NodeInspector({
                   className={textareaClass}
                 />
               </div>
+
+              <p className="text-[10px] leading-relaxed text-zinc-500">
+                SSRF guard: public <span className="font-mono">http/https</span>{" "}
+                URLs only, no embedded credentials, max 32 KB response.{" "}
+                <span className="font-mono">{"{{secret:KEY}}"}</span> is
+                resolved only in headers/body and must exist in Tenant Secrets.
+              </p>
             </div>
           ) : (
             <div className="space-y-2 border-t border-[#252A31] pt-3">
-              <label
-                htmlFor="inspector-raw-config"
-                className="block text-[11px] font-medium text-zinc-400"
-              >
-                Task Config JSON (optional)
-              </label>
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                <label
+                  htmlFor="inspector-raw-config"
+                  className="block text-[11px] font-medium text-zinc-400"
+                >
+                  Task Config JSON (optional)
+                </label>
+                {selectedNode.taskType === "TRANSFORM" && (
+                  <div className="flex flex-wrap gap-1">
+                    {TRANSFORM_SNIPPETS.map((preset) => (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() =>
+                          onUpdateNode(selectedNode.id, {
+                            config: { rawConfigJson: preset.rawConfigJson },
+                          })
+                        }
+                        className="rounded border border-[#30363D] bg-[#20252B] px-1.5 py-0.5 font-mono text-[10px] text-[#4FB8A9] transition-colors hover:border-[#2F8F83]"
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
               <textarea
                 id="inspector-raw-config"
                 rows={4}
-                placeholder='{"message": "{{tasks.step1.output.data}}"}'
+                placeholder='{"message": "{{tasks.step1.output.body}}"}'
                 value={selectedNode.config.rawConfigJson ?? ""}
                 onChange={(e) =>
                   onUpdateNode(selectedNode.id, {
@@ -364,8 +499,97 @@ export default function NodeInspector({
                 }
                 className={textareaClass}
               />
+              {selectedNode.taskType === "TRANSFORM" && (
+                <p className="text-[10px] leading-relaxed text-zinc-500">
+                  Supported operations:{" "}
+                  <span className="font-mono text-zinc-400">
+                    {SUPPORTED_TRANSFORM_OPERATIONS.join(", ")}
+                  </span>
+                </p>
+              )}
+              {selectedNode.taskType === "SIMULATED" && (
+                <p className="text-[10px] leading-relaxed text-zinc-500">
+                  Supported keys:{" "}
+                  <span className="font-mono text-zinc-400">
+                    delayMs (0–10000), failureProbability (0.0–1.0), forceFail,
+                    failUntilAttempt
+                  </span>
+                </p>
+              )}
             </div>
           )}
+
+          {/* Upstream Outputs & Dataflow Expression Helper */}
+          <div className="space-y-2 border-t border-[#252A31] pt-3">
+            <button
+              type="button"
+              onClick={() => setDataflowOpen((v) => !v)}
+              className="flex w-full items-center justify-between text-left text-[11px] font-semibold uppercase tracking-wider text-zinc-400 hover:text-zinc-200"
+            >
+              <span>
+                Upstream Outputs ({upstreamAncestors.length})
+              </span>
+              {dataflowOpen ? (
+                <ChevronDown className="h-3.5 w-3.5" />
+              ) : (
+                <ChevronRight className="h-3.5 w-3.5" />
+              )}
+            </button>
+            {dataflowOpen && (
+              <div className="space-y-2 rounded-md border border-[#252A31] bg-[#111418] p-2.5 text-[11px]">
+                {upstreamAncestors.length === 0 ? (
+                  <p className="text-zinc-500">
+                    Connect an upstream task edge to reference its outputs via{" "}
+                    <span className="font-mono text-zinc-400">
+                      {"{{tasks.<key>.output.<field>}}"}
+                    </span>
+                    .
+                  </p>
+                ) : (
+                  upstreamAncestors.map((anc) => (
+                    <div key={anc.taskKey} className="space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono font-medium text-[#E6E8EB]">
+                          {anc.taskKey}
+                        </span>
+                        <span className="font-mono text-[10px] text-zinc-500">
+                          {anc.taskType}
+                        </span>
+                      </div>
+                      {anc.fields.length === 0 ? (
+                        <p className="text-[10px] text-zinc-500">
+                          No structured output fields.
+                        </p>
+                      ) : (
+                        <div className="flex flex-wrap gap-1">
+                          {anc.fields.map((f) => {
+                            const expr = `{{tasks.${anc.taskKey}.output.${f.field}}}`;
+                            const copyKey = `expr-${anc.taskKey}-${f.field}`;
+                            return (
+                              <button
+                                key={f.field}
+                                type="button"
+                                title={`${f.description} — click to copy ${expr}`}
+                                onClick={() => copyText(copyKey, expr)}
+                                className="inline-flex items-center gap-1 rounded border border-[#30363D] bg-[#161A1F] px-1.5 py-0.5 font-mono text-[10px] text-[#4FB8A9] transition-colors hover:border-[#2F8F83]"
+                              >
+                                {copiedId === copyKey ? (
+                                  <Check className="h-2.5 w-2.5" />
+                                ) : (
+                                  <Copy className="h-2.5 w-2.5 opacity-70" />
+                                )}
+                                <span>.{f.field}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+          </div>
 
           {/* Timeout & Retry Policy */}
           <div className="space-y-2.5 border-t border-[#252A31] pt-3">
@@ -512,16 +736,34 @@ export default function NodeInspector({
 
           {/* Conditional Execution */}
           <div className="space-y-1.5 border-t border-[#252A31] pt-3">
-            <label
-              htmlFor="inspector-when"
-              className="block text-[11px] font-medium text-zinc-400"
-            >
-              Conditional Execution Predicate (when JSON)
-            </label>
+            <div className="flex flex-wrap items-center justify-between gap-1.5">
+              <label
+                htmlFor="inspector-when"
+                className="block text-[11px] font-medium text-zinc-400"
+              >
+                Conditional Execution Predicate (when JSON)
+              </label>
+              <div className="flex flex-wrap gap-1">
+                {WHEN_PREDICATE_SNIPPETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() =>
+                      onUpdateNode(selectedNode.id, {
+                        whenJson: preset.whenJson,
+                      })
+                    }
+                    className="rounded border border-[#30363D] bg-[#20252B] px-1.5 py-0.5 text-[10px] text-[#4FB8A9] transition-colors hover:border-[#2F8F83]"
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+            </div>
             <textarea
               id="inspector-when"
               rows={3}
-              placeholder='{"op": "EQ", "path": "tasks.prev.output.status", "value": "OK"}'
+              placeholder='{"operator": "EQ", "left": "{{tasks.prev.output.statusCode}}", "right": 200}'
               value={selectedNode.whenJson}
               onChange={(e) =>
                 onUpdateNode(selectedNode.id, { whenJson: e.target.value })
