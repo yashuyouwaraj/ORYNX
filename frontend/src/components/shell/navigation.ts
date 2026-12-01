@@ -56,12 +56,25 @@ export const PRIMARY_NAV_ITEMS: NavItem[] = [
     shortcut: "G T",
     description: "Tenant context, identity governance, and scoped secrets",
   },
+  {
+    id: "permissions",
+    label: "Permissions",
+    href: "/permissions",
+    shortcut: "G P",
+    description: "RBAC roles, endpoint enforcement boundaries, and access audit",
+  },
 ];
 
 export function resolveRouteContext(pathname: string): {
   title: string;
   section: string;
 } {
+  if (pathname === "/permissions" || pathname.startsWith("/permissions/")) {
+    return {
+      title: "RBAC & Permissions",
+      section: "Governance",
+    };
+  }
   if (pathname === "/organization" || pathname.startsWith("/organization/")) {
     return {
       title: "Tenant & Organization",

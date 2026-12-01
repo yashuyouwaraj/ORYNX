@@ -171,6 +171,16 @@ export default function CommandPalette({
           router.push("/organization");
         },
       },
+      {
+        id: "nav-permissions",
+        group: "Navigation",
+        label: "Go to RBAC & Permissions",
+        meta: "/permissions",
+        onSelect: () => {
+          closePalette();
+          router.push("/permissions");
+        },
+      },
     ];
 
     for (const item of navItems) {
