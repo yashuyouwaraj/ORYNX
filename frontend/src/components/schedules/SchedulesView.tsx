@@ -4,20 +4,19 @@ import Button from "@mui/material/Button";
 import Dialog from "@mui/material/Dialog";
 import IconButton from "@mui/material/IconButton";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import {
   ArrowRight,
   CalendarClock,
   ChevronLeft,
   ChevronRight,
   Clock,
-  GitBranch,
-  Info,
+  Pause,
   Play,
   Plus,
+  Power,
   RefreshCw,
   Search,
-  Square,
+  Trash2,
   X,
 } from "lucide-react";
 import {
@@ -38,35 +37,45 @@ import {
 } from "@/components/ui/StateViews";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import {
-  createWorkflow,
+  createSchedule,
+  deleteSchedule,
+  getSchedulesPage,
   getWorkflowsPage,
-  getWorkflowTasksPage,
-  triggerWorkflowAction,
+  previewCronSchedule,
+  triggerScheduleLifecycle,
 } from "@/services/api";
-import type { Workflow, WorkflowLifecycleAction } from "@/types/workflow";
-import { formatDurationMs } from "@/utils/workflowDetailHelpers";
-import {
-  buildDuplicateWorkflowPayload,
-  formatEpochTimestamp,
-  getAvailableLifecycleActions,
-  WORKFLOW_STATUS_OPTIONS,
-} from "@/utils/workflowManagementHelpers";
-import {
-  buildPresetLocalDateTime,
-  computeScheduleOverviewMetrics,
-  extractScheduledWorkflows,
-  filterAndSortSchedules,
-  formatLocalDateTimeForBackend,
-  formatScheduledAtDisplay,
-  getBrowserTimeZone,
-  getScheduleTimingState,
-  SCHEDULE_SORT_OPTIONS,
-  validateScheduleCreateInput,
-  type ScheduleSortKey,
-  type ScheduleTimingFilter,
-} from "@/utils/schedulingHelpers";
+import type {
+  MissedFirePolicy,
+  NextFirePreview,
+  ScheduleConcurrencyPolicy,
+  ScheduleLifecycleAction,
+  ScheduleVersionPolicy,
+  Workflow,
+  WorkflowSchedule,
+} from "@/types/workflow";
+import { getBrowserTimeZone } from "@/utils/schedulingHelpers";
 
-const PAGE_SIZE = 50;
+const PAGE_SIZE = 20;
+
+const COMMON_TIMEZONES = [
+  "UTC",
+  "Asia/Kolkata",
+  "America/New_York",
+  "America/Los_Angeles",
+  "Europe/London",
+  "Europe/Berlin",
+  "Asia/Tokyo",
+  "Australia/Sydney",
+];
+
+const CRON_PRESETS = [
+  { label: "Every minute", value: "0 * * * * *" },
+  { label: "Every 5 minutes", value: "0 */5 * * * *" },
+  { label: "Hourly", value: "0 0 * * * *" },
+  { label: "Daily 09:00", value: "0 0 9 * * *" },
+];
+
+type ScheduleFilterState = "ALL" | "ACTIVE" | "PAUSED" | "DISABLED";
 
 function readAuthToken(): string | undefined {
   if (typeof window === "undefined") return undefined;
@@ -77,38 +86,76 @@ function readAuthToken(): string | undefined {
   );
 }
 
-export default function SchedulesView() {
-  const router = useRouter();
-  const [allWorkflows, setAllWorkflows] = useState<Workflow[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+function formatEpochInZone(epochMs: number | null | undefined, tz: string): string {
+  if (!epochMs) return "—";
+  try {
+    return new Intl.DateTimeFormat(undefined, {
+      timeZone: tz,
+      year: "numeric",
+      month: "short",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      timeZoneName: "short",
+    }).format(new Date(epochMs));
+  } catch {
+    return new Date(epochMs).toISOString();
+  }
+}
 
+function getScheduleStatusBadge(schedule: WorkflowSchedule): {
+  label: string;
+  tone: "success" | "warning" | "neutral";
+} {
+  if (!schedule.enabled) {
+    return { label: "DISABLED", tone: "neutral" };
+  }
+  if (schedule.paused) {
+    return { label: "PAUSED", tone: "warning" };
+  }
+  return { label: "ACTIVE", tone: "success" };
+}
+
+export default function SchedulesView() {
+  const [schedules, setSchedules] = useState<WorkflowSchedule[]>([]);
+  const [workflows, setWorkflows] = useState<Workflow[]>([]);
   const [page, setPage] = useState(0);
   const [totalPages, setTotalPages] = useState(0);
   const [totalElements, setTotalElements] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   const [searchQuery, setSearchQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState("ALL");
-  const [timingFilter, setTimingFilter] = useState<ScheduleTimingFilter>("ALL");
-  const [sortKey, setSortKey] = useState<ScheduleSortKey>("scheduled-asc");
-
+  const [statusFilter, setStatusFilter] = useState<ScheduleFilterState>("ALL");
   const [actionBusyId, setActionBusyId] = useState<number | null>(null);
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
   const [feedbackSuccess, setFeedbackSuccess] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<WorkflowSchedule | null>(null);
 
-  const [confirmAction, setConfirmAction] = useState<{
-    workflow: Workflow;
-    action: WorkflowLifecycleAction;
-  } | null>(null);
+  const browserTz = useMemo(() => getBrowserTimeZone(), []);
+  const timezoneOptions = useMemo(() => {
+    const set = new Set([browserTz, ...COMMON_TIMEZONES]);
+    return Array.from(set);
+  }, [browserTz]);
 
   // Create schedule dialog state
   const [createOpen, setCreateOpen] = useState(false);
-  const [sourceWorkflowId, setSourceWorkflowId] = useState<string>("");
-  const [createName, setCreateName] = useState("");
-  const [createGoal, setCreateGoal] = useState("");
-  const [createScheduledAt, setCreateScheduledAt] = useState(() =>
-    buildPresetLocalDateTime(60),
+  const [workflowIdInput, setWorkflowIdInput] = useState("");
+  const [nameInput, setNameInput] = useState("");
+  const [cronInput, setCronInput] = useState("0 */5 * * * *");
+  const [timezoneInput, setTimezoneInput] = useState(() => getBrowserTimeZone());
+  const [versionPolicy, setVersionPolicy] = useState<ScheduleVersionPolicy>(
+    "CURRENT_VERSION_AT_FIRE_TIME",
   );
+  const [pinnedVersionInput, setPinnedVersionInput] = useState("1");
+  const [missedFirePolicy, setMissedFirePolicy] =
+    useState<MissedFirePolicy>("SKIP");
+  const [concurrencyPolicy, setConcurrencyPolicy] =
+    useState<ScheduleConcurrencyPolicy>("FORBID_OVERLAPPING");
+  const [enabledInput, setEnabledInput] = useState(true);
+  const [preview, setPreview] = useState<NextFirePreview | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
 
@@ -130,30 +177,30 @@ export default function SchedulesView() {
     () => false,
   );
 
-  const browserTz = useMemo(() => getBrowserTimeZone(), []);
-
-  const loadSchedules = useCallback(async (targetPage: number) => {
+  const loadData = useCallback(async (targetPage: number) => {
     const gen = ++fetchGenRef.current;
     const token = readAuthToken();
     setLoading(true);
     setError(null);
     try {
-      const pageRes = await getWorkflowsPage(
-        token,
-        targetPage,
-        PAGE_SIZE,
-        "scheduledAt,asc",
-      );
+      const [schedRes, wfRes] = await Promise.all([
+        getSchedulesPage(token, targetPage, PAGE_SIZE),
+        getWorkflowsPage(token, 0, 100),
+      ]);
       if (!isMountedRef.current || fetchGenRef.current !== gen) return;
       const nextTotalPages =
-        pageRes.totalPages ?? (pageRes.content.length > 0 ? 1 : 0);
+        schedRes.totalPages ?? (schedRes.content.length > 0 ? 1 : 0);
       if (targetPage > 0 && nextTotalPages > 0 && targetPage >= nextTotalPages) {
         setPage(Math.max(0, nextTotalPages - 1));
         return;
       }
-      setAllWorkflows(pageRes.content);
+      setSchedules(schedRes.content);
       setTotalPages(nextTotalPages);
-      setTotalElements(pageRes.totalElements ?? pageRes.content.length);
+      setTotalElements(schedRes.totalElements ?? schedRes.content.length);
+      setWorkflows(wfRes.content);
+      setWorkflowIdInput((prev) =>
+        prev || (wfRes.content[0] ? String(wfRes.content[0].id) : ""),
+      );
     } catch (err) {
       if (!isMountedRef.current || fetchGenRef.current !== gen) return;
       setError(
@@ -169,18 +216,25 @@ export default function SchedulesView() {
   useEffect(() => {
     const gen = ++fetchGenRef.current;
     const token = readAuthToken();
-    getWorkflowsPage(token, page, PAGE_SIZE, "scheduledAt,asc")
-      .then((pageRes) => {
+    Promise.all([
+      getSchedulesPage(token, page, PAGE_SIZE),
+      getWorkflowsPage(token, 0, 100),
+    ])
+      .then(([schedRes, wfRes]) => {
         if (!isMountedRef.current || fetchGenRef.current !== gen) return;
         const nextTotalPages =
-          pageRes.totalPages ?? (pageRes.content.length > 0 ? 1 : 0);
+          schedRes.totalPages ?? (schedRes.content.length > 0 ? 1 : 0);
         if (page > 0 && nextTotalPages > 0 && page >= nextTotalPages) {
           setPage(Math.max(0, nextTotalPages - 1));
           return;
         }
-        setAllWorkflows(pageRes.content);
+        setSchedules(schedRes.content);
         setTotalPages(nextTotalPages);
-        setTotalElements(pageRes.totalElements ?? pageRes.content.length);
+        setTotalElements(schedRes.totalElements ?? schedRes.content.length);
+        setWorkflows(wfRes.content);
+        setWorkflowIdInput((prev) =>
+          prev || (wfRes.content[0] ? String(wfRes.content[0].id) : ""),
+        );
         setError(null);
       })
       .catch((err) => {
@@ -196,763 +250,638 @@ export default function SchedulesView() {
       });
   }, [page]);
 
-  const scheduledWorkflows = useMemo(
-    () => extractScheduledWorkflows(allWorkflows),
-    [allWorkflows],
-  );
+  const metrics = useMemo(() => {
+    let active = 0;
+    let paused = 0;
+    let disabled = 0;
+    for (const s of schedules) {
+      if (!s.enabled) disabled += 1;
+      else if (s.paused) paused += 1;
+      else active += 1;
+    }
+    return {
+      total: totalElements || schedules.length,
+      active,
+      paused,
+      disabled,
+    };
+  }, [schedules, totalElements]);
 
-  const metrics = useMemo(
-    () => computeScheduleOverviewMetrics(scheduledWorkflows),
-    [scheduledWorkflows],
-  );
+  const filteredSchedules = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return schedules.filter((s) => {
+      if (statusFilter === "ACTIVE" && (!s.enabled || s.paused)) return false;
+      if (statusFilter === "PAUSED" && (!s.enabled || !s.paused)) return false;
+      if (statusFilter === "DISABLED" && s.enabled) return false;
+      if (!q) return true;
+      return (
+        s.name.toLowerCase().includes(q) ||
+        s.workflowName.toLowerCase().includes(q) ||
+        s.cronExpression.toLowerCase().includes(q) ||
+        s.timezone.toLowerCase().includes(q) ||
+        String(s.id).includes(q)
+      );
+    });
+  }, [schedules, searchQuery, statusFilter]);
 
-  const visibleSchedules = useMemo(
-    () =>
-      filterAndSortSchedules(
-        scheduledWorkflows,
-        searchQuery,
-        statusFilter,
-        timingFilter,
-        sortKey,
-      ),
-    [scheduledWorkflows, searchQuery, statusFilter, timingFilter, sortKey],
-  );
-
-  const handleLifecycleAction = async (
-    wf: Workflow,
-    action: WorkflowLifecycleAction,
+  const handleLifecycle = async (
+    schedule: WorkflowSchedule,
+    action: ScheduleLifecycleAction,
   ) => {
-    if (actionBusyId !== null) return;
-    const actionGen = ++fetchGenRef.current;
     const token = readAuthToken();
-    setActionBusyId(wf.id);
+    setActionBusyId(schedule.id);
     setFeedbackError(null);
     setFeedbackSuccess(null);
     try {
-      const updated = await triggerWorkflowAction(wf.id, action, token);
-      if (!isMountedRef.current || fetchGenRef.current !== actionGen) return;
-      setAllWorkflows((prev) =>
+      const updated = await triggerScheduleLifecycle(schedule.id, action, token);
+      setSchedules((prev) =>
         prev.map((item) => (item.id === updated.id ? updated : item)),
       );
-      setFeedbackSuccess(
-        `Scheduled workflow #${updated.id} (${updated.name}) transitioned to ${updated.status}.`,
-      );
-      void loadSchedules(page);
+      setFeedbackSuccess(`Schedule "${updated.name}" updated (${action}).`);
     } catch (err) {
-      if (!isMountedRef.current) return;
       setFeedbackError(
-        err instanceof Error
-          ? err.message
-          : `Failed to ${action} schedule #${wf.id}.`,
+        err instanceof Error ? err.message : `Failed to ${action} schedule.`,
       );
     } finally {
-      if (isMountedRef.current) setActionBusyId(null);
+      setActionBusyId(null);
     }
   };
 
-  const handleSelectSourceWorkflow = (rawId: string) => {
-    setSourceWorkflowId(rawId);
-    if (!rawId) return;
-    const found = allWorkflows.find((w) => String(w.id) === rawId);
-    if (found) {
-      setCreateName(`${found.name} (Scheduled)`);
-      setCreateGoal(found.goal ?? "");
+  const handleDelete = async (schedule: WorkflowSchedule) => {
+    const token = readAuthToken();
+    setActionBusyId(schedule.id);
+    setFeedbackError(null);
+    setFeedbackSuccess(null);
+    try {
+      await deleteSchedule(schedule.id, token);
+      setConfirmDelete(null);
+      setFeedbackSuccess(`Schedule "${schedule.name}" deleted.`);
+      await loadData(page);
+    } catch (err) {
+      setFeedbackError(
+        err instanceof Error ? err.message : "Failed to delete schedule.",
+      );
+    } finally {
+      setActionBusyId(null);
     }
   };
 
-  const handleCreateSchedule = async () => {
-    if (creating) return;
-    const validation = validateScheduleCreateInput({
-      name: createName,
-      goal: createGoal,
-      scheduledAtLocal: createScheduledAt,
-    });
-    if (!validation.valid) {
-      setCreateError(validation.error);
+  const handlePreview = async () => {
+    setPreviewLoading(true);
+    setCreateError(null);
+    try {
+      const res = await previewCronSchedule(
+        cronInput.trim(),
+        timezoneInput.trim(),
+        5,
+        readAuthToken(),
+      );
+      setPreview(res);
+    } catch (err) {
+      setPreview(null);
+      setCreateError(
+        err instanceof Error ? err.message : "Invalid cron expression or timezone.",
+      );
+    } finally {
+      setPreviewLoading(false);
+    }
+  };
+
+  const handleCreate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setCreateError(null);
+
+    const workflowId = Number(workflowIdInput);
+    if (!Number.isFinite(workflowId) || workflowId <= 0) {
+      setCreateError("Select a valid target workflow.");
+      return;
+    }
+    if (!nameInput.trim()) {
+      setCreateError("Schedule name is required.");
+      return;
+    }
+    if (!cronInput.trim()) {
+      setCreateError("Cron expression is required.");
+      return;
+    }
+    if (!timezoneInput.trim()) {
+      setCreateError("IANA timezone is required.");
+      return;
+    }
+    const pinnedNum =
+      versionPolicy === "PINNED_VERSION" ? Number(pinnedVersionInput) : null;
+    if (
+      versionPolicy === "PINNED_VERSION" &&
+      (!pinnedNum || !Number.isInteger(pinnedNum) || pinnedNum < 1)
+    ) {
+      setCreateError("Pinned version number must be a positive integer.");
       return;
     }
 
-    const token = readAuthToken();
     setCreating(true);
-    setCreateError(null);
     try {
-      const scheduledAt = formatLocalDateTimeForBackend(createScheduledAt);
-      let payload = {
-        name: createName.trim(),
-        goal: createGoal.trim(),
-        scheduledAt,
-        tasks: [] as ReturnType<typeof buildDuplicateWorkflowPayload>["tasks"],
-      };
-
-      if (sourceWorkflowId) {
-        const src = allWorkflows.find((w) => String(w.id) === sourceWorkflowId);
-        if (!src) {
-          throw new Error(
-            "Selected template workflow is no longer loaded. Refresh and try again.",
-          );
-        }
-        const sourceTasks = [];
-          let taskPage = 0;
-          let taskTotalPages = 1;
-          const MAX_TASK_PAGES = 20;
-          while (taskPage < taskTotalPages) {
-            if (taskPage >= MAX_TASK_PAGES) {
-              throw new Error(
-                "Source workflow has too many task pages to schedule as a copy.",
-              );
-            }
-            const pageData = await getWorkflowTasksPage(
-              src.id,
-              token,
-              taskPage,
-              100,
-            );
-            sourceTasks.push(...pageData.content);
-            taskTotalPages =
-              pageData.totalPages ??
-              (pageData.last ? taskPage + 1 : taskPage + 2);
-            if (pageData.last || pageData.content.length === 0) break;
-            taskPage += 1;
-          }
-        const dupPayload = buildDuplicateWorkflowPayload(
-          src,
-          sourceTasks,
-          createName,
-          createGoal,
-        );
-        payload = { ...dupPayload, scheduledAt };
-      }
-
-      const created = await createWorkflow(payload, token);
-      if (!isMountedRef.current) return;
+      const created = await createSchedule(
+        {
+          workflowId,
+          name: nameInput.trim(),
+          cronExpression: cronInput.trim(),
+          timezone: timezoneInput.trim(),
+          enabled: enabledInput,
+          versionPolicy,
+          pinnedVersionNumber: pinnedNum,
+          missedFirePolicy,
+          concurrencyPolicy,
+        },
+        readAuthToken(),
+      );
       setCreateOpen(false);
-      setSourceWorkflowId("");
-      setCreateName("");
-      setCreateGoal("");
-      router.push(`/schedules/${created.id}`);
+      setNameInput("");
+      setPreview(null);
+      setFeedbackSuccess(`Created recurring schedule "${created.name}".`);
+      await loadData(0);
     } catch (err) {
-      if (!isMountedRef.current) return;
       setCreateError(
         err instanceof Error ? err.message : "Failed to create schedule.",
       );
     } finally {
-      if (isMountedRef.current) setCreating(false);
+      setCreating(false);
     }
   };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       <PageHeader
-        title="Schedules"
-        subtitle="Manage one-time scheduled workflow executions, upcoming triggers, and scheduler recovery."
-        breadcrumbs={[
-          { label: "OrynX", href: "/" },
-          { label: "Schedules" },
-        ]}
+        title="Recurring Schedules"
+        subtitle="Timezone-aware durable cron schedules backed by distributed PostgreSQL leasing and immutable workflow version policies."
         actions={
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-2">
             <Button
               variant="outlined"
               size="small"
+              startIcon={<RefreshCw className="h-4 w-4" />}
+              onClick={() => void loadData(page)}
               disabled={loading}
-              onClick={() => void loadSchedules(page)}
-              startIcon={<RefreshCw className="h-3.5 w-3.5" />}
             >
               Refresh
             </Button>
-            <Link href="/designer">
-              <Button
-                variant="outlined"
-                size="small"
-                startIcon={<GitBranch className="h-3.5 w-3.5" />}
-              >
-                Open Designer
-              </Button>
-            </Link>
             <Button
               variant="contained"
               size="small"
+              startIcon={<Plus className="h-4 w-4" />}
               onClick={() => {
                 setCreateError(null);
-                setCreateScheduledAt(buildPresetLocalDateTime(60));
+                setPreview(null);
                 setCreateOpen(true);
               }}
-              startIcon={<Plus className="h-3.5 w-3.5" />}
             >
-              Schedule Workflow
+              New Schedule
             </Button>
           </div>
         }
       />
 
       {!hasAuthToken && (
-        <div
-          role="status"
-          className="flex items-start gap-2.5 rounded-lg border border-[#D6A35D]/35 bg-[#D6A35D]/10 px-3.5 py-2.5 text-xs text-[#E4B87A]"
-        >
-          <Info
-            className="mt-0.5 h-4 w-4 shrink-0 text-[#D6A35D]"
-            aria-hidden="true"
-          />
-          <span>
-            No local JWT token detected (<code className="font-mono">orynx_token</code>). Scheduling API requests require authentication when security is enabled.
-          </span>
-        </div>
-      )}
-
-      <div
-        role="note"
-        className="flex items-start gap-2.5 rounded-lg border border-[#30363D] bg-[#161A1F] px-3.5 py-2.5 text-xs text-[#9AA3AD]"
-      >
-        <CalendarClock
-          className="mt-0.5 h-4 w-4 shrink-0 text-[#4FB8A9]"
-          aria-hidden="true"
-        />
-        <p className="leading-5">
-          <span className="font-medium text-[#E6E8EB]">
-            One-time scheduled execution:
-          </span>{" "}
-          <code className="font-mono">orchestrator-service</code> polls due{" "}
-          <code className="font-mono">CREATED</code> workflows every 10s using{" "}
-          <code className="font-mono">scheduledAt</code> (server{" "}
-          <code className="font-mono">LocalDateTime</code>; browser timezone{" "}
-          <code className="font-mono">{browserTz}</code>). Recurring/cron rules and schedule edit/delete endpoints are not yet exposed by the backend.
-        </p>
-      </div>
-
-      {feedbackError && (
-        <ErrorState
-          compact
-          title="Schedule action failed"
-          message={feedbackError}
-          onRetry={() => setFeedbackError(null)}
-        />
-      )}
-
-      {feedbackSuccess && (
-        <div
-          role="status"
-          className="flex items-center justify-between gap-2 rounded-lg border border-[#3D9970]/40 bg-[#3D9970]/12 px-3.5 py-2 text-xs text-[#5CC293]"
-        >
-          <span>{feedbackSuccess}</span>
-          <button
-            type="button"
-            onClick={() => setFeedbackSuccess(null)}
-            aria-label="Dismiss notification"
-            className="rounded p-0.5 text-[#5CC293] hover:bg-[#3D9970]/20"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
+        <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200">
+          No active auth token found in browser storage. Sign in via{" "}
+          <Link href="/login" className="underline">
+            Login
+          </Link>{" "}
+          if requests return 401.
         </div>
       )}
 
       <StatStrip>
-        <StatTile label="Scheduled (Page)" value={metrics.totalScheduled} />
-        <StatTile label="Upcoming" value={metrics.upcomingCount} tone="info" />
-        <StatTile
-          label="Due / Running"
-          value={metrics.dueOrRunningCount}
-          tone="warning"
-        />
-        <StatTile label="Paused" value={metrics.pausedCount} tone="warning" />
-        <StatTile
-          label="Executed"
-          value={metrics.completedCount}
-          tone="success"
-        />
-        <StatTile label="Failed" value={metrics.failedCount} tone="error" />
+        <StatTile label="Total Schedules" value={metrics.total} />
+        <StatTile label="Active (Page)" value={metrics.active} />
+        <StatTile label="Paused (Page)" value={metrics.paused} />
+        <StatTile label="Disabled (Page)" value={metrics.disabled} />
       </StatStrip>
 
-      {/* Search, Filter & Sort Toolbar */}
-      <div className="flex flex-col gap-3 rounded-lg border border-[#30363D] bg-[#161A1F] p-3 lg:flex-row lg:items-center lg:justify-between">
-        <div className="relative flex-1">
-          <Search
-            className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#9AA3AD]"
-            aria-hidden="true"
-          />
+      {feedbackError && (
+        <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-2.5 text-sm text-red-200">
+          {feedbackError}
+        </div>
+      )}
+      {feedbackSuccess && (
+        <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-sm text-emerald-200">
+          {feedbackSuccess}
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/[0.02] p-3">
+        <div className="relative min-w-[240px] flex-1">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
           <input
-            type="search"
+            type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search scheduled workflows by name, goal, or ID..."
-            aria-label="Search schedules"
-            className="h-9 w-full rounded-md border border-[#30363D] bg-[#111418] pl-9 pr-8 text-xs text-[#E6E8EB] placeholder:text-[#737D88] focus:border-[#2F8F83] focus:outline-none"
+            placeholder="Search by schedule, workflow, cron, or timezone..."
+            className="w-full rounded-lg border border-white/10 bg-black/30 py-2 pl-9 pr-3 text-sm text-slate-100 placeholder:text-slate-500 focus:border-cyan-400/50 focus:outline-none"
           />
-          {searchQuery && (
-            <button
-              type="button"
-              onClick={() => setSearchQuery("")}
-              aria-label="Clear schedule search"
-              className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-[#9AA3AD] hover:text-[#E6E8EB]"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          )}
         </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <label className="flex items-center gap-1.5 text-xs text-[#9AA3AD]">
-            <span>Timing</span>
-            <select
-              aria-label="Filter by schedule timing"
-              value={timingFilter}
-              onChange={(e) =>
-                setTimingFilter(e.target.value as ScheduleTimingFilter)
-              }
-              className="h-9 rounded-md border border-[#30363D] bg-[#111418] px-2.5 text-xs text-[#E6E8EB] focus:border-[#2F8F83] focus:outline-none"
+        <div className="flex items-center gap-2">
+          {(["ALL", "ACTIVE", "PAUSED", "DISABLED"] as const).map((status) => (
+            <button
+              key={status}
+              type="button"
+              onClick={() => setStatusFilter(status)}
+              className={`rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+                statusFilter === status
+                  ? "bg-cyan-500/20 text-cyan-200 ring-1 ring-cyan-400/40"
+                  : "bg-white/5 text-slate-300 hover:bg-white/10"
+              }`}
             >
-              <option value="ALL">All timings</option>
-              <option value="UPCOMING">Upcoming</option>
-              <option value="DUE">Due / Running</option>
-              <option value="EXECUTED">Executed / Terminal</option>
-            </select>
-          </label>
-
-          <label className="flex items-center gap-1.5 text-xs text-[#9AA3AD]">
-            <span>Status</span>
-            <select
-              aria-label="Filter by schedule status"
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-              className="h-9 rounded-md border border-[#30363D] bg-[#111418] px-2.5 text-xs text-[#E6E8EB] focus:border-[#2F8F83] focus:outline-none"
-            >
-              {WORKFLOW_STATUS_OPTIONS.map((status) => (
-                <option key={status} value={status}>
-                  {status === "ALL" ? "All statuses" : status}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <label className="flex items-center gap-1.5 text-xs text-[#9AA3AD]">
-            <span>Sort</span>
-            <select
-              aria-label="Sort schedules"
-              value={sortKey}
-              onChange={(e) => setSortKey(e.target.value as ScheduleSortKey)}
-              className="h-9 rounded-md border border-[#30363D] bg-[#111418] px-2.5 text-xs text-[#E6E8EB] focus:border-[#2F8F83] focus:outline-none"
-            >
-              {SCHEDULE_SORT_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-          </label>
+              {status}
+            </button>
+          ))}
         </div>
       </div>
 
-      {/* Main Schedule Listing */}
       {loading ? (
-        <LoadingSkeleton rows={5} height={48} />
+        <LoadingSkeleton rows={5} />
       ) : error ? (
-        <ErrorState
-          title="Unable to load schedules"
-          message={error}
-          onRetry={() => void loadSchedules(page)}
-        />
-      ) : visibleSchedules.length === 0 ? (
+        <ErrorState message={error} onRetry={() => void loadData(page)} />
+      ) : filteredSchedules.length === 0 ? (
         <EmptyState
-          title={
-            searchQuery || statusFilter !== "ALL" || timingFilter !== "ALL"
-              ? "No schedules match current filters"
-              : "No scheduled workflows found"
-          }
-          description={
-            searchQuery || statusFilter !== "ALL" || timingFilter !== "ALL"
-              ? "Clear your search or reset timing/status filters to view scheduled workflows."
-              : "Schedule a new workflow execution or clone an existing workflow DAG with a future scheduledAt timestamp."
-          }
+          title="No recurring schedules found"
+          description="Create a cron schedule to trigger workflows automatically across distributed orchestrators."
           action={
-            searchQuery || statusFilter !== "ALL" || timingFilter !== "ALL" ? (
-              <Button
-                variant="outlined"
-                size="small"
-                onClick={() => {
-                  setSearchQuery("");
-                  setStatusFilter("ALL");
-                  setTimingFilter("ALL");
-                }}
-              >
-                Reset filters
-              </Button>
-            ) : (
-              <Button
-                variant="contained"
-                size="small"
-                onClick={() => {
-                  setCreateError(null);
-                  setCreateScheduledAt(buildPresetLocalDateTime(60));
-                  setCreateOpen(true);
-                }}
-                startIcon={<Plus className="h-3.5 w-3.5" />}
-              >
-                Schedule Workflow
-              </Button>
-            )
+            <Button
+              variant="contained"
+              size="small"
+              startIcon={<Plus className="h-4 w-4" />}
+              onClick={() => setCreateOpen(true)}
+            >
+              Create Schedule
+            </Button>
           }
         />
       ) : (
-        <div className="overflow-hidden rounded-lg border border-[#30363D] bg-[#161A1F]">
-          {/* Desktop Table */}
-          <div className="hidden overflow-x-auto md:block">
-            <table className="w-full border-collapse text-left text-xs">
-              <thead>
-                <tr className="border-b border-[#30363D] bg-[#20252B] text-[11px] font-medium uppercase tracking-wider text-[#9AA3AD]">
-                  <th className="px-4 py-2.5">Schedule / Workflow</th>
-                  <th className="px-3 py-2.5">Status &amp; Timing</th>
-                  <th className="px-3 py-2.5">Type</th>
-                  <th className="px-3 py-2.5">Scheduled For</th>
-                  <th className="px-3 py-2.5">Last / Active Run</th>
-                  <th className="px-4 py-2.5 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#252A31]">
-                {visibleSchedules.map((wf) => {
-                  const busy = actionBusyId === wf.id;
-                  const timing = getScheduleTimingState(wf);
-                  const actions = getAvailableLifecycleActions(wf.status);
-                  const canTriggerNow = wf.status.toUpperCase() === "CREATED";
-                  const canCancel = actions.confirmRequired.includes("cancel");
-
-                  return (
-                    <tr
-                      key={wf.id}
-                      className="transition-colors hover:bg-[#20252B]/70"
-                    >
-                      <td className="max-w-[340px] px-4 py-3">
-                        <div className="flex items-center gap-2">
-                          <span className="shrink-0 rounded border border-[#30363D] bg-[#111418] px-1.5 py-0.5 font-mono text-[11px] text-[#9AA3AD]">
-                            #{wf.id}
-                          </span>
-                          <Link
-                            href={`/schedules/${wf.id}`}
-                            className="truncate font-medium text-[#E6E8EB] transition-colors hover:text-[#4FB8A9]"
+        <div className="overflow-x-auto rounded-xl border border-white/10 bg-white/[0.02]">
+          <table className="w-full border-collapse text-left text-sm">
+            <thead>
+              <tr className="border-b border-white/10 text-xs uppercase tracking-wider text-slate-400">
+                <th className="px-4 py-3">Schedule</th>
+                <th className="px-4 py-3">Workflow</th>
+                <th className="px-4 py-3">Cron & Timezone</th>
+                <th className="px-4 py-3">Policies</th>
+                <th className="px-4 py-3">Next Fire</th>
+                <th className="px-4 py-3">Status</th>
+                <th className="px-4 py-3 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-white/5">
+              {filteredSchedules.map((s) => {
+                const badge = getScheduleStatusBadge(s);
+                const busy = actionBusyId === s.id;
+                return (
+                  <tr key={s.id} className="hover:bg-white/[0.03]">
+                    <td className="px-4 py-3">
+                      <Link
+                        href={`/schedules/${s.id}`}
+                        className="font-medium text-cyan-300 hover:underline"
+                      >
+                        {s.name}
+                      </Link>
+                      <div className="text-xs text-slate-400">
+                        #{s.id} · gen {s.scheduleGeneration}
+                      </div>
+                    </td>
+                    <td className="px-4 py-3">
+                      <Link
+                        href={`/workflows/${s.workflowId}`}
+                        className="text-slate-200 hover:text-cyan-300 hover:underline"
+                      >
+                        {s.workflowName}
+                      </Link>
+                      <div className="text-xs text-slate-400">
+                        Workflow #{s.workflowId}
+                      </div>
+                    </td>
+                    <td className="px-4 py-3 font-mono text-xs text-slate-200">
+                      <div>{s.cronExpression}</div>
+                      <div className="text-slate-400">{s.timezone}</div>
+                    </td>
+                    <td className="px-4 py-3 text-xs text-slate-300">
+                      <div>
+                        {s.versionPolicy === "PINNED_VERSION"
+                          ? `Pinned v${s.pinnedVersionNumber ?? "?"}`
+                          : "Latest Version"}
+                      </div>
+                      <div className="text-slate-400">
+                        {s.missedFirePolicy} · {s.concurrencyPolicy}
+                      </div>
+                    </td>
+                    <td className="px-4 py-3 text-xs text-slate-200">
+                      <div className="flex items-center gap-1.5">
+                        <Clock className="h-3.5 w-3.5 text-slate-400" />
+                        <span>{formatEpochInZone(s.nextFireAt, s.timezone)}</span>
+                      </div>
+                      {s.lastFireAt && (
+                        <div className="text-slate-400">
+                          Last: {formatEpochInZone(s.lastFireAt, s.timezone)}
+                        </div>
+                      )}
+                    </td>
+                    <td className="px-4 py-3">
+                      <StatusBadge status={badge.label} tone={badge.tone} />
+                    </td>
+                    <td className="px-4 py-3 text-right">
+                      <div className="inline-flex items-center gap-1">
+                        {s.paused ? (
+                          <IconButton
+                            size="small"
+                            title="Resume schedule"
+                            disabled={busy}
+                            onClick={() => void handleLifecycle(s, "resume")}
                           >
-                            {wf.name}
-                          </Link>
-                        </div>
-                        <p className="mt-1 truncate text-[11px] text-[#9AA3AD]">
-                          {wf.goal || "No goal description"}
-                        </p>
-                      </td>
-
-                      <td className="whitespace-nowrap px-3 py-3">
-                        <div className="flex items-center gap-1.5">
-                          <StatusBadge status={wf.status} />
-                          <StatusBadge
-                            status={timing.label}
-                            tone={timing.tone}
-                          />
-                        </div>
-                      </td>
-
-                      <td className="whitespace-nowrap px-3 py-3 font-mono text-[11px] text-[#9AA3AD]">
-                        One-time
-                      </td>
-
-                      <td className="whitespace-nowrap px-3 py-3">
-                        <p className="font-mono text-[11px] text-[#E6E8EB]">
-                          {formatScheduledAtDisplay(wf.scheduledAt)}
-                        </p>
-                        <p className="mt-0.5 font-mono text-[10px] text-[#9AA3AD]">
-                          {timing.relativeText}
-                        </p>
-                      </td>
-
-                      <td className="whitespace-nowrap px-3 py-3 font-mono text-[11px] text-[#9AA3AD]">
-                        {wf.startedAt ? (
-                          <span>
-                            {formatEpochTimestamp(wf.startedAt)} ·{" "}
-                            {formatDurationMs(wf.startedAt, wf.completedAt)}
-                          </span>
+                            <Play className="h-4 w-4 text-emerald-300" />
+                          </IconButton>
                         ) : (
-                          "Not triggered"
-                        )}
-                      </td>
-
-                      <td className="whitespace-nowrap px-4 py-3 text-right">
-                        <div className="inline-flex items-center justify-end gap-1.5">
-                          {canTriggerNow && (
-                            <Button
-                              variant="outlined"
-                              size="small"
-                              disabled={busy}
-                              onClick={() =>
-                                setConfirmAction({
-                                  workflow: wf,
-                                  action: "start",
-                                })
-                              }
-                              startIcon={<Play className="h-3 w-3" />}
-                            >
-                              Trigger Now
-                            </Button>
-                          )}
-                          {canCancel && (
-                            <Button
-                              variant="outlined"
-                              color="error"
-                              size="small"
-                              disabled={busy}
-                              onClick={() =>
-                                setConfirmAction({
-                                  workflow: wf,
-                                  action: "cancel",
-                                })
-                              }
-                              startIcon={<Square className="h-3 w-3" />}
-                            >
-                              Cancel
-                            </Button>
-                          )}
-                          <Link
-                            href={`/schedules/${wf.id}`}
-                            className="inline-flex h-7 items-center gap-1 rounded border border-[#30363D] bg-[#111418] px-2.5 text-[11px] font-medium text-[#E6E8EB] transition-colors hover:border-[#2F8F83]/60 hover:text-[#4FB8A9]"
+                          <IconButton
+                            size="small"
+                            title="Pause schedule"
+                            disabled={busy}
+                            onClick={() => void handleLifecycle(s, "pause")}
                           >
-                            Details
-                            <ArrowRight
-                              className="h-3 w-3"
-                              aria-hidden="true"
-                            />
-                          </Link>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-
-          {/* Mobile Cards */}
-          <div className="divide-y divide-[#252A31] md:hidden">
-            {visibleSchedules.map((wf) => {
-              const timing = getScheduleTimingState(wf);
-              return (
-                <div key={wf.id} className="space-y-2.5 p-3.5">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="rounded border border-[#30363D] bg-[#111418] px-1.5 py-0.5 font-mono text-[11px] text-[#9AA3AD]">
-                          #{wf.id}
-                        </span>
-                        <Link
-                          href={`/schedules/${wf.id}`}
-                          className="truncate text-xs font-medium text-[#E6E8EB] hover:text-[#4FB8A9]"
+                            <Pause className="h-4 w-4 text-amber-300" />
+                          </IconButton>
+                        )}
+                        <IconButton
+                          size="small"
+                          title={s.enabled ? "Disable schedule" : "Enable schedule"}
+                          disabled={busy}
+                          onClick={() =>
+                            void handleLifecycle(s, s.enabled ? "disable" : "enable")
+                          }
                         >
-                          {wf.name}
+                          <Power
+                            className={`h-4 w-4 ${
+                              s.enabled ? "text-cyan-300" : "text-slate-400"
+                            }`}
+                          />
+                        </IconButton>
+                        <IconButton
+                          size="small"
+                          title="Delete schedule"
+                          disabled={busy}
+                          onClick={() => setConfirmDelete(s)}
+                        >
+                          <Trash2 className="h-4 w-4 text-red-400" />
+                        </IconButton>
+                        <Link
+                          href={`/schedules/${s.id}`}
+                          className="ml-1 inline-flex items-center rounded p-1 text-slate-300 hover:bg-white/10"
+                          title="Inspect schedule"
+                        >
+                          <ArrowRight className="h-4 w-4" />
                         </Link>
                       </div>
-                      <p className="mt-1 font-mono text-[11px] text-[#9AA3AD]">
-                        {formatScheduledAtDisplay(wf.scheduledAt)} ({timing.relativeText})
-                      </p>
-                    </div>
-                    <StatusBadge status={wf.status} />
-                  </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
 
-                  <div className="flex items-center justify-between gap-2 text-[11px]">
-                    <span className="font-mono text-[#9AA3AD]">One-time</span>
-                    <div className="flex items-center gap-1.5">
-                      <Link
-                        href={`/schedules/${wf.id}`}
-                        className="rounded border border-[#30363D] bg-[#111418] px-2.5 py-1 font-medium text-[#E6E8EB]"
-                      >
-                        Details
-                      </Link>
-                      <Link
-                        href={`/workflows/${wf.id}`}
-                        className="rounded border border-[#30363D] bg-[#111418] px-2.5 py-1 font-medium text-[#4FB8A9]"
-                      >
-                        Execution
-                      </Link>
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-
-          {/* Pagination Footer */}
-          <div className="flex flex-col gap-2 border-t border-[#30363D] bg-[#20252B]/50 px-4 py-2.5 text-[11px] text-[#9AA3AD] sm:flex-row sm:items-center sm:justify-between">
-            <span>
-              Showing {visibleSchedules.length} scheduled workflow(s) from page{" "}
-              {page + 1}
-              {totalPages > 0 ? ` of ${totalPages}` : ""} ({totalElements} total
-              workflows).
-            </span>
-            <div className="flex items-center gap-1.5">
-              <Button
-                variant="outlined"
-                size="small"
-                disabled={page === 0 || loading}
-                onClick={() => setPage((p) => Math.max(0, p - 1))}
-                startIcon={<ChevronLeft className="h-3.5 w-3.5" />}
-              >
-                Prev
-              </Button>
-              <Button
-                variant="outlined"
-                size="small"
-                disabled={totalPages === 0 || page + 1 >= totalPages || loading}
-                onClick={() => setPage((p) => p + 1)}
-                endIcon={<ChevronRight className="h-3.5 w-3.5" />}
-              >
-                Next
-              </Button>
-            </div>
+      {totalPages > 1 && (
+        <div className="flex items-center justify-between text-xs text-slate-400">
+          <span>
+            Page {page + 1} of {totalPages} ({totalElements} total)
+          </span>
+          <div className="flex items-center gap-2">
+            <Button
+              size="small"
+              variant="outlined"
+              disabled={page <= 0}
+              onClick={() => setPage((p) => Math.max(0, p - 1))}
+              startIcon={<ChevronLeft className="h-4 w-4" />}
+            >
+              Prev
+            </Button>
+            <Button
+              size="small"
+              variant="outlined"
+              disabled={page + 1 >= totalPages}
+              onClick={() => setPage((p) => p + 1)}
+              endIcon={<ChevronRight className="h-4 w-4" />}
+            >
+              Next
+            </Button>
           </div>
         </div>
       )}
 
-      {/* Schedule Creation Dialog */}
       <Dialog
         open={createOpen}
         onClose={() => !creating && setCreateOpen(false)}
         maxWidth="sm"
         fullWidth
-        aria-labelledby="create-schedule-dialog-title"
       >
         <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            void handleCreateSchedule();
-          }}
-          className="border border-[#30363D] bg-[#161A1F] p-5"
+          onSubmit={(e) => void handleCreate(e)}
+          className="space-y-4 bg-[#0f172a] p-6 text-slate-100"
         >
-          <div className="flex items-center justify-between border-b border-[#30363D] pb-3">
-            <div>
-              <h2
-                id="create-schedule-dialog-title"
-                className="text-sm font-semibold text-[#E6E8EB]"
-              >
-                Schedule One-Time Workflow
-              </h2>
-              <p className="mt-0.5 text-xs text-[#9AA3AD]">
-                Creates a scheduled workflow using server LocalDateTime (no timezone offset persisted; browser: {browserTz}).
-              </p>
+          <div className="flex items-center justify-between border-b border-white/10 pb-3">
+            <div className="flex items-center gap-2">
+              <CalendarClock className="h-5 w-5 text-cyan-400" />
+              <h2 className="text-lg font-semibold">New Recurring Schedule</h2>
             </div>
             <IconButton
-              aria-label="Close schedule dialog"
+              size="small"
               onClick={() => !creating && setCreateOpen(false)}
             >
-              <X className="h-4 w-4 text-[#9AA3AD]" />
+              <X className="h-4 w-4 text-slate-300" />
             </IconButton>
           </div>
 
-          <div className="mt-4 space-y-3">
-            {createError && (
-              <ErrorState
-                compact
-                title="Schedule validation failed"
-                message={createError}
-              />
-            )}
+          {createError && (
+            <div className="rounded border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-200">
+              {createError}
+            </div>
+          )}
 
-            <div>
-              <label
-                htmlFor="schedule-source-workflow"
-                className="block text-[11px] font-medium uppercase tracking-wider text-[#9AA3AD]"
-              >
-                Template Workflow (optional — copies sanitized DAG)
-              </label>
+          <div className="space-y-3 text-sm">
+            <label className="block">
+              <span className="mb-1 block text-xs text-slate-300">Workflow</span>
               <select
-                id="schedule-source-workflow"
-                value={sourceWorkflowId}
-                onChange={(e) => handleSelectSourceWorkflow(e.target.value)}
-                className="mt-1 h-9 w-full rounded-md border border-[#30363D] bg-[#111418] px-2.5 text-xs text-[#E6E8EB] focus:border-[#2F8F83] focus:outline-none"
+                value={workflowIdInput}
+                onChange={(e) => setWorkflowIdInput(e.target.value)}
+                className="w-full rounded-lg border border-white/15 bg-black/40 px-3 py-2 text-slate-100"
               >
-                <option value="">New standalone workflow (no tasks)</option>
-                {allWorkflows.map((wf) => (
-                  <option key={wf.id} value={String(wf.id)}>
-                    #{wf.id} · {wf.name} ({wf.status})
+                {workflows.map((wf) => (
+                  <option key={wf.id} value={wf.id}>
+                    #{wf.id} — {wf.name}
                   </option>
                 ))}
               </select>
-            </div>
+            </label>
 
-            <div>
-              <label
-                htmlFor="schedule-name-input"
-                className="block text-[11px] font-medium uppercase tracking-wider text-[#9AA3AD]"
-              >
-                Schedule / Workflow Name
-              </label>
+            <label className="block">
+              <span className="mb-1 block text-xs text-slate-300">
+                Schedule Name
+              </span>
               <input
-                id="schedule-name-input"
                 type="text"
-                value={createName}
-                onChange={(e) => setCreateName(e.target.value)}
-                placeholder="e.g. eod-ledger-close"
-                className="mt-1 h-9 w-full rounded-md border border-[#30363D] bg-[#111418] px-3 text-xs text-[#E6E8EB] placeholder:text-[#737D88] focus:border-[#2F8F83] focus:outline-none"
+                value={nameInput}
+                onChange={(e) => setNameInput(e.target.value)}
+                placeholder="e.g. Nightly ETL Sync"
+                className="w-full rounded-lg border border-white/15 bg-black/40 px-3 py-2 text-slate-100"
               />
-            </div>
+            </label>
 
             <div>
-              <label
-                htmlFor="schedule-goal-input"
-                className="block text-[11px] font-medium uppercase tracking-wider text-[#9AA3AD]"
-              >
-                Goal / Description
-              </label>
-              <textarea
-                id="schedule-goal-input"
-                rows={2}
-                value={createGoal}
-                onChange={(e) => setCreateGoal(e.target.value)}
-                placeholder="Describe what runs when scheduled..."
-                className="mt-1 w-full rounded-md border border-[#30363D] bg-[#111418] p-2.5 text-xs text-[#E6E8EB] placeholder:text-[#737D88] focus:border-[#2F8F83] focus:outline-none"
-              />
-            </div>
-
-            <div>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <label
-                  htmlFor="schedule-datetime-input"
-                  className="block text-[11px] font-medium uppercase tracking-wider text-[#9AA3AD]"
+              <span className="mb-1 block text-xs text-slate-300">
+                Cron Expression (5-field Unix or 6-field Spring)
+              </span>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={cronInput}
+                  onChange={(e) => setCronInput(e.target.value)}
+                  placeholder="0 */5 * * * *"
+                  className="flex-1 rounded-lg border border-white/15 bg-black/40 px-3 py-2 font-mono text-xs text-slate-100"
+                />
+                <Button
+                  type="button"
+                  size="small"
+                  variant="outlined"
+                  disabled={previewLoading}
+                  onClick={() => void handlePreview()}
                 >
-                  Run At ({browserTz})
-                </label>
-                <div className="flex items-center gap-1.5">
-                  {[
-                    { label: "+15m", mins: 15 },
-                    { label: "+1h", mins: 60 },
-                    { label: "+24h", mins: 1440 },
-                  ].map((preset) => (
-                    <button
-                      key={preset.label}
-                      type="button"
-                      onClick={() =>
-                        setCreateScheduledAt(
-                          buildPresetLocalDateTime(preset.mins),
-                        )
-                      }
-                      className="rounded border border-[#30363D] bg-[#20252B] px-2 py-0.5 font-mono text-[10px] text-[#9AA3AD] hover:border-[#2F8F83] hover:text-[#4FB8A9]"
-                    >
-                      {preset.label}
-                    </button>
-                  ))}
-                </div>
+                  {previewLoading ? "..." : "Preview"}
+                </Button>
               </div>
-              <input
-                id="schedule-datetime-input"
-                type="datetime-local"
-                value={createScheduledAt}
-                onChange={(e) => setCreateScheduledAt(e.target.value)}
-                className="mt-1 h-9 w-full rounded-md border border-[#30363D] bg-[#111418] px-3 font-mono text-xs text-[#E6E8EB] focus:border-[#2F8F83] focus:outline-none"
-              />
-              <p className="mt-1 flex items-center gap-1.5 font-mono text-[10px] text-[#9AA3AD]">
-                <Clock className="h-3 w-3 shrink-0" aria-hidden="true" />
-                Payload:{" "}
-                {createScheduledAt
-                  ? formatLocalDateTimeForBackend(createScheduledAt)
-                  : "—"}
-              </p>
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                {CRON_PRESETS.map((preset) => (
+                  <button
+                    key={preset.value}
+                    type="button"
+                    onClick={() => setCronInput(preset.value)}
+                    className="rounded bg-white/5 px-2 py-0.5 text-[11px] text-slate-300 hover:bg-white/10"
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
             </div>
+
+            <label className="block">
+              <span className="mb-1 block text-xs text-slate-300">
+                IANA Timezone
+              </span>
+              <input
+                list="orynx-iana-tz"
+                value={timezoneInput}
+                onChange={(e) => setTimezoneInput(e.target.value)}
+                className="w-full rounded-lg border border-white/15 bg-black/40 px-3 py-2 text-slate-100"
+              />
+              <datalist id="orynx-iana-tz">
+                {timezoneOptions.map((tz) => (
+                  <option key={tz} value={tz} />
+                ))}
+              </datalist>
+            </label>
+
+            {preview && (
+              <div className="rounded-lg border border-cyan-500/30 bg-cyan-500/10 p-3 text-xs">
+                <div className="mb-1 font-medium text-cyan-200">
+                  Upcoming Fire Times ({preview.timezone})
+                </div>
+                <ul className="space-y-0.5 font-mono text-[11px] text-slate-200">
+                  {preview.upcomingFireTimes.map((ts) => (
+                    <li key={ts}>{formatEpochInZone(ts, preview.timezone)}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <label className="block">
+                <span className="mb-1 block text-xs text-slate-300">
+                  Version Policy
+                </span>
+                <select
+                  value={versionPolicy}
+                  onChange={(e) =>
+                    setVersionPolicy(e.target.value as ScheduleVersionPolicy)
+                  }
+                  className="w-full rounded-lg border border-white/15 bg-black/40 px-3 py-2 text-xs text-slate-100"
+                >
+                  <option value="CURRENT_VERSION_AT_FIRE_TIME">
+                    Current version at fire time
+                  </option>
+                  <option value="PINNED_VERSION">Pinned version</option>
+                </select>
+              </label>
+
+              {versionPolicy === "PINNED_VERSION" && (
+                <label className="block">
+                  <span className="mb-1 block text-xs text-slate-300">
+                    Pinned Version #
+                  </span>
+                  <input
+                    type="number"
+                    min={1}
+                    value={pinnedVersionInput}
+                    onChange={(e) => setPinnedVersionInput(e.target.value)}
+                    className="w-full rounded-lg border border-white/15 bg-black/40 px-3 py-2 text-xs text-slate-100"
+                  />
+                </label>
+              )}
+
+              <label className="block">
+                <span className="mb-1 block text-xs text-slate-300">
+                  Missed-Fire Policy
+                </span>
+                <select
+                  value={missedFirePolicy}
+                  onChange={(e) =>
+                    setMissedFirePolicy(e.target.value as MissedFirePolicy)
+                  }
+                  className="w-full rounded-lg border border-white/15 bg-black/40 px-3 py-2 text-xs text-slate-100"
+                >
+                  <option value="SKIP">SKIP</option>
+                  <option value="CATCH_UP_ONCE">CATCH_UP_ONCE</option>
+                  <option value="CATCH_UP_ALL">CATCH_UP_ALL</option>
+                </select>
+              </label>
+
+              <label className="block">
+                <span className="mb-1 block text-xs text-slate-300">
+                  Concurrency Policy
+                </span>
+                <select
+                  value={concurrencyPolicy}
+                  onChange={(e) =>
+                    setConcurrencyPolicy(
+                      e.target.value as ScheduleConcurrencyPolicy,
+                    )
+                  }
+                  className="w-full rounded-lg border border-white/15 bg-black/40 px-3 py-2 text-xs text-slate-100"
+                >
+                  <option value="FORBID_OVERLAPPING">FORBID_OVERLAPPING</option>
+                  <option value="SKIP_IF_RUNNING">SKIP_IF_RUNNING</option>
+                  <option value="ALLOW">ALLOW</option>
+                </select>
+              </label>
+            </div>
+
+            <label className="flex items-center gap-2 text-xs text-slate-300">
+              <input
+                type="checkbox"
+                checked={enabledInput}
+                onChange={(e) => setEnabledInput(e.target.checked)}
+              />
+              Enable schedule immediately
+            </label>
           </div>
 
-          <div className="mt-5 flex items-center justify-end gap-2 border-t border-[#30363D] pt-3">
+          <div className="flex justify-end gap-2 border-t border-white/10 pt-3">
             <Button
+              type="button"
               variant="outlined"
               size="small"
               disabled={creating}
@@ -965,59 +894,41 @@ export default function SchedulesView() {
               variant="contained"
               size="small"
               disabled={creating}
-              startIcon={<CalendarClock className="h-3.5 w-3.5" />}
             >
-              {creating ? "Scheduling..." : "Create Schedule"}
+              {creating ? "Creating..." : "Create Schedule"}
             </Button>
           </div>
         </form>
       </Dialog>
 
-      {/* Lifecycle Confirmation Dialog */}
       <Dialog
-        open={Boolean(confirmAction)}
-        onClose={() => actionBusyId === null && setConfirmAction(null)}
+        open={Boolean(confirmDelete)}
+        onClose={() => setConfirmDelete(null)}
         maxWidth="xs"
         fullWidth
-        aria-labelledby="schedule-action-confirm-title"
       >
-        {confirmAction && (
-          <div className="border border-[#30363D] bg-[#161A1F] p-5">
-            <h2
-              id="schedule-action-confirm-title"
-              className="text-sm font-semibold text-[#E6E8EB]"
-            >
-              {confirmAction.action === "cancel"
-                ? `Cancel Scheduled Workflow #${confirmAction.workflow.id}?`
-                : `Trigger Scheduled Workflow #${confirmAction.workflow.id} Now?`}
-            </h2>
-            <p className="mt-2 text-xs leading-5 text-[#9AA3AD]">
-              {confirmAction.action === "cancel"
-                ? `Cancelling ${confirmAction.workflow.name} transitions it to CANCELLED and prevents scheduled execution.`
-                : `Starting ${confirmAction.workflow.name} immediately executes it now rather than waiting for ${formatScheduledAtDisplay(confirmAction.workflow.scheduledAt)}.`}
+        {confirmDelete && (
+          <div className="space-y-4 bg-[#0f172a] p-5 text-slate-100">
+            <h3 className="text-base font-semibold">Delete Schedule?</h3>
+            <p className="text-sm text-slate-300">
+              Delete recurring schedule <strong>{confirmDelete.name}</strong>?
+              Existing workflow executions remain intact.
             </p>
-            <div className="mt-5 flex justify-end gap-2">
+            <div className="flex justify-end gap-2">
               <Button
-                variant="outlined"
                 size="small"
-                onClick={() => setConfirmAction(null)}
+                variant="outlined"
+                onClick={() => setConfirmDelete(null)}
               >
-                Keep Schedule
+                Cancel
               </Button>
               <Button
-                variant="contained"
-                color={confirmAction.action === "cancel" ? "error" : "primary"}
                 size="small"
-                disabled={actionBusyId !== null}
-                onClick={() => {
-                  const { workflow, action } = confirmAction;
-                  setConfirmAction(null);
-                  void handleLifecycleAction(workflow, action);
-                }}
+                variant="contained"
+                color="error"
+                onClick={() => void handleDelete(confirmDelete)}
               >
-                {confirmAction.action === "cancel"
-                  ? "Confirm Cancel"
-                  : "Confirm Trigger"}
+                Delete
               </Button>
             </div>
           </div>

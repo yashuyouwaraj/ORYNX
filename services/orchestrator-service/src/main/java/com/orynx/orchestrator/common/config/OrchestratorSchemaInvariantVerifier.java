@@ -46,7 +46,7 @@ public class OrchestratorSchemaInvariantVerifier implements ApplicationRunner {
         for (String table : List.of("workflows", "workflow_tasks", "workflow_task_dependencies",
                 "workflow_executions", "execution_events", "user_secrets",
                 "orchestrator_outbox_events", "orchestrator_outbox_replay_audit",
-                "workflow_versions")) {
+                "workflow_versions", "workflow_schedules", "schedule_executions")) {
             verifyIdentityOrDefault(table, "id", violations);
         }
 
@@ -58,6 +58,8 @@ public class OrchestratorSchemaInvariantVerifier implements ApplicationRunner {
                 List.of("event_id"), violations);
         verifyUniqueConstraint("workflow_versions", "uk_wf_versions_wf_num",
                 List.of("workflow_id", "version_number"), violations);
+        verifyUniqueConstraint("schedule_executions", "uk_sched_exec_logical_key",
+                List.of("logical_dispatch_key"), violations);
 
         // 3. Check constraints (token-normalized via pg_get_constraintdef)
         verifyCheckConstraintTokens("workflows", "workflows_status_check",
@@ -80,6 +82,9 @@ public class OrchestratorSchemaInvariantVerifier implements ApplicationRunner {
         verifyForeignKey("workflow_executions", "workflow_id", "workflows", violations);
         verifyForeignKey("workflow_versions", "workflow_id", "workflows", violations);
         verifyForeignKey("workflow_executions", "version_id", "workflow_versions", violations);
+        verifyForeignKey("workflow_schedules", "workflow_id", "workflows", violations);
+        verifyForeignKey("schedule_executions", "schedule_id", "workflow_schedules", violations);
+        verifyForeignKey("schedule_executions", "workflow_id", "workflows", violations);
         verifyForeignKeyWithDeleteRule("orchestrator_outbox_replay_audit", "outbox_event_id",
                 "orchestrator_outbox_events", "n", violations);
 
@@ -113,6 +118,11 @@ public class OrchestratorSchemaInvariantVerifier implements ApplicationRunner {
         verifyIndexColumns("workflow_executions", "idx_workflow_executions_wf_started", List.of("workflow_id", "started_at", "id"), violations);
         verifyIndexColumns("workflow_executions", "idx_workflow_executions_version", List.of("version_id"), violations);
         verifyIndexColumns("workflow_versions", "idx_wf_versions_wf_num", List.of("workflow_id", "version_number"), violations);
+        verifyIndexColumns("workflow_schedules", "idx_wf_schedules_user_id", List.of("user_id", "id"), violations);
+        verifyIndexColumns("workflow_schedules", "idx_wf_schedules_due_claim",
+                List.of("enabled", "paused", "next_fire_at", "claim_expires_at"), violations);
+        verifyIndexColumns("schedule_executions", "idx_sched_exec_schedule_ts",
+                List.of("schedule_id", "scheduled_fire_at", "id"), violations);
         verifyIndexColumns("execution_events", "idx_execution_events_wf_ts", List.of("workflow_id", "timestamp", "id"), violations);
         verifyIndexColumns("user_secrets", "idx_user_secrets_user", List.of("user_id"), violations);
         verifyPartialIndexColumns("orchestrator_outbox_events", "idx_orch_outbox_active_poll",

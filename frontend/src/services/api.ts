@@ -1,10 +1,16 @@
 import type {
+  CreateSchedulePayload,
   DashboardSummary,
+  NextFirePreview,
   PlatformHealth,
+  ScheduleExecution,
+  ScheduleLifecycleAction,
+  UpdateSchedulePayload,
   Workflow,
   WorkflowExecution,
   WorkflowExecutionAnalytics,
   WorkflowLifecycleAction,
+  WorkflowSchedule,
 } from "@/types/workflow";
 import type { WorkflowTaskNode } from "@/types/graph";
 import type {
@@ -618,4 +624,135 @@ export const getSigningKeyMetadata = async (
   );
   const envelope = (await response.json()) as ApiEnvelope<SigningKeyMetadata>;
   return envelope?.data ?? {};
+};
+
+export const createSchedule = async (
+  payload: CreateSchedulePayload,
+  token?: string,
+): Promise<WorkflowSchedule> => {
+  return mutateWithCorrelation<WorkflowSchedule>(
+    `${API_BASE_URL}/api/v1/schedules`,
+    "POST",
+    token,
+    payload,
+    "Failed to create schedule",
+  );
+};
+
+export const getSchedulesPage = async (
+  token?: string,
+  page = 0,
+  size = DEFAULT_PAGE_SIZE,
+): Promise<PageEnvelope<WorkflowSchedule>> => {
+  const response = await fetchWithCorrelation(
+    `${API_BASE_URL}/api/v1/schedules?page=${page}&size=${size}`,
+    token,
+    "Failed to fetch schedules",
+  );
+  const data = (await response.json()) as
+    | WorkflowSchedule[]
+    | PageEnvelope<WorkflowSchedule>;
+  return unwrapPageEnvelope(data, page, size);
+};
+
+export const getScheduleById = async (
+  scheduleId: number,
+  token?: string,
+): Promise<WorkflowSchedule> => {
+  const response = await fetchWithCorrelation(
+    `${API_BASE_URL}/api/v1/schedules/${scheduleId}`,
+    token,
+    "Failed to fetch schedule",
+  );
+  return response.json();
+};
+
+export const updateSchedule = async (
+  scheduleId: number,
+  payload: UpdateSchedulePayload,
+  token?: string,
+): Promise<WorkflowSchedule> => {
+  return mutateWithCorrelation<WorkflowSchedule>(
+    `${API_BASE_URL}/api/v1/schedules/${scheduleId}`,
+    "PUT",
+    token,
+    payload,
+    "Failed to update schedule",
+  );
+};
+
+export const deleteSchedule = async (
+  scheduleId: number,
+  token?: string,
+): Promise<void> => {
+  return mutateWithCorrelation<void>(
+    `${API_BASE_URL}/api/v1/schedules/${scheduleId}`,
+    "DELETE",
+    token,
+    undefined,
+    "Failed to delete schedule",
+  );
+};
+
+export const triggerScheduleLifecycle = async (
+  scheduleId: number,
+  action: ScheduleLifecycleAction,
+  token?: string,
+): Promise<WorkflowSchedule> => {
+  return mutateWithCorrelation<WorkflowSchedule>(
+    `${API_BASE_URL}/api/v1/schedules/${scheduleId}/${action}`,
+    "POST",
+    token,
+    undefined,
+    `Failed to ${action} schedule`,
+  );
+};
+
+export const getScheduleExecutionsPage = async (
+  scheduleId: number,
+  token?: string,
+  page = 0,
+  size = DEFAULT_PAGE_SIZE,
+): Promise<PageEnvelope<ScheduleExecution>> => {
+  const response = await fetchWithCorrelation(
+    `${API_BASE_URL}/api/v1/schedules/${scheduleId}/executions?page=${page}&size=${size}`,
+    token,
+    "Failed to fetch schedule executions",
+  );
+  const data = (await response.json()) as
+    | ScheduleExecution[]
+    | PageEnvelope<ScheduleExecution>;
+  return unwrapPageEnvelope(data, page, size);
+};
+
+export const getScheduleNextFire = async (
+  scheduleId: number,
+  count = 5,
+  token?: string,
+): Promise<NextFirePreview> => {
+  const response = await fetchWithCorrelation(
+    `${API_BASE_URL}/api/v1/schedules/${scheduleId}/next-fire?count=${count}`,
+    token,
+    "Failed to fetch schedule next fire preview",
+  );
+  return response.json();
+};
+
+export const previewCronSchedule = async (
+  cronExpression: string,
+  timezone: string,
+  count = 5,
+  token?: string,
+): Promise<NextFirePreview> => {
+  const query = new URLSearchParams({
+    cronExpression,
+    timezone,
+    count: String(count),
+  });
+  const response = await fetchWithCorrelation(
+    `${API_BASE_URL}/api/v1/schedules/preview?${query.toString()}`,
+    token,
+    "Failed to preview cron schedule",
+  );
+  return response.json();
 };
