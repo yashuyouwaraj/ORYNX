@@ -182,6 +182,16 @@ export default function CommandPalette({
         },
       },
       {
+        id: "nav-analytics",
+        group: "Navigation",
+        label: "Go to Workflow Analytics",
+        meta: "/analytics",
+        onSelect: () => {
+          closePalette();
+          router.push("/analytics");
+        },
+      },
+      {
         id: "nav-organization",
         group: "Navigation",
         label: "Go to Tenant & Organization",

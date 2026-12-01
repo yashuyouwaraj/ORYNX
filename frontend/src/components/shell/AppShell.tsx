@@ -8,6 +8,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
   Activity,
+  BarChart3,
   Building2,
   CalendarClock,
   ChevronRight,
@@ -179,6 +180,12 @@ export default function AppShell({
           router.push("/integrations");
           return;
         }
+        if (keyLower === "a") {
+          e.preventDefault();
+          clearChord();
+          router.push("/analytics");
+          return;
+        }
         clearChord();
       }
 
@@ -237,6 +244,9 @@ export default function AppShell({
     }
     if (id === "integrations") {
       return <Plug className={cls} aria-hidden="true" />;
+    }
+    if (id === "analytics") {
+      return <BarChart3 className={cls} aria-hidden="true" />;
     }
     return <LayoutGrid className={cls} aria-hidden="true" />;
   };
@@ -517,6 +527,7 @@ export default function AppShell({
               { keys: "G then P", desc: "Go to RBAC & Permissions" },
               { keys: "G then L", desc: "Go to Workflow Templates" },
               { keys: "G then I", desc: "Go to Integrations" },
+              { keys: "G then A", desc: "Go to Workflow Analytics" },
               { keys: "[", desc: "Toggle navigation sidebar" },
               { keys: "?", desc: "Show keyboard shortcuts" },
               { keys: "Esc", desc: "Close active modal or palette" },
