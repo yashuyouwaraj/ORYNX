@@ -112,6 +112,16 @@ export default function CommandPalette({
         },
       },
       {
+        id: "nav-workflows",
+        group: "Navigation",
+        label: "Go to Workflows",
+        meta: "/workflows",
+        onSelect: () => {
+          closePalette();
+          router.push("/workflows");
+        },
+      },
+      {
         id: "nav-designer",
         group: "Navigation",
         label: "Go to Workflow Designer",

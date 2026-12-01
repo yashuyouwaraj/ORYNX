@@ -11,6 +11,7 @@ import {
   ChevronRight,
   GitBranch,
   Keyboard,
+  Layers,
   LayoutGrid,
   Menu,
   PanelLeftClose,
@@ -125,6 +126,12 @@ export default function AppShell({
           router.push("/designer");
           return;
         }
+        if (keyLower === "f") {
+          e.preventDefault();
+          clearChord();
+          router.push("/workflows");
+          return;
+        }
         clearChord();
       }
 
@@ -162,6 +169,9 @@ export default function AppShell({
     }
     if (id === "designer") {
       return <GitBranch className={cls} aria-hidden="true" />;
+    }
+    if (id === "workflows") {
+      return <Layers className={cls} aria-hidden="true" />;
     }
     return <LayoutGrid className={cls} aria-hidden="true" />;
   };
@@ -433,6 +443,7 @@ export default function AppShell({
             {[
               { keys: "Ctrl / Cmd + K", desc: "Open Command Palette" },
               { keys: "G then W", desc: "Go to Workspace" },
+              { keys: "G then F", desc: "Go to Workflows" },
               { keys: "G then D", desc: "Go to Workflow Designer" },
               { keys: "G then O", desc: "Go to Observability & Traces" },
               { keys: "[", desc: "Toggle navigation sidebar" },

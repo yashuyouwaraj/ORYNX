@@ -15,6 +15,13 @@ export const PRIMARY_NAV_ITEMS: NavItem[] = [
     description: "Workflow execution, DAG topology, and live timeline",
   },
   {
+    id: "workflows",
+    label: "Workflows",
+    href: "/workflows",
+    shortcut: "G F",
+    description: "Manage workflow definitions, lifecycle actions, and duplication",
+  },
+  {
     id: "designer",
     label: "Designer",
     href: "/designer",
@@ -34,6 +41,12 @@ export function resolveRouteContext(pathname: string): {
   title: string;
   section: string;
 } {
+  if (pathname === "/workflows") {
+    return {
+      title: "Workflows",
+      section: "Management",
+    };
+  }
   if (pathname.startsWith("/workflows/")) {
     const id = pathname.replace("/workflows/", "").split("/")[0];
     return {

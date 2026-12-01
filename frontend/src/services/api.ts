@@ -1,4 +1,5 @@
 import type {
+  DashboardSummary,
   Workflow,
   WorkflowExecution,
   WorkflowExecutionAnalytics,
@@ -123,6 +124,34 @@ export const getWorkflows = async (
 ): Promise<Workflow[]> => {
   const pageData = await getWorkflowsPage(token, page, size);
   return pageData.content;
+};
+
+export const getWorkflowsByStatusPage = async (
+  status: string,
+  token?: string,
+  page = 0,
+  size = DEFAULT_PAGE_SIZE,
+): Promise<PageEnvelope<Workflow>> => {
+  const cleanedStatus = encodeURIComponent(status.trim().toUpperCase());
+  const response = await fetchWithCorrelation(
+    `${API_BASE_URL}/api/v1/workflows/status/${cleanedStatus}?page=${page}&size=${size}`,
+    token,
+    "Failed to fetch workflows by status",
+  );
+
+  const data = (await response.json()) as Workflow[] | PageEnvelope<Workflow>;
+  return unwrapPageEnvelope(data, page, size);
+};
+
+export const getDashboardSummary = async (
+  token?: string,
+): Promise<DashboardSummary> => {
+  const response = await fetchWithCorrelation(
+    `${API_BASE_URL}/api/v1/workflows/dashboard/summary`,
+    token,
+    "Failed to fetch dashboard summary",
+  );
+  return response.json();
 };
 
 export const getWorkflowTasksPage = async (
