@@ -14,6 +14,9 @@ import type {
   JoinPolicy,
 } from "./types";
 import { validateDesignerDraft, wouldCreateCycle } from "./validation.ts";
+import { sanitizeDisplayText } from "../../utils/workflowDetailHelpers.ts";
+
+const MAX_IMPORT_BYTES = 512 * 1024;
 
 const ALLOWED_TASK_TYPES = new Set<DesignerTaskType>([
   "HTTP_CALL",
@@ -229,7 +232,7 @@ export function exportWorkflowDraftToJson(draft: DesignerDraft): string {
     if (node.taskType === "HTTP_CALL") {
       const cfg: Record<string, unknown> = {
         method: node.config.method ?? "GET",
-        url: (node.config.url ?? "").trim(),
+        url: sanitizeDisplayText((node.config.url ?? "").trim()),
       };
       if (node.config.headersJson?.trim()) {
         try {
@@ -239,7 +242,9 @@ export function exportWorkflowDraftToJson(draft: DesignerDraft): string {
         }
       }
       if (node.config.bodyText?.trim()) {
-        cfg.body = sanitizeExportValue(node.config.bodyText);
+        cfg.body = sanitizeDisplayText(
+          String(sanitizeExportValue(node.config.bodyText)),
+        );
       }
       config = cfg;
     } else if (node.config.rawConfigJson?.trim()) {
@@ -255,7 +260,9 @@ export function exportWorkflowDraftToJson(draft: DesignerDraft): string {
     let when: Record<string, unknown> | undefined;
     if (node.whenJson.trim()) {
       try {
-        when = JSON.parse(node.whenJson) as Record<string, unknown>;
+        when = sanitizeExportValue(
+          JSON.parse(node.whenJson),
+        ) as Record<string, unknown>;
       } catch {
         when = undefined;
       }
@@ -301,6 +308,9 @@ export function parseAndValidateWorkflowImportJson(
   if (!raw.trim()) {
     return { error: "Import JSON is empty." };
   }
+  if (new TextEncoder().encode(raw).length > MAX_IMPORT_BYTES) {
+    return { error: "Import JSON exceeds maximum allowed size (512 KB)." };
+  }
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
@@ -314,6 +324,9 @@ export function parseAndValidateWorkflowImportJson(
     return { error: "Workflow JSON must be an object." };
   }
   const obj = parsed as Record<string, unknown>;
+  if (obj.schemaVersion !== undefined && obj.schemaVersion !== 1) {
+    return { error: `Unsupported workflow schemaVersion '${String(obj.schemaVersion)}'.` };
+  }
   const name = typeof obj.name === "string" ? obj.name.trim() : "";
   const goal = typeof obj.goal === "string" ? obj.goal.trim() : "";
   if (!name) {

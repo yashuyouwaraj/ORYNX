@@ -1166,7 +1166,8 @@ public class WorkflowService {
             workflowTaskRepository.saveAll(workflowTasks);
 
             Optional<WorkflowExecution> priorExecutionOpt =
-                    workflowExecutionRepository.findFirstByWorkflowIdOrderByStartedAtDesc(workflowId);
+                    workflowExecutionRepository.findFirstByWorkflowIdOrderByStartedAtDescIdDesc(workflowId)
+                            .or(() -> workflowExecutionRepository.findFirstByWorkflowIdOrderByStartedAtDesc(workflowId));
             long nextExecutionGeneration = priorExecutionOpt
                     .map(WorkflowExecution::getExecutionGeneration)
                     .filter(Objects::nonNull)
@@ -1490,7 +1491,8 @@ public class WorkflowService {
             Workflow updatedWorkflow = workflowRepository.save(workflow);
 
             Optional<WorkflowExecution> priorExecutionOpt =
-                    workflowExecutionRepository.findFirstByWorkflowIdOrderByStartedAtDesc(workflowId);
+                    workflowExecutionRepository.findFirstByWorkflowIdOrderByStartedAtDescIdDesc(workflowId)
+                            .or(() -> workflowExecutionRepository.findFirstByWorkflowIdOrderByStartedAtDesc(workflowId));
             long nextExecutionGeneration = priorExecutionOpt
                     .map(WorkflowExecution::getExecutionGeneration)
                     .filter(Objects::nonNull)

@@ -54,6 +54,9 @@ public class WorkflowController {
             @PathVariable Long id,
             @RequestParam(required = false) Integer versionNumber
     ){
+        if (versionNumber != null && versionNumber < 1) {
+            throw new IllegalArgumentException("versionNumber must be >= 1");
+        }
         return versionNumber != null
                 ? workflowService.startWorkflow(id, versionNumber, com.orynx.orchestrator.common.security.UserContext.getUserId())
                 : workflowService.startWorkflow(id);

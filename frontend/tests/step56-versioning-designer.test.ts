@@ -162,3 +162,44 @@ test("useDesignerStore loads workflow version, tracks dirty edits, and preserves
   });
   assert.equal(histTasks[0].status, "HISTORICAL");
 });
+
+test("audit remediation: export scrubs URL userInfo and import rejects bad schemaVersion/oversized payloads", () => {
+  const draftWithUserInfo = definitionToDesignerDraft({
+    name: "URL Creds",
+    goal: "Check export scrubbing",
+    tasks: [
+      {
+        taskKey: "call",
+        name: "Call",
+        taskType: "HTTP_CALL",
+        dependsOn: [],
+        config: {
+          method: "GET",
+          url: "https://admin:supersecret@api.example.com/v1?token=abc",
+          body: "Authorization: Bearer my-raw-bearer-token-12345",
+        },
+      },
+    ],
+  });
+  const exported = JSON.parse(exportWorkflowDraftToJson(draftWithUserInfo));
+  assert.equal(exported.tasks[0].config.url.includes("supersecret"), false);
+  assert.equal(exported.tasks[0].config.body.includes("my-raw-bearer-token-12345"), false);
+
+  const badVer = parseAndValidateWorkflowImportJson(
+    JSON.stringify({
+      schemaVersion: 99,
+      name: "Future",
+      goal: "Test",
+      tasks: [{ taskKey: "a", name: "A", taskType: "NOOP", dependsOn: [] }],
+    }),
+  );
+  assert.match(badVer.error ?? "", /schemaVersion/i);
+
+  const huge = JSON.stringify({
+    name: "Huge",
+    goal: "g",
+    tasks: [{ taskKey: "a", name: "x".repeat(600 * 1024), taskType: "NOOP", dependsOn: [] }],
+  });
+  const tooBig = parseAndValidateWorkflowImportJson(huge);
+  assert.match(tooBig.error ?? "", /512 KB/i);
+});
