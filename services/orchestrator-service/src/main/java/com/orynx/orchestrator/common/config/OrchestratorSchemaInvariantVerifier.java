@@ -60,8 +60,11 @@ public class OrchestratorSchemaInvariantVerifier implements ApplicationRunner {
                 List.of("workflow_id", "version_number"), violations);
         verifyUniqueConstraint("schedule_executions", "uk_sched_exec_logical_key",
                 List.of("logical_dispatch_key"), violations);
+        verifyUniqueConstraint("workflow_execution_tasks", "uk_wf_exec_tasks_exec_key",
+                List.of("execution_id", "task_key"), violations);
 
         // 3. Check constraints (token-normalized via pg_get_constraintdef)
+        verifyCheckConstraintExists("workflows", "chk_workflows_max_conc", violations);
         verifyCheckConstraintTokens("workflows", "workflows_status_check",
                 List.of("CREATED", "RUNNING", "PAUSED", "COMPLETED", "FAILED", "CANCELLED"), violations);
         verifyCheckConstraintTokens("workflow_tasks", "workflow_tasks_status_check",
@@ -141,6 +144,9 @@ public class OrchestratorSchemaInvariantVerifier implements ApplicationRunner {
         verifyIndexColumns("workflow_tasks", "idx_workflow_tasks_wf_key", List.of("workflow_id", "task_key"), violations);
         verifyIndexColumns("workflow_executions", "idx_workflow_executions_wf_started", List.of("workflow_id", "started_at", "id"), violations);
         verifyIndexColumns("workflow_executions", "idx_workflow_executions_version", List.of("version_id"), violations);
+        verifyIndexColumns("workflow_executions", "idx_workflow_executions_wf_status", List.of("workflow_id", "status"), violations);
+        verifyIndexColumns("workflow_execution_tasks", "idx_wf_exec_tasks_exec_id", List.of("execution_id", "execution_order", "id"), violations);
+        verifyIndexColumns("workflow_execution_tasks", "idx_wf_exec_tasks_wf_id", List.of("workflow_id", "execution_id"), violations);
         verifyIndexColumns("workflow_versions", "idx_wf_versions_wf_num", List.of("workflow_id", "version_number"), violations);
         verifyIndexColumns("workflow_schedules", "idx_wf_schedules_user_id", List.of("user_id", "id"), violations);
         verifyIndexColumns("workflow_schedules", "idx_wf_schedules_due_claim",

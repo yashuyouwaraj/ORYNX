@@ -42,12 +42,18 @@ import {
   getTimelineEvents,
   getWorkflowAnalyticsById,
   getWorkflowById,
+  getWorkflowExecutionTasks,
   getWorkflowExecutionsPage,
   getWorkflowTasks,
   getWorkflowVersion,
   getWorkflowVersions,
+  startWorkflowExecution,
   triggerWorkflowAction,
 } from "@/services/api";
+import {
+  formatExecutionInputForDisplay,
+  validateAndParseExecutionInput,
+} from "@/utils/executionInputHelpers";
 import { versionDefinitionToTasks } from "@/lib/designer/serialization";
 import { connectWebSocket } from "@/services/websocket";
 import { useUiStore } from "@/store/ui-store";
@@ -108,6 +114,14 @@ export default function WorkflowDetailView({
   const [selectedExecutionId, setSelectedExecutionId] = useState<number | null>(
     null,
   );
+  const [executionTasks, setExecutionTasks] = useState<WorkflowTaskNode[] | null>(
+    null,
+  );
+  const [runModalOpen, setRunModalOpen] = useState(false);
+  const [runVersionInput, setRunVersionInput] = useState<string>("");
+  const [runJsonInput, setRunJsonInput] = useState<string>("{}");
+  const [runError, setRunError] = useState<string | null>(null);
+  const [runSubmitting, setRunSubmitting] = useState(false);
 
   const [analytics, setAnalytics] = useState<WorkflowExecutionAnalytics | null>(
     null,
@@ -386,7 +400,9 @@ export default function WorkflowDetailView({
     );
   }
 
-  const displayedTasks = historicalTasks ?? tasks;
+  const displayedTasks =
+    historicalTasks ??
+    (selectedExecutionId !== null && executionTasks ? executionTasks : tasks);
   const selectedTask =
     displayedTasks.find((t) => t.id === selectedTaskId) ?? null;
 
@@ -507,6 +523,21 @@ export default function WorkflowDetailView({
                 </Button>
               ))}
 
+              <Button
+                variant="contained"
+                size="small"
+                disabled={actionInFlight !== null}
+                onClick={() => {
+                  setRunError(null);
+                  setRunVersionInput(
+                    workflow?.currentVersion ? String(workflow.currentVersion) : "",
+                  );
+                  setRunModalOpen(true);
+                }}
+                startIcon={<Play className="h-3.5 w-3.5" />}
+              >
+                Run Execution
+              </Button>
               <Button
                 variant="outlined"
                 size="small"
@@ -730,42 +761,85 @@ export default function WorkflowDetailView({
                 )}
 
                 {activeTab === "executions" && (
-                  <ExecutionHistoryPanel
-                    executions={executions}
-                    loading={execLoading}
-                    error={execError}
-                    page={execPage}
-                    totalPages={execTotalPages}
-                    totalElements={execTotalElements}
-                    selectedExecutionId={selectedExecutionId}
-                    onSelectExecution={(execId) => {
-                      setSelectedExecutionId(execId);
-                      const matched = executions.find((e) => e.id === execId);
-                      if (
-                        matched?.versionNumber &&
-                        matched.versionNumber !== workflow?.currentVersion
-                      ) {
-                        void loadPinnedVersionTasks(matched.versionNumber);
-                      } else {
-                        void loadPinnedVersionTasks(null);
-                      }
-                    }}
-                    onPageChange={(nextPage) => {
-                      setExecPage(nextPage);
-                      void loadExecutions(
-                        workflowId,
-                        nextPage,
-                        getStoredToken(),
+                  <div className="space-y-3">
+                    {selectedExecutionId !== null && (() => {
+                      const selExec = executions.find(
+                        (e) => e.id === selectedExecutionId,
                       );
-                    }}
-                    onRefresh={() =>
-                      void loadExecutions(
-                        workflowId,
-                        execPage,
-                        getStoredToken(),
-                      )
-                    }
-                  />
+                      const formattedInput = formatExecutionInputForDisplay(
+                        selExec?.inputJson,
+                      );
+                      return selExec ? (
+                        <div className="rounded-lg border border-cyan-500/30 bg-cyan-500/5 p-3 text-xs text-slate-200">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-medium text-cyan-200">
+                              Selected Execution #{selExec.id} · v
+                              {selExec.versionNumber ?? "?"} · {selExec.status}
+                            </span>
+                            {executionTasks && (
+                              <span className="text-slate-400">
+                                {executionTasks.length} execution-scoped tasks loaded
+                              </span>
+                            )}
+                          </div>
+                          {formattedInput && (
+                            <pre className="mt-2 max-h-36 overflow-auto rounded bg-black/40 p-2 font-mono text-[11px] text-slate-300">
+                              {formattedInput}
+                            </pre>
+                          )}
+                        </div>
+                      ) : null;
+                    })()}
+                    <ExecutionHistoryPanel
+                      executions={executions}
+                      loading={execLoading}
+                      error={execError}
+                      page={execPage}
+                      totalPages={execTotalPages}
+                      totalElements={execTotalElements}
+                      selectedExecutionId={selectedExecutionId}
+                      onSelectExecution={(execId) => {
+                        setSelectedExecutionId(execId);
+                        if (execId === null) {
+                          setExecutionTasks(null);
+                          void loadPinnedVersionTasks(null);
+                          return;
+                        }
+                        const token = getStoredToken();
+                        void getWorkflowExecutionTasks(workflowId, execId, token)
+                          .then((execTaskList) => {
+                            setExecutionTasks(execTaskList);
+                          })
+                          .catch(() => {
+                            setExecutionTasks(null);
+                          });
+                        const matched = executions.find((e) => e.id === execId);
+                        if (
+                          matched?.versionNumber &&
+                          matched.versionNumber !== workflow?.currentVersion
+                        ) {
+                          void loadPinnedVersionTasks(matched.versionNumber);
+                        } else {
+                          void loadPinnedVersionTasks(null);
+                        }
+                      }}
+                      onPageChange={(nextPage) => {
+                        setExecPage(nextPage);
+                        void loadExecutions(
+                          workflowId,
+                          nextPage,
+                          getStoredToken(),
+                        );
+                      }}
+                      onRefresh={() =>
+                        void loadExecutions(
+                          workflowId,
+                          execPage,
+                          getStoredToken(),
+                        )
+                      }
+                    />
+                  </div>
                 )}
 
                 {activeTab === "versions" && (
@@ -930,6 +1004,117 @@ export default function WorkflowDetailView({
             </div>
           </div>
         )}
+      </Dialog>
+
+      <Dialog
+        open={runModalOpen}
+        onClose={() => !runSubmitting && setRunModalOpen(false)}
+        maxWidth="sm"
+        fullWidth
+      >
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            const parsed = validateAndParseExecutionInput(runJsonInput);
+            if (!parsed.valid) {
+              setRunError(parsed.error ?? "Invalid execution input.");
+              return;
+            }
+            const verNum = runVersionInput.trim()
+              ? Number(runVersionInput.trim())
+              : undefined;
+            setRunError(null);
+            setRunSubmitting(true);
+            void startWorkflowExecution(
+              workflowId,
+              verNum,
+              getStoredToken(),
+              parsed.input,
+            )
+              .then((exec) => {
+                setRunModalOpen(false);
+                setSelectedExecutionId(exec.id);
+                setActionSuccess(`Started execution #${exec.id}.`);
+                void loadAll();
+              })
+              .catch((err) => {
+                setRunError(
+                  err instanceof Error
+                    ? err.message
+                    : "Failed to start execution.",
+                );
+              })
+              .finally(() => {
+                setRunSubmitting(false);
+              });
+          }}
+          className="space-y-4 bg-[#11151B] p-6 text-[#E6E8EB]"
+        >
+          <div className="flex items-center justify-between border-b border-white/10 pb-3">
+            <h2 className="text-sm font-semibold">
+              Run Execution with Runtime Input
+            </h2>
+            <IconButton
+              size="small"
+              onClick={() => !runSubmitting && setRunModalOpen(false)}
+            >
+              <X className="h-4 w-4 text-slate-300" />
+            </IconButton>
+          </div>
+          {runError && (
+            <div className="rounded border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-200">
+              {runError}
+            </div>
+          )}
+          <label className="block text-xs">
+            <span className="mb-1 block text-[#9AA3AD]">
+              Workflow Version (optional)
+            </span>
+            <select
+              value={runVersionInput}
+              onChange={(e) => setRunVersionInput(e.target.value)}
+              className="w-full rounded border border-white/15 bg-black/40 px-3 py-2 text-xs text-[#E6E8EB]"
+            >
+              <option value="">Latest Version</option>
+              {versions.map((v) => (
+                <option key={v.id} value={v.versionNumber}>
+                  v{v.versionNumber} — {v.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="block text-xs">
+            <span className="mb-1 block text-[#9AA3AD]">
+              Runtime Input JSON (max 32 KB, accessible via{" "}
+              <code>{"{{input.<path>}}"}</code>)
+            </span>
+            <textarea
+              rows={6}
+              value={runJsonInput}
+              onChange={(e) => setRunJsonInput(e.target.value)}
+              className="w-full rounded border border-white/15 bg-black/40 p-3 font-mono text-xs text-[#E6E8EB]"
+              placeholder='{"customerId": 42, "region": "APAC"}'
+            />
+          </label>
+          <div className="flex justify-end gap-2">
+            <Button
+              size="small"
+              variant="outlined"
+              disabled={runSubmitting}
+              onClick={() => setRunModalOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              size="small"
+              type="submit"
+              variant="contained"
+              disabled={runSubmitting}
+            >
+              {runSubmitting ? "Starting..." : "Start Execution"}
+            </Button>
+          </div>
+        </form>
       </Dialog>
     </AppShell>
   );

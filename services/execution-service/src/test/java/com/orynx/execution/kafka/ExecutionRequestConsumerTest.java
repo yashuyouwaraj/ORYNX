@@ -70,7 +70,7 @@ class ExecutionRequestConsumerTest {
                 .workflowId(10L)
                 .generation(1L)
                 .build();
-        when(coordinationService.tryAcquireLease(eq(10L), eq("Process Data"), anyString(), anyLong(), any()))
+        when(coordinationService.tryAcquireLease(any(), eq(10L), eq("Process Data"), anyString(), anyLong(), any(), any(), eq(false), any(), any(), any(), anyBoolean()))
                 .thenReturn(ExecutionLeaseAcquisitionResult.acquired(coordination));
 
         consumer.consume(event, acknowledgment);
@@ -92,7 +92,7 @@ class ExecutionRequestConsumerTest {
                 .instanceId("other-node")
                 .generation(1L)
                 .build();
-        when(coordinationService.tryAcquireLease(eq(11L), eq("Duplicate Job"), anyString(), anyLong(), any()))
+        when(coordinationService.tryAcquireLease(any(), eq(11L), eq("Duplicate Job"), anyString(), anyLong(), any(), any(), eq(false), any(), any(), any(), anyBoolean()))
                 .thenReturn(ExecutionLeaseAcquisitionResult.duplicateActive(coordination));
 
         consumer.consume(event, acknowledgment);
@@ -114,7 +114,7 @@ class ExecutionRequestConsumerTest {
                 .workflowId(12L)
                 .generation(1L)
                 .build();
-        when(coordinationService.tryAcquireLease(eq(12L), eq("High Load Job"), anyString(), anyLong(), any()))
+        when(coordinationService.tryAcquireLease(any(), eq(12L), eq("High Load Job"), anyString(), anyLong(), any(), any(), eq(false), any(), any(), any(), anyBoolean()))
                 .thenReturn(ExecutionLeaseAcquisitionResult.acquired(coordination));
 
         doThrow(new WorkerQueueFullException("Queue full"))

@@ -217,10 +217,11 @@ public class WorkflowExecutionDispatcher {
                     MDC.put("span_id", workerSpan.getSpanContext().getSpanId());
                 }
 
-                activeExecutionTracker.register(workflowId, currentThread, effectiveGen, null);
+                Long coordKey = event.getExecutionId() != null ? event.getExecutionId() : workflowId;
+                activeExecutionTracker.register(coordKey, currentThread, effectiveGen, null);
                 try (Scope ignored = workerSpan.makeCurrent()) {
                     coordinationService.markRunning(
-                            workflowId,
+                            coordKey,
                             effectiveGen,
                             instanceId,
                             properties.getLeaseDurationSeconds()
@@ -234,20 +235,20 @@ public class WorkflowExecutionDispatcher {
                     if (executionMetrics != null) {
                         executionMetrics.recordWorkerFenced();
                     }
-                    log.warn("Worker execution aborted because worker was fenced for workflow {} (gen={}): {}",
-                            workflowId, effectiveGen, ExecutionObservabilitySanitizer.safeErrorMessage(e));
+                    log.warn("Worker execution aborted because worker was fenced for workflow {} (exec={}, gen={}): {}",
+                            workflowId, coordKey, effectiveGen, ExecutionObservabilitySanitizer.safeErrorMessage(e));
                 } catch (Throwable t) {
                     String errCat = ExecutionObservabilitySanitizer.classifyErrorCategory(t);
                     MDC.put("errorCategory", errCat);
                     workerSpan.setStatus(StatusCode.ERROR, ExecutionObservabilitySanitizer.safeErrorMessage(t));
                     workerSpan.setAttribute("error.type", t.getClass().getSimpleName());
                     workerSpan.setAttribute("orynx.error.category", errCat);
-                    log.error("Unhandled error in worker thread executing workflow {}", workflowId, t);
+                    log.error("Unhandled error in worker thread executing workflow {} (exec={})", workflowId, coordKey, t);
                     try {
-                        coordinationService.markCompleted(workflowId, effectiveGen, instanceId, false);
+                        coordinationService.markCompleted(coordKey, effectiveGen, instanceId, false);
                     } catch (Exception ignoredEx) {}
                 } finally {
-                    activeExecutionTracker.unregister(workflowId);
+                    activeExecutionTracker.unregister(coordKey);
                     workerSpan.end();
                     if (executionMetrics != null) {
                         executionMetrics.updatePoolStats(

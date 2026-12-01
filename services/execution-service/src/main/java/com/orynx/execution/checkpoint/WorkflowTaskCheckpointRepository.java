@@ -15,7 +15,11 @@ public interface WorkflowTaskCheckpointRepository extends JpaRepository<Workflow
 
     List<WorkflowTaskCheckpoint> findByWorkflowId(Long workflowId);
 
+    List<WorkflowTaskCheckpoint> findByExecutionId(Long executionId);
+
     Optional<WorkflowTaskCheckpoint> findByWorkflowIdAndTaskKey(Long workflowId, String taskKey);
+
+    Optional<WorkflowTaskCheckpoint> findByExecutionIdAndTaskKey(Long executionId, String taskKey);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT c FROM WorkflowTaskCheckpoint c WHERE c.workflowId = :workflowId AND c.taskKey = :taskKey")
@@ -24,5 +28,14 @@ public interface WorkflowTaskCheckpointRepository extends JpaRepository<Workflow
             @Param("taskKey") String taskKey
     );
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT c FROM WorkflowTaskCheckpoint c WHERE c.executionId = :executionId AND c.taskKey = :taskKey")
+    Optional<WorkflowTaskCheckpoint> findByExecutionIdAndTaskKeyForUpdate(
+            @Param("executionId") Long executionId,
+            @Param("taskKey") String taskKey
+    );
+
     void deleteByWorkflowId(Long workflowId);
+
+    void deleteByExecutionId(Long executionId);
 }

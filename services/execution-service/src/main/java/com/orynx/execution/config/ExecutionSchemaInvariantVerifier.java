@@ -42,14 +42,14 @@ public class ExecutionSchemaInvariantVerifier implements ApplicationRunner {
         List<String> violations = new ArrayList<>();
 
         // 1. Primary key on natural-key coordination table & identity on surrogate PKs
-        verifyPrimaryKey("workflow_execution_coordination", List.of("workflow_id"), violations);
+        verifyPrimaryKey("workflow_execution_coordination", List.of("execution_id"), violations);
         for (String table : List.of("workflow_task_checkpoints", "execution_outbox_events", "execution_outbox_replay_audit")) {
             verifyIdentityOrDefault(table, "id", violations);
         }
 
         // 2. Unique constraints for atomic checkpoint row-locking & outbox identity/ordering
-        verifyUniqueConstraint("workflow_task_checkpoints", "uk_wf_task_checkpoint",
-                List.of("workflow_id", "task_key"), violations);
+        verifyUniqueConstraint("workflow_task_checkpoints", "uk_exec_task_checkpoint",
+                List.of("execution_id", "task_key"), violations);
         verifyUniqueConstraint("execution_outbox_events", "uk_exec_outbox_event_id",
                 List.of("event_id"), violations);
         verifyUniqueConstraint("execution_outbox_events", "uk_exec_outbox_agg_seq",
@@ -70,10 +70,10 @@ public class ExecutionSchemaInvariantVerifier implements ApplicationRunner {
                 "execution_outbox_events", "n", violations);
 
         // 4. Required NOT NULL columns on coordination, checkpoints, and outbox tables
-        for (String col : List.of("workflow_id", "status", "acquired_at", "generation", "recovery_attempts", "outbox_sequence")) {
+        for (String col : List.of("execution_id", "workflow_id", "status", "acquired_at", "generation", "recovery_attempts", "outbox_sequence")) {
             verifyNotNull("workflow_execution_coordination", col, violations);
         }
-        for (String col : List.of("workflow_id", "task_key", "status", "execution_generation", "attempt", "updated_at")) {
+        for (String col : List.of("execution_id", "workflow_id", "task_key", "status", "execution_generation", "attempt", "updated_at")) {
             verifyNotNull("workflow_task_checkpoints", col, violations);
         }
         for (String col : List.of("event_id", "aggregate_type", "aggregate_id", "aggregate_sequence", "event_type",
@@ -89,10 +89,12 @@ public class ExecutionSchemaInvariantVerifier implements ApplicationRunner {
         // 5. Recovery, checkpoint, and outbox indexes
         verifyIndexColumns("workflow_execution_coordination", "idx_exec_coord_status_lease",
                 List.of("status", "lease_expires_at"), violations);
-        verifyIndexColumns("workflow_task_checkpoints", "idx_wf_task_cp_wf",
+        verifyIndexColumns("workflow_execution_coordination", "idx_exec_coord_wf_id",
                 List.of("workflow_id"), violations);
-        verifyIndexColumns("workflow_task_checkpoints", "idx_wf_task_cp_wf_status",
-                List.of("workflow_id", "status"), violations);
+        verifyIndexColumns("workflow_task_checkpoints", "idx_exec_task_cp_exec",
+                List.of("execution_id"), violations);
+        verifyIndexColumns("workflow_task_checkpoints", "idx_exec_task_cp_exec_status",
+                List.of("execution_id", "status"), violations);
         verifyPartialIndexColumns("execution_outbox_events", "idx_exec_outbox_active_poll",
                 List.of("status", "next_attempt_at", "id"), violations);
         verifyPartialIndexColumns("execution_outbox_events", "idx_exec_outbox_aggregate_blocking",

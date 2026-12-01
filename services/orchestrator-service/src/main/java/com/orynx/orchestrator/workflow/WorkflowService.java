@@ -81,6 +81,12 @@ public class WorkflowService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.orynx.orchestrator.workflow.version.WorkflowVersionRepository workflowVersionRepository;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.orynx.orchestrator.execution.WorkflowExecutionTaskRepository workflowExecutionTaskRepository;
+
+    @org.springframework.beans.factory.annotation.Value("${orynx.execution.default-max-concurrent-per-workflow:10}")
+    private int defaultMaxConcurrentExecutions = 10;
+
     public void setWorkflowEventRecorder(com.orynx.orchestrator.workflow.event.WorkflowEventRecorder workflowEventRecorder) {
         this.workflowEventRecorder = workflowEventRecorder;
     }
@@ -660,6 +666,8 @@ public class WorkflowService {
                                 .executionGeneration(execution.getExecutionGeneration())
                                 .versionId(execution.getVersionId())
                                 .versionNumber(execution.getVersionNumber())
+                                .inputJson(execution.getInputJson())
+                                .outputJson(execution.getOutputJson())
                                 .build()
                 )
                 .toList();
@@ -689,6 +697,8 @@ public class WorkflowService {
                                 .executionGeneration(execution.getExecutionGeneration())
                                 .versionId(execution.getVersionId())
                                 .versionNumber(execution.getVersionNumber())
+                                .inputJson(execution.getInputJson())
+                                .outputJson(execution.getOutputJson())
                                 .build()
                 );
     }
@@ -1447,12 +1457,21 @@ public class WorkflowService {
     ) {
         Workflow workflow = getWorkflowForUpdate(workflowId, userId);
 
-        if (workflow.getStatus() == WorkflowStatus.RUNNING) {
-            throw new IllegalStateException("Cannot start new execution: workflow is already RUNNING");
+        int maxConcurrent = workflow.getMaxConcurrentExecutions() != null
+                ? workflow.getMaxConcurrentExecutions()
+                : defaultMaxConcurrentExecutions;
+        long activeCount = workflowExecutionRepository.countByWorkflowIdAndStatusIn(
+                workflowId, List.of(WorkflowStatus.RUNNING, WorkflowStatus.PAUSED)
+        );
+        if (activeCount >= maxConcurrent) {
+            throw new IllegalStateException(String.format(
+                    "Cannot start new execution: workflow %d reached maxConcurrentExecutions (%d)",
+                    workflowId, maxConcurrent
+            ));
         }
-        if (workflow.getStatus() == WorkflowStatus.PAUSED) {
-            throw new IllegalStateException("Cannot start new execution: workflow is PAUSED. Use resume or cancel instead.");
-        }
+
+        String inputJson = com.orynx.orchestrator.execution.ExecutionInputValidator
+                .validateAndSerialize(request != null ? request.getInput() : null);
 
         if (workflow.getDependsOnWorkflow() != null) {
             Workflow dependency = workflow.getDependsOnWorkflow();
@@ -1468,7 +1487,7 @@ public class WorkflowService {
         com.orynx.orchestrator.workflow.version.WorkflowVersion pinnedVersion =
                 resolveVersionForStart(workflow, requestedVersion);
 
-        if (workflowAdmissionController != null) {
+        if (workflowAdmissionController != null && activeCount == 0) {
             workflowAdmissionController.tryAdmit(workflow.getId(), workflow.getUserId());
         }
 
@@ -1478,7 +1497,7 @@ public class WorkflowService {
             WorkflowStatus previousStatus = workflow.getStatus();
 
             List<TaskExecutionRequest> taskRequests = resolveTaskRequestsFromVersionOrDb(pinnedVersion, workflow.getId());
-            if (pinnedVersion != null && (!wasCreated || requestedVersion != null)) {
+            if (activeCount == 0 && pinnedVersion != null && (!wasCreated || requestedVersion != null)) {
                 replaceWorkflowTasksFromDefinition(workflow, taskRequests);
             }
 
@@ -1507,12 +1526,14 @@ public class WorkflowService {
                     .executionGeneration(nextExecutionGeneration)
                     .versionId(pinnedVersion != null ? pinnedVersion.getId() : null)
                     .versionNumber(pinnedVersion != null ? pinnedVersion.getVersionNumber() : updatedWorkflow.getCurrentVersion())
+                    .inputJson(inputJson)
                     .build();
 
             WorkflowExecution savedExecution = workflowExecutionRepository.save(execution);
             if (savedExecution == null) {
                 savedExecution = execution;
             }
+            persistExecutionTasks(savedExecution.getId(), updatedWorkflow.getId(), taskRequests);
             String execEventId = UUID.randomUUID().toString();
             String mode = wasCreated ? "INITIAL" : "NEW_EXECUTION";
 
@@ -1532,6 +1553,7 @@ public class WorkflowService {
                                 .generation(nextExecutionGeneration)
                                 .versionId(savedExecution.getVersionId())
                                 .versionNumber(savedExecution.getVersionNumber())
+                                .input(request != null ? request.getInput() : null)
                                 .build()
                 );
 
@@ -1568,6 +1590,8 @@ public class WorkflowService {
                     .executionGeneration(savedExecution.getExecutionGeneration())
                     .versionId(savedExecution.getVersionId())
                     .versionNumber(savedExecution.getVersionNumber())
+                    .inputJson(savedExecution.getInputJson())
+                    .outputJson(savedExecution.getOutputJson())
                     .build();
         } catch (Exception e) {
             if (workflowAdmissionController != null) {
@@ -1879,6 +1903,102 @@ public class WorkflowService {
             });
         } else {
             action.run();
+        }
+    }
+
+    @Transactional(readOnly = true)
+    public WorkflowExecutionResponse getExecutionById(Long workflowId, Long executionId) {
+        getWorkflow(workflowId, UserContext.getUserId());
+        WorkflowExecution execution = workflowExecutionRepository.findByIdAndWorkflowId(executionId, workflowId)
+                .orElseThrow(() -> new WorkflowNotFoundException("Execution " + executionId + " not found for workflow " + workflowId));
+        return WorkflowExecutionResponse.builder()
+                .id(execution.getId())
+                .status(execution.getStatus())
+                .startedAt(execution.getStartedAt())
+                .completedAt(execution.getCompletedAt())
+                .durationMs(execution.getDurationMs())
+                .executionGeneration(execution.getExecutionGeneration())
+                .versionId(execution.getVersionId())
+                .versionNumber(execution.getVersionNumber())
+                .inputJson(execution.getInputJson())
+                .outputJson(execution.getOutputJson())
+                .build();
+    }
+
+    @Transactional(readOnly = true)
+    public List<WorkflowTask> getExecutionTasks(Long workflowId, Long executionId) {
+        Workflow workflow = getWorkflow(workflowId, UserContext.getUserId());
+        workflowExecutionRepository.findByIdAndWorkflowId(executionId, workflowId)
+                .orElseThrow(() -> new WorkflowNotFoundException("Execution " + executionId + " not found for workflow " + workflowId));
+        if (workflowExecutionTaskRepository != null) {
+            List<com.orynx.orchestrator.execution.WorkflowExecutionTask> execTasks =
+                    workflowExecutionTaskRepository.findByExecutionIdOrderByExecutionOrderAscIdAsc(executionId);
+            if (!execTasks.isEmpty()) {
+                return execTasks.stream().map(et -> WorkflowTask.builder()
+                        .id(et.getId())
+                        .taskKey(et.getTaskKey())
+                        .name(et.getName())
+                        .taskType(et.getTaskType())
+                        .status(et.getStatus())
+                        .executionOrder(et.getExecutionOrder())
+                        .dependsOnJson(et.getDependsOnJson())
+                        .configJson(et.getConfigJson())
+                        .whenJson(et.getWhenJson())
+                        .joinPolicy(et.getJoinPolicy())
+                        .retryPolicyJson(et.getRetryPolicyJson())
+                        .timeoutMs(et.getTimeoutMs())
+                        .outputJson(et.getOutputJson())
+                        .errorMessage(et.getErrorMessage())
+                        .startedAt(et.getStartedAt())
+                        .completedAt(et.getCompletedAt())
+                        .retryCount(et.getRetryCount())
+                        .maxRetries(et.getMaxRetries())
+                        .workflow(workflow)
+                        .build()).toList();
+            }
+        }
+        return workflowTaskRepository.findByWorkflowIdOrderByExecutionOrder(workflowId);
+    }
+
+    private void persistExecutionTasks(Long executionId, Long workflowId, List<TaskExecutionRequest> taskRequests) {
+        if (workflowExecutionTaskRepository == null || executionId == null || taskRequests == null || taskRequests.isEmpty()) {
+            return;
+        }
+        List<com.orynx.orchestrator.execution.WorkflowExecutionTask> rows = new java.util.ArrayList<>(taskRequests.size());
+        for (int i = 0; i < taskRequests.size(); i++) {
+            TaskExecutionRequest req = taskRequests.get(i);
+            String key = (req.getTaskKey() != null && !req.getTaskKey().isBlank())
+                    ? req.getTaskKey()
+                    : "task-" + (i + 1);
+            rows.add(com.orynx.orchestrator.execution.WorkflowExecutionTask.builder()
+                    .executionId(executionId)
+                    .workflowId(workflowId)
+                    .taskKey(key)
+                    .name(req.getName())
+                    .taskType(req.getTaskType() != null ? req.getTaskType() : "NOOP")
+                    .status(TaskStatus.PENDING)
+                    .executionOrder(req.getExecutionOrder() != null ? req.getExecutionOrder() : i + 1)
+                    .dependsOnJson(toExecutionTaskJson(req.getDependsOn()))
+                    .configJson(toExecutionTaskJson(req.getConfig()))
+                    .whenJson(toExecutionTaskJson(req.getWhen()))
+                    .joinPolicy(req.getJoinPolicy())
+                    .retryPolicyJson(toExecutionTaskJson(req.getRetryPolicy()))
+                    .timeoutMs(req.getTimeoutMs() != null ? req.getTimeoutMs() : 30_000L)
+                    .retryCount(0)
+                    .maxRetries(req.getMaxRetries() != null ? req.getMaxRetries() : 3)
+                    .build());
+        }
+        workflowExecutionTaskRepository.saveAll(rows);
+    }
+
+    private String toExecutionTaskJson(Object value) {
+        if (value == null) {
+            return null;
+        }
+        try {
+            return dagObjectMapper.writeValueAsString(value);
+        } catch (Exception ex) {
+            return null;
         }
     }
 }

@@ -100,6 +100,22 @@ public class WorkflowController {
         return workflowService.getWorkflowExecutionHistory(id, pageable);
     }
 
+    @GetMapping("/{id}/executions/{executionId}")
+    public WorkflowExecutionResponse getWorkflowExecution(
+            @PathVariable Long id,
+            @PathVariable Long executionId
+    ) {
+        return workflowService.getExecutionById(id, executionId);
+    }
+
+    @GetMapping("/{id}/executions/{executionId}/tasks")
+    public List<WorkflowTask> getExecutionTasks(
+            @PathVariable Long id,
+            @PathVariable Long executionId
+    ) {
+        return workflowService.getExecutionTasks(id, executionId);
+    }
+
     @GetMapping("/{id}/analytics")
     public WorkflowAnalyticsResponse getWorkflowAnalytics(
             @PathVariable Long id

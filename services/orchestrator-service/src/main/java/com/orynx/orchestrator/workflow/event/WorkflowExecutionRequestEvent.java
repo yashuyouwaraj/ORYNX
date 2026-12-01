@@ -48,4 +48,9 @@ public class WorkflowExecutionRequestEvent {
 
     private Integer versionNumber;
 
+    /**
+     * Optional bounded runtime input payload for {{input.<path>}} dataflow resolution.
+     */
+    private java.util.Map<String, Object> input;
+
 }

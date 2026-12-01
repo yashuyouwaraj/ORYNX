@@ -167,7 +167,7 @@ class Step30AuditRemediationTest {
                         .workflowId(4001L).taskKey("C").status(TaskCheckpointStatus.SKIPPED)
                         .skipReason(TaskSkipReason.DEPENDENCY_FAILED).executionGeneration(1L).build()
         );
-        when(checkpointService.loadCheckpointsByTaskKey(4001L)).thenReturn(prior);
+        when(checkpointService.loadCheckpointsByTaskKey(9101L)).thenReturn(prior);
 
         WorkflowExecutionRequestEvent recovery = WorkflowExecutionRequestEvent.builder()
                 .workflowId(4001L).workflowName("Partial-Failure-Recovery").userId(7L).executionId(9101L)
@@ -206,7 +206,7 @@ class Step30AuditRemediationTest {
                         .workflowId(4002L).taskKey("C").status(TaskCheckpointStatus.SKIPPED)
                         .skipReason(TaskSkipReason.DEPENDENCY_FAILED).executionGeneration(1L).build()
         );
-        when(checkpointService.loadCheckpointsByTaskKey(4002L)).thenReturn(prior);
+        when(checkpointService.loadCheckpointsByTaskKey(9102L)).thenReturn(prior);
 
         WorkflowExecutionRequestEvent recovery = WorkflowExecutionRequestEvent.builder()
                 .workflowId(4002L).workflowName("DepFailed-Parallel").userId(7L).executionId(9102L)
@@ -266,9 +266,9 @@ class Step30AuditRemediationTest {
     @Test
     void s30M02_coordinatorHandlesDuplicateSkippedCheckpointWithoutExecutingSideEffectOrMarkingSuccess() {
         // Simulate race where markTaskRunning returns false because row is already SKIPPED(BRANCH_SKIPPED)
-        when(checkpointService.markTaskRunning(eq(4003L), eq("branchSkip"), any(), any(), any(), any(), any(), any(), anyInt()))
+        when(checkpointService.markTaskRunning(eq(9103L), eq("branchSkip"), any(), any(), any(), any(), any(), any(), anyInt()))
                 .thenReturn(false);
-        when(checkpointService.findCheckpoint(4003L, "branchSkip")).thenReturn(Optional.of(
+        when(checkpointService.findCheckpoint(9103L, "branchSkip")).thenReturn(Optional.of(
                 WorkflowTaskCheckpoint.builder()
                         .workflowId(4003L).taskKey("branchSkip")
                         .status(TaskCheckpointStatus.SKIPPED)

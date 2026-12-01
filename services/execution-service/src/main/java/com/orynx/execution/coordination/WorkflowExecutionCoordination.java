@@ -9,7 +9,8 @@ import java.time.Instant;
 @Table(
         name = "workflow_execution_coordination",
         indexes = {
-                @Index(name = "idx_exec_coord_status_lease", columnList = "status, lease_expires_at")
+                @Index(name = "idx_exec_coord_status_lease", columnList = "status, lease_expires_at"),
+                @Index(name = "idx_exec_coord_wf_id", columnList = "workflow_id")
         }
 )
 @Getter
@@ -20,6 +21,9 @@ import java.time.Instant;
 public class WorkflowExecutionCoordination {
 
     @Id
+    @Column(name = "execution_id", nullable = false)
+    private Long executionId;
+
     @Column(name = "workflow_id", nullable = false)
     private Long workflowId;
 
@@ -56,6 +60,9 @@ public class WorkflowExecutionCoordination {
     @Column(name = "payload_json", columnDefinition = "TEXT")
     private String payloadJson;
 
+    @Column(name = "input_json", columnDefinition = "TEXT")
+    private String inputJson;
+
     @Column(name = "outbox_sequence", nullable = false, insertable = false, updatable = false)
     @Builder.Default
     private Long outboxSequence = 0L;
@@ -69,4 +76,31 @@ public class WorkflowExecutionCoordination {
     @Version
     @Column(name = "version")
     private Long version;
+
+    public static class WorkflowExecutionCoordinationBuilder {
+        public WorkflowExecutionCoordination build() {
+            if (this.executionId == null) {
+                this.executionId = this.workflowId;
+            }
+            return new WorkflowExecutionCoordination(
+                    this.executionId,
+                    this.workflowId,
+                    this.workflowName,
+                    this.status,
+                    this.instanceId,
+                    this.lastCompletedExecutionOrder,
+                    this.acquiredAt,
+                    this.updatedAt,
+                    this.leaseExpiresAt,
+                    this.generation$set ? this.generation$value : 1L,
+                    this.recoveryAttempts$set ? this.recoveryAttempts$value : 0,
+                    this.payloadJson,
+                    this.inputJson,
+                    this.outboxSequence$set ? this.outboxSequence$value : 0L,
+                    this.versionId,
+                    this.versionNumber,
+                    this.version
+            );
+        }
+    }
 }

@@ -333,7 +333,7 @@ class DagDataflowAndBranchingTest {
                         .workflowId(3004L).taskKey("backorder").status(TaskCheckpointStatus.SKIPPED)
                         .skipReason(TaskSkipReason.BRANCH_SKIPPED).executionGeneration(1L).build()
         );
-        when(checkpointService.loadCheckpointsByTaskKey(3004L)).thenReturn(prior);
+        when(checkpointService.loadCheckpointsByTaskKey(9004L)).thenReturn(prior);
 
         WorkflowExecutionRequestEvent recovery = WorkflowExecutionRequestEvent.builder()
                 .workflowId(3004L).workflowName("Recovered-Branch").userId(7L).executionId(9004L)

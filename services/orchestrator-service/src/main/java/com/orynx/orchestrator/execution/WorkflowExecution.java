@@ -45,4 +45,10 @@ public class WorkflowExecution {
 
     @Column(name = "version_number")
     private Integer versionNumber;
+
+    @Column(name = "input_json", columnDefinition = "TEXT")
+    private String inputJson;
+
+    @Column(name = "output_json", columnDefinition = "TEXT")
+    private String outputJson;
 }

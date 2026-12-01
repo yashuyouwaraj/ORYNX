@@ -30,6 +30,9 @@ public final class DagDataflowResolver {
     private static final Pattern DATAFLOW_EXPR_PATTERN = Pattern.compile(
             "^\\{\\{tasks\\.([A-Za-z0-9._-]{1,64})\\.output((?:\\.[A-Za-z0-9_-]{1,64}|\\[(?:0|[1-9][0-9]{0,3})\\])+)\\}\\}$"
     );
+    private static final Pattern INPUT_EXPR_PATTERN = Pattern.compile(
+            "^\\{\\{input((?:\\.[A-Za-z0-9_-]{1,64}|\\[(?:0|[1-9][0-9]{0,3})\\])+)\\}\\}$"
+    );
     private static final Pattern PATH_TOKEN_PATTERN = Pattern.compile(
             "\\.([A-Za-z0-9_-]{1,64})|\\[(0|[1-9][0-9]{0,3})\\]"
     );
@@ -58,11 +61,20 @@ public final class DagDataflowResolver {
             Set<String> allowedAncestors,
             Map<String, Map<String, Object>> outputsByTaskKey
     ) {
+        return resolveConfig(rawConfig, allowedAncestors, outputsByTaskKey, Collections.emptyMap());
+    }
+
+    public static Map<String, Object> resolveConfig(
+            Map<String, Object> rawConfig,
+            Set<String> allowedAncestors,
+            Map<String, Map<String, Object>> outputsByTaskKey,
+            Map<String, Object> executionInput
+    ) {
         if (rawConfig == null || rawConfig.isEmpty()) {
             return Map.of();
         }
         int[] exprCount = new int[]{0};
-        Object resolved = resolveValue(rawConfig, allowedAncestors, outputsByTaskKey, false, null, exprCount);
+        Object resolved = resolveValue(rawConfig, allowedAncestors, outputsByTaskKey, executionInput, false, null, exprCount);
         @SuppressWarnings("unchecked")
         Map<String, Object> map = (Map<String, Object>) resolved;
         return map;
@@ -70,8 +82,8 @@ public final class DagDataflowResolver {
 
     /**
      * Resolves a single string template in ONE non-recursive left-to-right pass,
-     * supporting both {{tasks.<key>.output.<path>}} and optional {{secret:<KEY>}}
-     * callbacks (for HTTP_CALL). Upstream dataflow values are NEVER re-scanned for
+     * supporting {{tasks.<key>.output.<path>}}, {{input.<path>}}, and optional {{secret:<KEY>}}
+     * callbacks (for HTTP_CALL). Upstream dataflow and input values are NEVER re-scanned for
      * secret or dataflow placeholders.
      */
     public static String resolveTemplateString(
@@ -80,12 +92,22 @@ public final class DagDataflowResolver {
             Map<String, Map<String, Object>> outputsByTaskKey,
             Function<String, String> secretLookup
     ) {
+        return resolveTemplateString(template, allowedAncestors, outputsByTaskKey, Collections.emptyMap(), secretLookup);
+    }
+
+    public static String resolveTemplateString(
+            String template,
+            Set<String> allowedAncestors,
+            Map<String, Map<String, Object>> outputsByTaskKey,
+            Map<String, Object> executionInput,
+            Function<String, String> secretLookup
+    ) {
         if (template == null) {
             return null;
         }
         int[] exprCount = new int[]{0};
         Object result = resolveString(
-                template, allowedAncestors, outputsByTaskKey, false, secretLookup, exprCount, true
+                template, allowedAncestors, outputsByTaskKey, executionInput, false, secretLookup, exprCount, true
         );
         return result != null ? String.valueOf(result) : "";
     }
@@ -100,17 +122,26 @@ public final class DagDataflowResolver {
             Set<String> allowedAncestors,
             Map<String, Map<String, Object>> outputsByTaskKey
     ) {
+        return resolveConditionOperand(operand, allowedAncestors, outputsByTaskKey, Collections.emptyMap());
+    }
+
+    public static Object resolveConditionOperand(
+            Object operand,
+            Set<String> allowedAncestors,
+            Map<String, Map<String, Object>> outputsByTaskKey,
+            Map<String, Object> executionInput
+    ) {
         if (operand == null) {
             return null;
         }
         int[] exprCount = new int[]{0};
         if (operand instanceof String s) {
-            return resolveString(s, allowedAncestors, outputsByTaskKey, true, null, exprCount, false);
+            return resolveString(s, allowedAncestors, outputsByTaskKey, executionInput, true, null, exprCount, false);
         }
         if (operand instanceof List<?> list) {
             List<Object> out = new ArrayList<>(list.size());
             for (Object item : list) {
-                out.add(resolveConditionOperand(item, allowedAncestors, outputsByTaskKey));
+                out.add(resolveConditionOperand(item, allowedAncestors, outputsByTaskKey, executionInput));
             }
             return out;
         }
@@ -183,25 +214,26 @@ public final class DagDataflowResolver {
             Object value,
             Set<String> allowedAncestors,
             Map<String, Map<String, Object>> outputsByTaskKey,
+            Map<String, Object> executionInput,
             boolean allowMissing,
             Function<String, String> secretLookup,
             int[] exprCount
     ) {
         if (value instanceof String s) {
-            return resolveString(s, allowedAncestors, outputsByTaskKey, allowMissing, secretLookup, exprCount, false);
+            return resolveString(s, allowedAncestors, outputsByTaskKey, executionInput, allowMissing, secretLookup, exprCount, false);
         }
         if (value instanceof Map<?, ?> map) {
             Map<String, Object> out = new LinkedHashMap<>();
             for (Map.Entry<?, ?> entry : map.entrySet()) {
                 String k = String.valueOf(entry.getKey());
-                out.put(k, resolveValue(entry.getValue(), allowedAncestors, outputsByTaskKey, allowMissing, secretLookup, exprCount));
+                out.put(k, resolveValue(entry.getValue(), allowedAncestors, outputsByTaskKey, executionInput, allowMissing, secretLookup, exprCount));
             }
             return out;
         }
         if (value instanceof List<?> list) {
             List<Object> out = new ArrayList<>(list.size());
             for (Object item : list) {
-                out.add(resolveValue(item, allowedAncestors, outputsByTaskKey, allowMissing, secretLookup, exprCount));
+                out.add(resolveValue(item, allowedAncestors, outputsByTaskKey, executionInput, allowMissing, secretLookup, exprCount));
             }
             return out;
         }
@@ -212,6 +244,7 @@ public final class DagDataflowResolver {
             String text,
             Set<String> allowedAncestors,
             Map<String, Map<String, Object>> outputsByTaskKey,
+            Map<String, Object> executionInput,
             boolean allowMissing,
             Function<String, String> secretLookup,
             int[] exprCount,
@@ -236,6 +269,9 @@ public final class DagDataflowResolver {
             }
             if (text.startsWith("{{tasks.")) {
                 return evaluateSingleExpression(text, allowedAncestors, outputsByTaskKey, allowMissing, exprCount);
+            }
+            if (text.startsWith("{{input.") || text.startsWith("{{input[")) {
+                return evaluateSingleInputExpression(text, executionInput, allowMissing, exprCount);
             }
             throw new DataflowResolutionException("Unsupported expression syntax '" + text + "'");
         }
@@ -272,13 +308,15 @@ public final class DagDataflowResolver {
                 }
                 String secretVal = secretLookup.apply(sm.group(1));
                 sb.append(secretVal != null ? secretVal : "");
-            } else if (token.startsWith("{{tasks.")) {
-                Object val = evaluateSingleExpression(token, allowedAncestors, outputsByTaskKey, allowMissing, exprCount);
+            } else if (token.startsWith("{{tasks.") || token.startsWith("{{input.") || token.startsWith("{{input[")) {
+                Object val = token.startsWith("{{tasks.")
+                        ? evaluateSingleExpression(token, allowedAncestors, outputsByTaskKey, allowMissing, exprCount)
+                        : evaluateSingleInputExpression(token, executionInput, allowMissing, exprCount);
                 if (val == MissingValue.INSTANCE) {
                     if (allowMissing) {
                         return MissingValue.INSTANCE;
                     }
-                    throw new DataflowResolutionException("Missing upstream dataflow value for expression '" + token + "'");
+                    throw new DataflowResolutionException("Missing dataflow value for expression '" + token + "'");
                 }
                 if (val == null) {
                     throw new DataflowResolutionException("Null value cannot be interpolated into string for expression '" + token + "'");
@@ -346,6 +384,44 @@ public final class DagDataflowResolver {
         if (resolved == MissingValue.INSTANCE && !allowMissing) {
             throw new DataflowResolutionException(
                     "Upstream path not found for dataflow expression '" + expr + "'"
+            );
+        }
+        return resolved;
+    }
+
+    private static Object evaluateSingleInputExpression(
+            String expr,
+            Map<String, Object> executionInput,
+            boolean allowMissing,
+            int[] exprCount
+    ) {
+        if (++exprCount[0] > MAX_EXPRESSIONS_PER_TASK) {
+            throw new DataflowResolutionException(
+                    "Task exceeded maximum dataflow expression limit of " + MAX_EXPRESSIONS_PER_TASK
+            );
+        }
+        if (expr.length() > MAX_EXPRESSION_LENGTH) {
+            throw new DataflowResolutionException(
+                    "Dataflow expression exceeds maximum length of " + MAX_EXPRESSION_LENGTH
+            );
+        }
+        Matcher m = INPUT_EXPR_PATTERN.matcher(expr);
+        if (!m.matches()) {
+            throw new DataflowResolutionException("Malformed input expression '" + expr + "'");
+        }
+        String pathPart = m.group(1);
+        if (executionInput == null || executionInput.isEmpty()) {
+            if (allowMissing) {
+                return MissingValue.INSTANCE;
+            }
+            throw new DataflowResolutionException(
+                    "Execution input is empty for expression '" + expr + "'"
+            );
+        }
+        Object resolved = navigatePath(executionInput, pathPart);
+        if (resolved == MissingValue.INSTANCE && !allowMissing) {
+            throw new DataflowResolutionException(
+                    "Execution input path not found for expression '" + expr + "'"
             );
         }
         return resolved;

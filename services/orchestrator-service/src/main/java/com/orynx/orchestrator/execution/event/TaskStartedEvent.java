@@ -9,6 +9,7 @@ import lombok.*;
 @Builder
 public class TaskStartedEvent {
     private Long workflowId;
+    private Long executionId;
     private String workflowName;
     private String taskKey;
     private String taskName;
