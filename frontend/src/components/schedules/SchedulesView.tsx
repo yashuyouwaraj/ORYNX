@@ -142,7 +142,7 @@ export default function SchedulesView() {
         token,
         targetPage,
         PAGE_SIZE,
-        "scheduledAt,desc",
+        "scheduledAt,asc",
       );
       if (!isMountedRef.current || fetchGenRef.current !== gen) return;
       const nextTotalPages =
@@ -169,7 +169,7 @@ export default function SchedulesView() {
   useEffect(() => {
     const gen = ++fetchGenRef.current;
     const token = readAuthToken();
-    getWorkflowsPage(token, page, PAGE_SIZE, "scheduledAt,desc")
+    getWorkflowsPage(token, page, PAGE_SIZE, "scheduledAt,asc")
       .then((pageRes) => {
         if (!isMountedRef.current || fetchGenRef.current !== gen) return;
         const nextTotalPages =
@@ -223,13 +223,14 @@ export default function SchedulesView() {
     action: WorkflowLifecycleAction,
   ) => {
     if (actionBusyId !== null) return;
+    const actionGen = ++fetchGenRef.current;
     const token = readAuthToken();
     setActionBusyId(wf.id);
     setFeedbackError(null);
     setFeedbackSuccess(null);
     try {
       const updated = await triggerWorkflowAction(wf.id, action, token);
-      if (!isMountedRef.current) return;
+      if (!isMountedRef.current || fetchGenRef.current !== actionGen) return;
       setAllWorkflows((prev) =>
         prev.map((item) => (item.id === updated.id ? updated : item)),
       );
@@ -285,8 +286,12 @@ export default function SchedulesView() {
 
       if (sourceWorkflowId) {
         const src = allWorkflows.find((w) => String(w.id) === sourceWorkflowId);
-        if (src) {
-          const sourceTasks = [];
+        if (!src) {
+          throw new Error(
+            "Selected template workflow is no longer loaded. Refresh and try again.",
+          );
+        }
+        const sourceTasks = [];
           let taskPage = 0;
           let taskTotalPages = 1;
           const MAX_TASK_PAGES = 20;
@@ -309,14 +314,13 @@ export default function SchedulesView() {
             if (pageData.last || pageData.content.length === 0) break;
             taskPage += 1;
           }
-          const dupPayload = buildDuplicateWorkflowPayload(
-            src,
-            sourceTasks,
-            createName,
-            createGoal,
-          );
-          payload = { ...dupPayload, scheduledAt };
-        }
+        const dupPayload = buildDuplicateWorkflowPayload(
+          src,
+          sourceTasks,
+          createName,
+          createGoal,
+        );
+        payload = { ...dupPayload, scheduledAt };
       }
 
       const created = await createWorkflow(payload, token);
@@ -825,7 +829,7 @@ export default function SchedulesView() {
                 Schedule One-Time Workflow
               </h2>
               <p className="mt-0.5 text-xs text-[#9AA3AD]">
-                Creates a scheduled workflow in orchestrator-service ({browserTz} local time).
+                Creates a scheduled workflow using server LocalDateTime (no timezone offset persisted; browser: {browserTz}).
               </p>
             </div>
             <IconButton

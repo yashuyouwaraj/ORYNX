@@ -268,3 +268,15 @@ test("getWorkflowsPage sort parameter and createWorkflow scheduledAt payload int
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test("parseScheduledAtMs normalizes Java LocalDateTime nanoseconds and handles null/invalid inputs", async () => {
+  const { parseScheduledAtMs } = await import(
+    "../src/utils/schedulingHelpers.ts"
+  );
+  assert.equal(parseScheduledAtMs(null), null);
+  assert.equal(parseScheduledAtMs(""), null);
+  assert.equal(parseScheduledAtMs("not-a-date"), null);
+  const nanoMs = parseScheduledAtMs("2026-12-31T23:30:00.123456789");
+  assert.ok(nanoMs !== null && Number.isFinite(nanoMs));
+});

@@ -51,7 +51,11 @@ export function extractScheduledWorkflows(workflows: Workflow[]): Workflow[] {
 
 export function parseScheduledAtMs(scheduledAt?: string | null): number | null {
   if (!scheduledAt || scheduledAt.trim() === "") return null;
-  const parsed = Date.parse(scheduledAt.trim());
+  // Normalize Java LocalDateTime nanosecond fractions (>3 digits) for deterministic Date.parse
+  const normalized = scheduledAt
+    .trim()
+    .replace(/(\.\d{3})\d+/, "$1");
+  const parsed = Date.parse(normalized);
   return Number.isFinite(parsed) ? parsed : null;
 }
 

@@ -6,5 +6,5 @@ export default async function ScheduleDetailPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  return <ScheduleDetailView rawScheduleId={id} />;
+  return <ScheduleDetailView key={id} rawScheduleId={id} />;
 }
