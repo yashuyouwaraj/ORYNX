@@ -1,5 +1,6 @@
 export type DesignerTaskType =
   | "HTTP_CALL"
+  | "HUMAN_WAIT"
   | "TRANSFORM"
   | "ECHO"
   | "SIMULATED"
@@ -22,6 +23,11 @@ export interface DesignerNodeConfig {
   url?: string;
   headersJson?: string;
   bodyText?: string;
+  // HUMAN_WAIT fields
+  waitType?: "APPROVAL" | "SIGNAL";
+  prompt?: string;
+  expectedSignalName?: string;
+  timeoutSeconds?: string;
   // Generic JSON config for TRANSFORM / ECHO / SIMULATED / NOOP
   rawConfigJson?: string;
   // Optional Capability Registry binding metadata
@@ -110,6 +116,12 @@ export const TASK_TYPE_CATALOG: TaskTypeCatalogItem[] = [
     label: "HTTP Call",
     category: "Integration",
     description: "Invoke an external HTTP/REST endpoint with SSRF protection and {{secret:...}} refs.",
+  },
+  {
+    type: "HUMAN_WAIT",
+    label: "Human Wait",
+    category: "Control & Testing",
+    description: "Pause execution for human approval or external signal and pass payload downstream.",
   },
   {
     type: "TRANSFORM",

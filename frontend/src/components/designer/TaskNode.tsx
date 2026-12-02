@@ -2,7 +2,7 @@
 
 import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
 import { memo } from "react";
-import { AlertCircle, AlertTriangle, Globe, Layers, Play, Terminal, Zap } from "lucide-react";
+import { AlertCircle, AlertTriangle, Globe, Layers, Play, Terminal, UserCheck, Zap } from "lucide-react";
 
 import type { DesignerNode, DesignerTaskType } from "@/lib/designer/types";
 
@@ -20,6 +20,8 @@ function TypeIcon({ type }: { type: DesignerTaskType }) {
   switch (type) {
     case "HTTP_CALL":
       return <Globe className={`${cls} text-cyan-400`} aria-hidden="true" />;
+    case "HUMAN_WAIT":
+      return <UserCheck className={`${cls} text-amber-300`} aria-hidden="true" />;
     case "TRANSFORM":
       return <Layers className={`${cls} text-[#4FB8A9]`} aria-hidden="true" />;
     case "ECHO":
@@ -36,6 +38,13 @@ function summarizeNode(node: DesignerNode): string {
     const method = node.config.method ?? "GET";
     const url = node.config.url?.trim();
     return url ? `${method} ${url}` : `${method} (URL required)`;
+  }
+  if (node.taskType === "HUMAN_WAIT") {
+    const wt = node.config.waitType ?? "APPROVAL";
+    const sig = node.config.expectedSignalName?.trim();
+    return wt === "SIGNAL"
+      ? `SIGNAL · ${sig || "(signal required)"}`
+      : "APPROVAL · waits for decision";
   }
   const timeoutSec = (node.timeoutMs / 1000).toFixed(1).replace(/\.0$/, "");
   return `${timeoutSec}s timeout · ${node.maxRetries} retries`;

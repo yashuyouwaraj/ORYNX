@@ -29,6 +29,20 @@ export const PRIMARY_NAV_ITEMS: NavItem[] = [
     description: "Manage scheduled workflow executions and upcoming triggers",
   },
   {
+    id: "approvals",
+    label: "Approvals",
+    href: "/approvals",
+    shortcut: "G H",
+    description: "Human-in-the-loop approvals, signals, and resume dispatch",
+  },
+  {
+    id: "webhooks",
+    label: "Webhooks",
+    href: "/webhooks",
+    shortcut: "G K",
+    description: "Inbound HMAC webhook triggers and delivery audit history",
+  },
+  {
     id: "workers",
     label: "Workers",
     href: "/workers",
@@ -113,6 +127,18 @@ export function resolveRouteContext(pathname: string): {
     return {
       title: "Capability Registry",
       section: "Registry",
+    };
+  }
+  if (pathname === "/approvals" || pathname.startsWith("/approvals/")) {
+    return {
+      title: "Approvals & Signals",
+      section: "Human-in-the-Loop",
+    };
+  }
+  if (pathname === "/webhooks" || pathname.startsWith("/webhooks/")) {
+    return {
+      title: "Webhook Triggers",
+      section: "Connectivity",
     };
   }
   if (pathname === "/templates" || pathname.startsWith("/templates/")) {

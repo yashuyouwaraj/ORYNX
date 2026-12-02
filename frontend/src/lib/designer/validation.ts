@@ -51,11 +51,14 @@ const ALLOWED_CONDITION_OPERATORS = new Set([
 ]);
 const ALLOWED_TYPES = new Set([
   "HTTP_CALL",
+  "HUMAN_WAIT",
   "TRANSFORM",
   "ECHO",
   "SIMULATED",
   "NOOP",
 ]);
+const ALLOWED_HUMAN_WAIT_TYPES = new Set(["APPROVAL", "SIGNAL"]);
+const SIGNAL_TOKEN_REGEX = /^[A-Za-z0-9._-]{2,64}$/;
 const ALLOWED_METHODS = new Set(["GET", "POST", "PUT", "PATCH", "DELETE"]);
 
 export function tryParseJsonObject(
@@ -581,6 +584,100 @@ export function validateDesignerDraft(
         }
         if (node.config.bodyText) {
           valuesToScan.push(node.config.bodyText);
+        }
+      } else if (node.taskType === "HUMAN_WAIT") {
+        const waitType = (node.config.waitType ?? "APPROVAL").toUpperCase();
+        if (!ALLOWED_HUMAN_WAIT_TYPES.has(waitType)) {
+          issues.push({
+            id: `node-hw-type-${node.id}`,
+            severity: "error",
+            code: "HUMAN_WAIT_INVALID_TYPE",
+            message: `HUMAN_WAIT '${taskKey}' waitType must be APPROVAL or SIGNAL.`,
+            nodeId: node.id,
+          });
+        }
+        const prompt = (node.config.prompt ?? "").trim();
+        if (!prompt) {
+          issues.push({
+            id: `node-hw-prompt-${node.id}`,
+            severity: "error",
+            code: "HUMAN_WAIT_PROMPT_REQUIRED",
+            message: `HUMAN_WAIT '${taskKey}' requires a non-blank prompt.`,
+            nodeId: node.id,
+          });
+        } else if (prompt.length > 1000) {
+          issues.push({
+            id: `node-hw-prompt-len-${node.id}`,
+            severity: "error",
+            code: "HUMAN_WAIT_PROMPT_TOO_LONG",
+            message: `HUMAN_WAIT '${taskKey}' prompt must not exceed 1000 characters.`,
+            nodeId: node.id,
+          });
+        }
+        const sig = (node.config.expectedSignalName ?? "").trim();
+        if (waitType === "SIGNAL") {
+          if (!sig) {
+            issues.push({
+              id: `node-hw-signal-req-${node.id}`,
+              severity: "error",
+              code: "HUMAN_WAIT_SIGNAL_REQUIRED",
+              message: `HUMAN_WAIT '${taskKey}' requires expectedSignalName when waitType is SIGNAL.`,
+              nodeId: node.id,
+            });
+          } else if (!SIGNAL_TOKEN_REGEX.test(sig)) {
+            issues.push({
+              id: `node-hw-signal-fmt-${node.id}`,
+              severity: "error",
+              code: "HUMAN_WAIT_SIGNAL_INVALID",
+              message: `HUMAN_WAIT '${taskKey}' expectedSignalName must match ^[A-Za-z0-9._-]{2,64}$.`,
+              nodeId: node.id,
+            });
+          }
+        } else if (sig) {
+          issues.push({
+            id: `node-hw-signal-forbid-${node.id}`,
+            severity: "error",
+            code: "HUMAN_WAIT_SIGNAL_FORBIDDEN",
+            message: `HUMAN_WAIT '${taskKey}' expectedSignalName is only allowed when waitType is SIGNAL.`,
+            nodeId: node.id,
+          });
+        }
+        const rawTimeout = (node.config.timeoutSeconds ?? "").trim();
+        if (rawTimeout) {
+          const sec = Number(rawTimeout);
+          if (!Number.isInteger(sec) || sec < 10 || sec > 2_592_000) {
+            issues.push({
+              id: `node-hw-timeout-${node.id}`,
+              severity: "error",
+              code: "HUMAN_WAIT_TIMEOUT_INVALID",
+              message: `HUMAN_WAIT '${taskKey}' timeoutSeconds must be an integer between 10 and 2592000.`,
+              nodeId: node.id,
+            });
+          }
+        }
+        if (prompt) {
+          if (SECRET_SYNTAX_REGEX.test(prompt)) {
+            issues.push({
+              id: `node-hw-secret-prompt-${node.id}`,
+              severity: "error",
+              code: "SECRET_RESTRICTED_TO_HTTP_CALL",
+              message: `HUMAN_WAIT '${taskKey}' prompt must not reference {{secret:...}}; only HTTP_CALL tasks may resolve secrets.`,
+              nodeId: node.id,
+            });
+          }
+          valuesToScan.push(prompt);
+        }
+        if (sig) {
+          if (SECRET_SYNTAX_REGEX.test(sig)) {
+            issues.push({
+              id: `node-hw-secret-sig-${node.id}`,
+              severity: "error",
+              code: "SECRET_RESTRICTED_TO_HTTP_CALL",
+              message: `HUMAN_WAIT '${taskKey}' expectedSignalName must not reference {{secret:...}}.`,
+              nodeId: node.id,
+            });
+          }
+          valuesToScan.push(sig);
         }
       } else {
         const cfgParsed = tryParseJsonObject(node.config.rawConfigJson);

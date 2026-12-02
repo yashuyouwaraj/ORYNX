@@ -40,7 +40,13 @@ export interface WorkflowExecution {
 export interface WorkflowVersionTaskSpec {
   taskKey: string;
   name: string;
-  taskType: "HTTP_CALL" | "TRANSFORM" | "ECHO" | "SIMULATED" | "NOOP";
+  taskType:
+    | "HTTP_CALL"
+    | "HUMAN_WAIT"
+    | "TRANSFORM"
+    | "ECHO"
+    | "SIMULATED"
+    | "NOOP";
   dependsOn?: string[] | null;
   config?: Record<string, unknown> | null;
   when?: Record<string, unknown> | null;

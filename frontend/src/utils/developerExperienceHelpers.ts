@@ -57,6 +57,14 @@ export function getTaskOutputSchemaFields(
         { field: "json", description: "Parsed JSON body (if valid JSON)" },
         { field: "headers", description: "Allowlisted response headers" },
       ];
+    case "HUMAN_WAIT":
+      return [
+        { field: "status", description: "APPROVED or SIGNALLED" },
+        { field: "decision", description: "APPROVE (for APPROVAL waits)" },
+        { field: "signalName", description: "Matched signal name (for SIGNAL waits)" },
+        { field: "comment", description: "Optional operator comment" },
+        { field: "respondedByEmail", description: "Approver email address" },
+      ];
     case "TRANSFORM":
       return [
         {

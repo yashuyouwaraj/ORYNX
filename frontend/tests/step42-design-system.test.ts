@@ -28,6 +28,8 @@ test("navigation config exposes only real application routes and resolves contex
       "/",
       "/workflows",
       "/schedules",
+      "/approvals",
+      "/webhooks",
       "/workers",
       "/designer",
       "/templates",
