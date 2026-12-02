@@ -26,6 +26,8 @@ import {
   Search,
   Server,
   ShieldCheck,
+  UserCheck,
+  Webhook,
   X,
 } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
@@ -221,6 +223,18 @@ export default function AppShell({
           router.push("/analytics");
           return;
         }
+        if (keyLower === "h") {
+          e.preventDefault();
+          clearChord();
+          router.push("/approvals");
+          return;
+        }
+        if (keyLower === "k") {
+          e.preventDefault();
+          clearChord();
+          router.push("/webhooks");
+          return;
+        }
         clearChord();
       }
 
@@ -282,6 +296,12 @@ export default function AppShell({
     }
     if (id === "capabilities") {
       return <Cpu className={cls} aria-hidden="true" />;
+    }
+    if (id === "approvals") {
+      return <UserCheck className={cls} aria-hidden="true" />;
+    }
+    if (id === "webhooks") {
+      return <Webhook className={cls} aria-hidden="true" />;
     }
     if (id === "analytics") {
       return <BarChart3 className={cls} aria-hidden="true" />;

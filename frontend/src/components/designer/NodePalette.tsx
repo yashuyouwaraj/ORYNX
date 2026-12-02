@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState, type DragEvent } from "react";
-import { Globe, Layers, Play, Plus, Search, Terminal, Zap } from "lucide-react";
+import { Globe, Layers, Play, Plus, Search, Terminal, UserCheck, Zap } from "lucide-react";
 
 import {
   TASK_TYPE_CATALOG,
@@ -17,6 +17,8 @@ function PaletteIcon({ type }: { type: DesignerTaskType }) {
   switch (type) {
     case "HTTP_CALL":
       return <Globe className={`${cls} text-cyan-400`} aria-hidden="true" />;
+    case "HUMAN_WAIT":
+      return <UserCheck className={`${cls} text-amber-300`} aria-hidden="true" />;
     case "TRANSFORM":
       return <Layers className={`${cls} text-[#4FB8A9]`} aria-hidden="true" />;
     case "ECHO":

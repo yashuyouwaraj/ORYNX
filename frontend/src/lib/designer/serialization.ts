@@ -20,6 +20,7 @@ const MAX_IMPORT_BYTES = 512 * 1024;
 
 const ALLOWED_TASK_TYPES = new Set<DesignerTaskType>([
   "HTTP_CALL",
+  "HUMAN_WAIT",
   "TRANSFORM",
   "ECHO",
   "SIMULATED",
@@ -89,6 +90,21 @@ function toDesignerNodeConfig(
           ? rawConfig.body
           : JSON.stringify(rawConfig.body, null, 2);
     return { method, url, headersJson, bodyText };
+  }
+  if (taskType === "HUMAN_WAIT") {
+    const wtRaw = String(rawConfig.waitType ?? "APPROVAL").toUpperCase();
+    const waitType: "APPROVAL" | "SIGNAL" =
+      wtRaw === "SIGNAL" ? "SIGNAL" : "APPROVAL";
+    const prompt = typeof rawConfig.prompt === "string" ? rawConfig.prompt : "";
+    const expectedSignalName =
+      typeof rawConfig.expectedSignalName === "string"
+        ? rawConfig.expectedSignalName
+        : "";
+    const timeoutSeconds =
+      typeof rawConfig.timeoutSeconds === "number"
+        ? String(rawConfig.timeoutSeconds)
+        : "";
+    return { waitType, prompt, expectedSignalName, timeoutSeconds };
   }
   return { rawConfigJson: JSON.stringify(rawConfig, null, 2) };
 }
@@ -245,6 +261,22 @@ export function exportWorkflowDraftToJson(draft: DesignerDraft): string {
         cfg.body = sanitizeDisplayText(
           String(sanitizeExportValue(node.config.bodyText)),
         );
+      }
+      config = cfg;
+    } else if (node.taskType === "HUMAN_WAIT") {
+      const waitType = node.config.waitType ?? "APPROVAL";
+      const cfg: Record<string, unknown> = {
+        waitType,
+        prompt: sanitizeDisplayText((node.config.prompt ?? "").trim()),
+      };
+      if (waitType === "SIGNAL" && node.config.expectedSignalName?.trim()) {
+        cfg.expectedSignalName = node.config.expectedSignalName.trim();
+      }
+      if (node.config.timeoutSeconds?.trim()) {
+        const sec = Number(node.config.timeoutSeconds.trim());
+        if (Number.isInteger(sec)) {
+          cfg.timeoutSeconds = sec;
+        }
       }
       config = cfg;
     } else if (node.config.rawConfigJson?.trim()) {

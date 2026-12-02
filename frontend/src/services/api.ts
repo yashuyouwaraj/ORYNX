@@ -27,6 +27,16 @@ import type {
   WorkflowPerformanceItem,
 } from "@/types/analytics";
 import type {
+  HumanWait,
+  HumanWaitListQuery,
+  RespondHumanWaitPayload,
+} from "@/types/hitl";
+import type {
+  CreateWebhookTriggerPayload,
+  WebhookDelivery,
+  WebhookTrigger,
+} from "@/types/webhook";
+import type {
   ApiEnvelope,
   AuthRoleAudit,
   CreateSecretInput,
@@ -998,4 +1008,170 @@ export const deprecateCapability = async (
     payload,
     "Failed to deprecate capability",
   );
+};
+
+// ── Step 60/62: Human-in-the-Loop Approvals & Signals ────────────────────────
+
+export const getHumanWaitsPage = async (
+  query: HumanWaitListQuery = {},
+  token?: string,
+): Promise<PageEnvelope<HumanWait>> => {
+  const page = query.page ?? 0;
+  const size = query.size ?? DEFAULT_PAGE_SIZE;
+  const params = new URLSearchParams({
+    page: String(page),
+    size: String(size),
+  });
+  if (query.status) {
+    params.set("status", query.status);
+  }
+  if (query.executionId !== undefined && Number.isFinite(query.executionId)) {
+    params.set("executionId", String(query.executionId));
+  }
+  const response = await fetchWithCorrelation(
+    `${API_BASE_URL}/api/v1/human-waits?${params.toString()}`,
+    token,
+    "Failed to fetch human waits",
+  );
+  const data = (await response.json()) as HumanWait[] | PageEnvelope<HumanWait>;
+  return unwrapPageEnvelope(data, page, size);
+};
+
+export const getHumanWaitById = async (
+  waitId: number,
+  token?: string,
+): Promise<HumanWait> => {
+  const response = await fetchWithCorrelation(
+    `${API_BASE_URL}/api/v1/human-waits/${waitId}`,
+    token,
+    "Failed to fetch human wait",
+  );
+  return response.json();
+};
+
+export const respondToHumanWait = async (
+  waitId: number,
+  payload: RespondHumanWaitPayload,
+  token?: string,
+): Promise<HumanWait> => {
+  return mutateWithCorrelation<HumanWait>(
+    `${API_BASE_URL}/api/v1/human-waits/${waitId}/respond`,
+    "POST",
+    token,
+    payload,
+    "Failed to submit human wait response",
+  );
+};
+
+export const cancelHumanWait = async (
+  waitId: number,
+  token?: string,
+): Promise<HumanWait> => {
+  return mutateWithCorrelation<HumanWait>(
+    `${API_BASE_URL}/api/v1/human-waits/${waitId}/cancel`,
+    "POST",
+    token,
+    undefined,
+    "Failed to cancel human wait",
+  );
+};
+
+export const retryHumanWaitResume = async (
+  waitId: number,
+  token?: string,
+): Promise<HumanWait> => {
+  return mutateWithCorrelation<HumanWait>(
+    `${API_BASE_URL}/api/v1/human-waits/${waitId}/retry-resume`,
+    "POST",
+    token,
+    undefined,
+    "Failed to retry human wait resume dispatch",
+  );
+};
+
+// ── Step 59/62: Webhook Triggers & Delivery Audit ────────────────────────────
+
+export const getWebhookTriggersPage = async (
+  token?: string,
+  page = 0,
+  size = DEFAULT_PAGE_SIZE,
+): Promise<PageEnvelope<WebhookTrigger>> => {
+  const response = await fetchWithCorrelation(
+    `${API_BASE_URL}/api/v1/webhooks/triggers?page=${page}&size=${size}`,
+    token,
+    "Failed to fetch webhook triggers",
+  );
+  const data = (await response.json()) as
+    | WebhookTrigger[]
+    | PageEnvelope<WebhookTrigger>;
+  return unwrapPageEnvelope(data, page, size);
+};
+
+export const createWebhookTrigger = async (
+  payload: CreateWebhookTriggerPayload,
+  token?: string,
+): Promise<WebhookTrigger> => {
+  return mutateWithCorrelation<WebhookTrigger>(
+    `${API_BASE_URL}/api/v1/webhooks/triggers`,
+    "POST",
+    token,
+    payload,
+    "Failed to register webhook trigger",
+  );
+};
+
+export const enableWebhookTrigger = async (
+  triggerId: number,
+  token?: string,
+): Promise<WebhookTrigger> => {
+  return mutateWithCorrelation<WebhookTrigger>(
+    `${API_BASE_URL}/api/v1/webhooks/triggers/${triggerId}/enable`,
+    "POST",
+    token,
+    undefined,
+    "Failed to enable webhook trigger",
+  );
+};
+
+export const disableWebhookTrigger = async (
+  triggerId: number,
+  token?: string,
+): Promise<WebhookTrigger> => {
+  return mutateWithCorrelation<WebhookTrigger>(
+    `${API_BASE_URL}/api/v1/webhooks/triggers/${triggerId}/disable`,
+    "POST",
+    token,
+    undefined,
+    "Failed to disable webhook trigger",
+  );
+};
+
+export const deleteWebhookTrigger = async (
+  triggerId: number,
+  token?: string,
+): Promise<void> => {
+  return mutateWithCorrelation<void>(
+    `${API_BASE_URL}/api/v1/webhooks/triggers/${triggerId}`,
+    "DELETE",
+    token,
+    undefined,
+    "Failed to delete webhook trigger",
+  );
+};
+
+export const getWebhookDeliveriesPage = async (
+  triggerId: number,
+  token?: string,
+  page = 0,
+  size = DEFAULT_PAGE_SIZE,
+): Promise<PageEnvelope<WebhookDelivery>> => {
+  const response = await fetchWithCorrelation(
+    `${API_BASE_URL}/api/v1/webhooks/triggers/${triggerId}/deliveries?page=${page}&size=${size}`,
+    token,
+    "Failed to fetch webhook deliveries",
+  );
+  const data = (await response.json()) as
+    | WebhookDelivery[]
+    | PageEnvelope<WebhookDelivery>;
+  return unwrapPageEnvelope(data, page, size);
 };

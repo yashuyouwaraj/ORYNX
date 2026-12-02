@@ -61,6 +61,8 @@ function defaultNameForType(type: DesignerTaskType): string {
   switch (type) {
     case "HTTP_CALL":
       return "HTTP Request";
+    case "HUMAN_WAIT":
+      return "Human Approval";
     case "TRANSFORM":
       return "Transform Payload";
     case "ECHO":
@@ -183,7 +185,14 @@ export const useDesignerStore = create<DesignerState>((set, get) => ({
       config:
         type === "HTTP_CALL"
           ? { method: "GET", url: "", headersJson: "", bodyText: "" }
-          : { rawConfigJson: "" },
+          : type === "HUMAN_WAIT"
+            ? {
+                waitType: "APPROVAL",
+                prompt: "Approve workflow step",
+                expectedSignalName: "",
+                timeoutSeconds: "",
+              }
+            : { rawConfigJson: "" },
       whenJson: "",
     };
 
@@ -445,6 +454,22 @@ export const useDesignerStore = create<DesignerState>((set, get) => ({
           httpCfg.body = node.config.bodyText;
         }
         config = httpCfg;
+      } else if (node.taskType === "HUMAN_WAIT") {
+        const waitType = node.config.waitType ?? "APPROVAL";
+        const hwCfg: Record<string, unknown> = {
+          waitType,
+          prompt: node.config.prompt?.trim() ?? "",
+        };
+        if (waitType === "SIGNAL" && node.config.expectedSignalName?.trim()) {
+          hwCfg.expectedSignalName = node.config.expectedSignalName.trim();
+        }
+        if (node.config.timeoutSeconds?.trim()) {
+          const sec = Number(node.config.timeoutSeconds.trim());
+          if (Number.isInteger(sec)) {
+            hwCfg.timeoutSeconds = sec;
+          }
+        }
+        config = hwCfg;
       } else {
         const parsed = tryParseJsonObject(node.config.rawConfigJson);
         if (parsed.ok && parsed.value) {

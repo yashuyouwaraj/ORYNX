@@ -51,6 +51,7 @@ export interface NodeInspectorProps {
 
 const TASK_TYPES: DesignerTaskType[] = [
   "HTTP_CALL",
+  "HUMAN_WAIT",
   "TRANSFORM",
   "ECHO",
   "SIMULATED",
@@ -160,6 +161,16 @@ export default function NodeInspector({
             url: "",
             headersJson: "",
             bodyText: "",
+          },
+          whenJson: "",
+        });
+      } else if (selectedNode.taskType === "HUMAN_WAIT") {
+        onUpdateNode(selectedNode.id, {
+          config: {
+            waitType: "APPROVAL",
+            prompt: "",
+            expectedSignalName: "",
+            timeoutSeconds: "",
           },
           whenJson: "",
         });
@@ -522,6 +533,122 @@ export default function NodeInspector({
                 URLs only, no embedded credentials, max 32 KB response.{" "}
                 <span className="font-mono">{"{{secret:KEY}}"}</span> is
                 resolved only in headers/body and must exist in Tenant Secrets.
+              </p>
+            </div>
+          ) : selectedNode.taskType === "HUMAN_WAIT" ? (
+            <div className="space-y-2.5 border-t border-[#252A31] pt-3">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                Human Wait Configuration
+              </p>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label
+                    htmlFor="inspector-hw-type"
+                    className="mb-1 block text-[11px] text-zinc-400"
+                  >
+                    Wait Type
+                  </label>
+                  <select
+                    id="inspector-hw-type"
+                    value={selectedNode.config.waitType ?? "APPROVAL"}
+                    onChange={(e) => {
+                      const nextType = e.target.value as "APPROVAL" | "SIGNAL";
+                      onUpdateNode(selectedNode.id, {
+                        config: {
+                          waitType: nextType,
+                          ...(nextType === "APPROVAL"
+                            ? { expectedSignalName: "" }
+                            : {}),
+                        },
+                      });
+                    }}
+                    className={inputClass}
+                  >
+                    <option value="APPROVAL">APPROVAL</option>
+                    <option value="SIGNAL">SIGNAL</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="inspector-hw-timeout"
+                    className="mb-1 block text-[11px] text-zinc-400"
+                  >
+                    Timeout (sec, optional)
+                  </label>
+                  <input
+                    id="inspector-hw-timeout"
+                    type="number"
+                    min={10}
+                    max={2592000}
+                    placeholder="e.g. 3600"
+                    value={selectedNode.config.timeoutSeconds ?? ""}
+                    onChange={(e) =>
+                      onUpdateNode(selectedNode.id, {
+                        config: { timeoutSeconds: e.target.value },
+                      })
+                    }
+                    className={`${inputClass} font-mono`}
+                  />
+                </div>
+              </div>
+
+              {(selectedNode.config.waitType ?? "APPROVAL") === "SIGNAL" && (
+                <div>
+                  <label
+                    htmlFor="inspector-hw-signal"
+                    className="mb-1 block text-[11px] text-zinc-400"
+                  >
+                    Expected Signal Name
+                  </label>
+                  <input
+                    id="inspector-hw-signal"
+                    type="text"
+                    placeholder="e.g. qa_passed"
+                    value={selectedNode.config.expectedSignalName ?? ""}
+                    onChange={(e) =>
+                      onUpdateNode(selectedNode.id, {
+                        config: { expectedSignalName: e.target.value },
+                      })
+                    }
+                    className={`${inputClass} font-mono`}
+                  />
+                </div>
+              )}
+
+              <div>
+                <label
+                  htmlFor="inspector-hw-prompt"
+                  className="mb-1 block text-[11px] text-zinc-400"
+                >
+                  Operator Prompt (supports {"{{input.*}}"} &{" "}
+                  {"{{tasks.<key>.output.*}}"})
+                </label>
+                <textarea
+                  id="inspector-hw-prompt"
+                  rows={3}
+                  maxLength={1000}
+                  placeholder="Approve production deployment for {{input.env}}"
+                  value={selectedNode.config.prompt ?? ""}
+                  onChange={(e) =>
+                    onUpdateNode(selectedNode.id, {
+                      config: { prompt: e.target.value },
+                    })
+                  }
+                  className={textareaClass}
+                />
+              </div>
+
+              <p className="text-[10px] leading-relaxed text-zinc-500">
+                Pauses execution until approved/signalled via{" "}
+                <span className="font-mono">/approvals</span>. Downstream tasks
+                can read response fields via{" "}
+                <span className="font-mono">
+                  {`{{tasks.${selectedNode.taskKey || "wait"}.output.<field>}}`}
+                </span>
+                . Secrets (<span className="font-mono">{"{{secret:...}}"}</span>
+                ) are prohibited.
               </p>
             </div>
           ) : (
