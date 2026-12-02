@@ -108,9 +108,18 @@ const createHeaders = (
 const extractSafeServerError = async (res: Response): Promise<string | null> => {
   if (res.status < 400 || res.status >= 500) return null;
   try {
-    const payload = (await res.clone().json()) as { error?: unknown };
-    if (typeof payload?.error === "string" && payload.error.trim() !== "") {
-      return payload.error.trim().slice(0, 200);
+    const payload = (await res.clone().json()) as {
+      error?: unknown;
+      message?: unknown;
+    };
+    const candidate =
+      typeof payload?.error === "string" && payload.error.trim() !== ""
+        ? payload.error
+        : typeof payload?.message === "string" && payload.message.trim() !== ""
+          ? payload.message
+          : null;
+    if (candidate) {
+      return candidate.trim().slice(0, 200);
     }
   } catch {
     // Non-JSON or unreadable body
@@ -812,4 +821,94 @@ export const previewCronSchedule = async (
     "Failed to preview cron schedule",
   );
   return response.json();
+};
+
+export interface AuthCredentialsPayload {
+  email: string;
+  password: string;
+}
+
+export interface RegisteredUser {
+  id: number;
+  email: string;
+  role?: string;
+}
+
+export const registerUser = async (
+  payload: AuthCredentialsPayload,
+): Promise<RegisteredUser> => {
+  const traceCtx = generateTraceContext();
+  const response = await fetch(`${API_BASE_URL}/api/v1/users/register`, {
+    method: "POST",
+    headers: createHeaders(undefined, traceCtx),
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) {
+    const safeCtx = createSafeApiErrorContext(
+      `${API_BASE_URL}/api/v1/users/register`,
+      response.status,
+      traceCtx,
+    );
+    const serverMsg = await extractSafeServerError(response);
+    const suffix = serverMsg ? `: ${serverMsg}` : "";
+    const err = new Error(
+      `Registration failed (status=${safeCtx.status}, correlationId=${safeCtx.correlationId}, traceId=${safeCtx.traceId})${suffix}`,
+    ) as Error & { status?: number };
+    err.status = safeCtx.status;
+    throw err;
+  }
+  const envelope = (await response.json()) as ApiEnvelope<RegisteredUser>;
+  return envelope.data;
+};
+
+export const loginUser = async (
+  payload: AuthCredentialsPayload,
+): Promise<string> => {
+  const traceCtx = generateTraceContext();
+  const response = await fetch(`${API_BASE_URL}/api/v1/users/login`, {
+    method: "POST",
+    headers: createHeaders(undefined, traceCtx),
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) {
+    const safeCtx = createSafeApiErrorContext(
+      `${API_BASE_URL}/api/v1/users/login`,
+      response.status,
+      traceCtx,
+    );
+    const serverMsg = await extractSafeServerError(response);
+    const suffix = serverMsg ? `: ${serverMsg}` : "";
+    const err = new Error(
+      `Sign in failed (status=${safeCtx.status}, correlationId=${safeCtx.correlationId}, traceId=${safeCtx.traceId})${suffix}`,
+    ) as Error & { status?: number };
+    err.status = safeCtx.status;
+    throw err;
+  }
+  const envelope = (await response.json()) as ApiEnvelope<string>;
+  if (!envelope?.data || typeof envelope.data !== "string") {
+    throw new Error("Sign in response did not include an access token.");
+  }
+  return envelope.data;
+};
+
+export const logoutUser = async (token: string): Promise<void> => {
+  const traceCtx = generateTraceContext();
+  const response = await fetch(`${API_BASE_URL}/api/v1/users/logout`, {
+    method: "POST",
+    headers: createHeaders(token, traceCtx),
+  });
+  if (!response.ok) {
+    const safeCtx = createSafeApiErrorContext(
+      `${API_BASE_URL}/api/v1/users/logout`,
+      response.status,
+      traceCtx,
+    );
+    const serverMsg = await extractSafeServerError(response);
+    const suffix = serverMsg ? `: ${serverMsg}` : "";
+    const err = new Error(
+      `Sign out failed (status=${safeCtx.status}, correlationId=${safeCtx.correlationId}, traceId=${safeCtx.traceId})${suffix}`,
+    ) as Error & { status?: number };
+    err.status = safeCtx.status;
+    throw err;
+  }
 };
