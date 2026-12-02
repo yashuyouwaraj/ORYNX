@@ -84,6 +84,9 @@ public class WorkflowService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.orynx.orchestrator.execution.WorkflowExecutionTaskRepository workflowExecutionTaskRepository;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.orynx.orchestrator.hitl.HumanWaitRepository humanWaitRepository;
+
     @org.springframework.beans.factory.annotation.Value("${orynx.execution.default-max-concurrent-per-workflow:10}")
     private int defaultMaxConcurrentExecutions = 10;
 
@@ -1989,10 +1992,25 @@ public class WorkflowService {
 
     @Transactional
     public WorkflowExecutionResponse cancelExecution(Long workflowId, Long executionId) {
-        Long userId = UserContext.getUserId();
+        return cancelExecution(workflowId, executionId, UserContext.getUserId());
+    }
+
+    @Transactional
+    public WorkflowExecutionResponse cancelExecution(Long workflowId, Long executionId, Long userId) {
         Workflow workflow = getWorkflowForUpdate(workflowId, userId);
         WorkflowExecution execution = workflowExecutionRepository.findByIdAndWorkflowId(executionId, workflowId)
                 .orElseThrow(() -> new WorkflowNotFoundException("Execution " + executionId + " not found for workflow " + workflowId));
+
+        if (humanWaitRepository != null) {
+            long cancelTs = System.currentTimeMillis();
+            for (com.orynx.orchestrator.hitl.HumanWait pendingWait : humanWaitRepository.findByExecutionIdAndStatus(
+                    executionId, com.orynx.orchestrator.hitl.HumanWaitStatus.PENDING)) {
+                pendingWait.setStatus(com.orynx.orchestrator.hitl.HumanWaitStatus.CANCELLED);
+                pendingWait.setResumeDispatchStatus(com.orynx.orchestrator.hitl.ResumeDispatchStatus.NOT_REQUIRED);
+                pendingWait.setUpdatedAt(cancelTs);
+                humanWaitRepository.save(pendingWait);
+            }
+        }
 
         if (execution.getStatus() == WorkflowStatus.CANCELLED) {
             return toExecutionResponse(execution);
@@ -2063,7 +2081,11 @@ public class WorkflowService {
 
     @Transactional
     public WorkflowExecutionResponse pauseExecution(Long workflowId, Long executionId) {
-        Long userId = UserContext.getUserId();
+        return pauseExecution(workflowId, executionId, UserContext.getUserId());
+    }
+
+    @Transactional
+    public WorkflowExecutionResponse pauseExecution(Long workflowId, Long executionId, Long userId) {
         Workflow workflow = getWorkflowForUpdate(workflowId, userId);
         WorkflowExecution execution = workflowExecutionRepository.findByIdAndWorkflowId(executionId, workflowId)
                 .orElseThrow(() -> new WorkflowNotFoundException("Execution " + executionId + " not found for workflow " + workflowId));
@@ -2121,10 +2143,20 @@ public class WorkflowService {
 
     @Transactional
     public WorkflowExecutionResponse resumeExecution(Long workflowId, Long executionId) {
-        Long userId = UserContext.getUserId();
+        return resumeExecution(workflowId, executionId, UserContext.getUserId());
+    }
+
+    @Transactional
+    public WorkflowExecutionResponse resumeExecution(Long workflowId, Long executionId, Long userId) {
         Workflow workflow = getWorkflowForUpdate(workflowId, userId);
         WorkflowExecution execution = workflowExecutionRepository.findByIdAndWorkflowId(executionId, workflowId)
                 .orElseThrow(() -> new WorkflowNotFoundException("Execution " + executionId + " not found for workflow " + workflowId));
+
+        if (humanWaitRepository != null && humanWaitRepository.existsByExecutionIdAndStatus(
+                executionId, com.orynx.orchestrator.hitl.HumanWaitStatus.PENDING)) {
+            throw new IllegalStateException(
+                    "Cannot resume execution " + executionId + ": pending human wait requires response first");
+        }
 
         if (execution.getStatus() != WorkflowStatus.PAUSED) {
             throw new IllegalStateException("Cannot resume execution " + executionId + ": current state is " + execution.getStatus());

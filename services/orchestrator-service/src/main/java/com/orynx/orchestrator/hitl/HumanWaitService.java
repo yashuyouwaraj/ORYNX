@@ -1,0 +1,471 @@
+package com.orynx.orchestrator.hitl;
+
+import com.orynx.orchestrator.common.exception.UnauthorizedException;
+import com.orynx.orchestrator.common.security.UserContext;
+import com.orynx.orchestrator.execution.ExecutionInputValidator;
+import com.orynx.orchestrator.execution.WorkflowExecution;
+import com.orynx.orchestrator.execution.WorkflowExecutionRepository;
+import com.orynx.orchestrator.hitl.dto.CreateHumanWaitRequest;
+import com.orynx.orchestrator.hitl.dto.HumanWaitResponse;
+import com.orynx.orchestrator.hitl.dto.RespondHumanWaitRequest;
+import com.orynx.orchestrator.workflow.WorkflowService;
+import com.orynx.orchestrator.workflow.WorkflowStatus;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
+import jakarta.persistence.criteria.Predicate;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.regex.Pattern;
+
+@Service
+@Slf4j
+public class HumanWaitService {
+
+    private static final int MAX_PAGE_SIZE = 100;
+    private static final long MIN_TIMEOUT_SECONDS = 10L;
+    private static final long MAX_TIMEOUT_SECONDS = 30L * 24L * 3600L;
+    private static final Pattern TOKEN_PATTERN = Pattern.compile("^[A-Za-z0-9._-]{2,64}$");
+    private static final Set<String> ALLOWED_SORT_FIELDS = Set.of(
+            "id", "createdAt", "updatedAt", "expiresAt", "status", "waitType"
+    );
+
+    private final HumanWaitRepository humanWaitRepository;
+    private final WorkflowExecutionRepository workflowExecutionRepository;
+    private final WorkflowService workflowService;
+    private final MeterRegistry meterRegistry;
+    private final TransactionTemplate requiresNewTx;
+
+    @Autowired
+    public HumanWaitService(
+            HumanWaitRepository humanWaitRepository,
+            WorkflowExecutionRepository workflowExecutionRepository,
+            WorkflowService workflowService,
+            PlatformTransactionManager transactionManager,
+            @Autowired(required = false) MeterRegistry meterRegistry
+    ) {
+        this.humanWaitRepository = humanWaitRepository;
+        this.workflowExecutionRepository = workflowExecutionRepository;
+        this.workflowService = workflowService;
+        this.meterRegistry = meterRegistry;
+        this.requiresNewTx = new TransactionTemplate(transactionManager);
+        this.requiresNewTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+    }
+
+    @Transactional
+    public HumanWaitResponse createWait(CreateHumanWaitRequest request) {
+        Long userId = requireCurrentUserId();
+        return createWaitForUser(request, userId);
+    }
+
+    @Transactional
+    public HumanWaitResponse createWaitForUser(CreateHumanWaitRequest request, Long userId) {
+        if (request == null || request.getWorkflowId() == null || request.getExecutionId() == null) {
+            throw new HumanWaitValidationException("workflowId and executionId are required");
+        }
+        // Acquire workflow lock before checking execution state so wait creation serializes
+        // with pauseExecution / resumeExecution / cancelExecution (consistent lock order: workflows -> human_waits)
+        workflowService.getWorkflowForUpdate(request.getWorkflowId(), userId);
+
+        WorkflowExecution execution = workflowExecutionRepository
+                .findByIdAndWorkflowId(request.getExecutionId(), request.getWorkflowId())
+                .orElseThrow(() -> new HumanWaitNotFoundException(
+                        "Execution " + request.getExecutionId() + " not found for workflow " + request.getWorkflowId()));
+
+        if (execution.getStatus() != WorkflowStatus.RUNNING && execution.getStatus() != WorkflowStatus.PAUSED) {
+            throw new HumanWaitConflictException(
+                    "Cannot create human wait for execution " + execution.getId() + " in state " + execution.getStatus());
+        }
+
+        String prompt = request.getPrompt() != null ? request.getPrompt().trim() : "";
+        if (prompt.isEmpty()) {
+            throw new HumanWaitValidationException("prompt must not be blank");
+        }
+
+        String taskKey = (request.getTaskKey() != null && !request.getTaskKey().isBlank())
+                ? validateToken(request.getTaskKey(), "taskKey")
+                : null;
+
+        String expectedSignal = null;
+        if (request.getWaitType() == HumanWaitType.SIGNAL) {
+            if (request.getExpectedSignalName() == null || request.getExpectedSignalName().isBlank()) {
+                throw new HumanWaitValidationException("expectedSignalName is required when waitType is SIGNAL");
+            }
+            expectedSignal = validateToken(request.getExpectedSignalName(), "expectedSignalName").toLowerCase(Locale.ROOT);
+        } else if (request.getExpectedSignalName() != null && !request.getExpectedSignalName().isBlank()) {
+            throw new HumanWaitValidationException("expectedSignalName is only allowed when waitType is SIGNAL");
+        }
+
+        long now = System.currentTimeMillis();
+        Long expiresAt = null;
+        if (request.getTimeoutSeconds() != null) {
+            long sec = request.getTimeoutSeconds();
+            if (sec < MIN_TIMEOUT_SECONDS || sec > MAX_TIMEOUT_SECONDS) {
+                throw new HumanWaitValidationException(
+                        "timeoutSeconds must be between " + MIN_TIMEOUT_SECONDS + " and " + MAX_TIMEOUT_SECONDS);
+            }
+            expiresAt = now + (sec * 1000L);
+        }
+
+        // Pause the execution atomically so the DAG does not advance past the wait
+        if (execution.getStatus() == WorkflowStatus.RUNNING) {
+            workflowService.pauseExecution(request.getWorkflowId(), request.getExecutionId(), userId);
+        }
+
+        HumanWait entity = HumanWait.builder()
+                .userId(userId)
+                .workflowId(request.getWorkflowId())
+                .executionId(request.getExecutionId())
+                .taskKey(taskKey)
+                .waitType(request.getWaitType())
+                .prompt(prompt)
+                .expectedSignalName(expectedSignal)
+                .status(HumanWaitStatus.PENDING)
+                .expiresAt(expiresAt)
+                .resumeDispatchStatus(ResumeDispatchStatus.NOT_REQUIRED)
+                .createdAt(now)
+                .updatedAt(now)
+                .build();
+
+        try {
+            HumanWait saved = humanWaitRepository.saveAndFlush(entity);
+            recordMetric("created", request.getWaitType().name().toLowerCase(Locale.ROOT));
+            log.info("Created durable human wait: waitId={}, executionId={}, workflowId={}, waitType={}",
+                    saved.getId(), saved.getExecutionId(), saved.getWorkflowId(), saved.getWaitType());
+            return HumanWaitResponse.fromEntity(saved);
+        } catch (DataIntegrityViolationException ex) {
+            throw new HumanWaitConflictException(
+                    "An active PENDING human wait already exists for execution " + request.getExecutionId()
+                            + (taskKey != null ? " taskKey '" + taskKey + "'" : ""));
+        }
+    }
+
+    @Transactional(readOnly = true)
+    public Page<HumanWaitResponse> listWaits(HumanWaitStatus status, Long executionId, Pageable pageable) {
+        Long userId = requireCurrentUserId();
+        int page = pageable != null ? Math.max(0, pageable.getPageNumber()) : 0;
+        int size = pageable != null ? Math.min(MAX_PAGE_SIZE, Math.max(1, pageable.getPageSize())) : 20;
+        Sort sort = Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("id"));
+        if (pageable != null && pageable.getSort().isSorted()) {
+            for (Sort.Order order : pageable.getSort()) {
+                if (!ALLOWED_SORT_FIELDS.contains(order.getProperty())) {
+                    throw new HumanWaitValidationException("Unsupported sort property: " + order.getProperty());
+                }
+            }
+            sort = pageable.getSort();
+        }
+        Pageable bounded = PageRequest.of(page, size, sort);
+
+        Specification<HumanWait> spec = (root, cq, cb) -> {
+            List<Predicate> predicates = new ArrayList<>();
+            predicates.add(cb.equal(root.get("userId"), userId));
+            if (status != null) {
+                predicates.add(cb.equal(root.get("status"), status));
+            }
+            if (executionId != null) {
+                predicates.add(cb.equal(root.get("executionId"), executionId));
+            }
+            return cb.and(predicates.toArray(Predicate[]::new));
+        };
+
+        return humanWaitRepository.findAll(spec, bounded).map(HumanWaitResponse::fromEntity);
+    }
+
+    @Transactional(readOnly = true)
+    public HumanWaitResponse getWait(Long waitId) {
+        Long userId = requireCurrentUserId();
+        HumanWait wait = humanWaitRepository.findByIdAndUserId(waitId, userId)
+                .orElseThrow(() -> new HumanWaitNotFoundException("Human wait not found: " + waitId));
+        return HumanWaitResponse.fromEntity(wait);
+    }
+
+    public HumanWaitResponse respondToWait(Long waitId, RespondHumanWaitRequest request) {
+        Long userId = requireCurrentUserId();
+        String userEmail = UserContext.getEmail();
+        if (request == null) {
+            throw new HumanWaitValidationException("Request body is required");
+        }
+
+        // Phase 1: Atomically lock, validate, and durably commit the human decision
+        HumanWait committed = requiresNewTx.execute(tx -> {
+            HumanWait wait = humanWaitRepository.findByIdAndUserIdForUpdate(waitId, userId)
+                    .orElseThrow(() -> new HumanWaitNotFoundException("Human wait not found: " + waitId));
+
+            if (request.getExecutionId() != null && !request.getExecutionId().equals(wait.getExecutionId())) {
+                throw new HumanWaitValidationException(
+                        "executionId " + request.getExecutionId() + " does not match wait executionId " + wait.getExecutionId());
+            }
+
+            if (wait.getStatus().isTerminal()) {
+                recordMetric("duplicate_response", wait.getStatus().name().toLowerCase(Locale.ROOT));
+                throw new HumanWaitConflictException(
+                        "Human wait " + waitId + " is already in terminal state " + wait.getStatus());
+            }
+
+            long now = System.currentTimeMillis();
+            if (wait.getExpiresAt() != null && now >= wait.getExpiresAt()) {
+                wait.setStatus(HumanWaitStatus.TIMED_OUT);
+                wait.setResumeDispatchStatus(ResumeDispatchStatus.NOT_REQUIRED);
+                wait.setUpdatedAt(now);
+                humanWaitRepository.saveAndFlush(wait);
+                recordMetric("timed_out", wait.getWaitType().name().toLowerCase(Locale.ROOT));
+                return wait;
+            }
+
+            String serializedPayload;
+            try {
+                serializedPayload = ExecutionInputValidator.validateAndSerialize(request.getPayload());
+            } catch (IllegalArgumentException ex) {
+                throw new HumanWaitValidationException(ex.getMessage());
+            }
+
+            String comment = (request.getComment() != null && !request.getComment().isBlank())
+                    ? request.getComment().trim()
+                    : null;
+
+            HumanWaitStatus targetStatus;
+            if (wait.getWaitType() == HumanWaitType.APPROVAL) {
+                if (request.getDecision() == null) {
+                    throw new HumanWaitValidationException("decision (APPROVE or REJECT) is required for APPROVAL wait");
+                }
+                if (request.getSignalName() != null && !request.getSignalName().isBlank()) {
+                    throw new HumanWaitValidationException("signalName is not allowed for APPROVAL wait");
+                }
+                targetStatus = request.getDecision() == ApprovalDecision.APPROVE
+                        ? HumanWaitStatus.APPROVED
+                        : HumanWaitStatus.REJECTED;
+            } else {
+                if (request.getDecision() != null) {
+                    throw new HumanWaitValidationException("decision is not allowed for SIGNAL wait");
+                }
+                if (request.getSignalName() == null || request.getSignalName().isBlank()) {
+                    throw new HumanWaitValidationException("signalName is required for SIGNAL wait");
+                }
+                String providedSignal = validateToken(request.getSignalName(), "signalName").toLowerCase(Locale.ROOT);
+                if (!providedSignal.equals(wait.getExpectedSignalName())) {
+                    throw new HumanWaitValidationException(
+                            "signalName '" + providedSignal + "' does not match expectedSignalName '" + wait.getExpectedSignalName() + "'");
+                }
+                targetStatus = HumanWaitStatus.SIGNALLED;
+            }
+
+            wait.setStatus(targetStatus);
+            wait.setDecisionPayloadJson(serializedPayload);
+            wait.setDecisionComment(comment);
+            wait.setRespondedByUserId(userId);
+            wait.setRespondedByEmail(userEmail);
+            wait.setRespondedAt(now);
+            wait.setUpdatedAt(now);
+            return humanWaitRepository.saveAndFlush(wait);
+        });
+
+        if (committed == null) {
+            throw new IllegalStateException("Failed to persist human wait response");
+        }
+
+        if (committed.getStatus() == HumanWaitStatus.TIMED_OUT) {
+            cancelExecutionSafely(committed.getWorkflowId(), committed.getExecutionId(), userId);
+            throw new HumanWaitConflictException("Human wait " + waitId + " has timed out");
+        }
+
+        if (committed.getStatus() == HumanWaitStatus.REJECTED) {
+            cancelExecutionSafely(committed.getWorkflowId(), committed.getExecutionId(), userId);
+            recordMetric("rejected", committed.getWaitType().name().toLowerCase(Locale.ROOT));
+            log.info("Human wait rejected and execution cancelled: waitId={}, executionId={}, respondedBy={}",
+                    waitId, committed.getExecutionId(), userId);
+            return HumanWaitResponse.fromEntity(committed);
+        }
+
+        // Phase 2: Resume execution via transactional outbox if no other PENDING waits remain
+        boolean remainingPending = humanWaitRepository.existsByExecutionIdAndStatus(
+                committed.getExecutionId(), HumanWaitStatus.PENDING);
+        HumanWait result = remainingPending
+                ? committed
+                : dispatchResumeForWait(committed.getId(), committed.getWorkflowId(), committed.getExecutionId(),
+                        committed.getWaitType(), userId, false);
+
+        recordMetric(committed.getStatus().name().toLowerCase(Locale.ROOT), committed.getWaitType().name().toLowerCase(Locale.ROOT));
+        return HumanWaitResponse.fromEntity(result);
+    }
+
+    public HumanWaitResponse cancelWait(Long waitId) {
+        Long userId = requireCurrentUserId();
+        // Phase 1: Atomically lock and commit CANCELLED transition in its own TX
+        HumanWait cancelled = requiresNewTx.execute(tx -> {
+            HumanWait wait = humanWaitRepository.findByIdAndUserIdForUpdate(waitId, userId)
+                    .orElseThrow(() -> new HumanWaitNotFoundException("Human wait not found: " + waitId));
+
+            if (wait.getStatus().isTerminal()) {
+                throw new HumanWaitConflictException(
+                        "Human wait " + waitId + " is already in terminal state " + wait.getStatus());
+            }
+
+            long now = System.currentTimeMillis();
+            wait.setStatus(HumanWaitStatus.CANCELLED);
+            wait.setResumeDispatchStatus(ResumeDispatchStatus.NOT_REQUIRED);
+            wait.setUpdatedAt(now);
+            return humanWaitRepository.saveAndFlush(wait);
+        });
+
+        if (cancelled == null) {
+            throw new IllegalStateException("Failed to cancel human wait " + waitId);
+        }
+
+        // Phase 2: Cancel owning execution in an independent TX so terminal execution states
+        // cannot poison the wait cancellation transaction or cause AB-BA lock deadlocks
+        cancelExecutionSafely(cancelled.getWorkflowId(), cancelled.getExecutionId(), userId);
+        recordMetric("cancelled", cancelled.getWaitType().name().toLowerCase(Locale.ROOT));
+        return HumanWaitResponse.fromEntity(cancelled);
+    }
+
+    public HumanWaitResponse retryResumeDispatch(Long waitId) {
+        Long userId = requireCurrentUserId();
+        HumanWait wait = humanWaitRepository.findByIdAndUserId(waitId, userId)
+                .orElseThrow(() -> new HumanWaitNotFoundException("Human wait not found: " + waitId));
+
+        if (wait.getStatus() != HumanWaitStatus.APPROVED && wait.getStatus() != HumanWaitStatus.SIGNALLED) {
+            throw new HumanWaitConflictException(
+                    "Cannot retry resume for wait " + waitId + " in status " + wait.getStatus());
+        }
+        if (wait.getResumeDispatchStatus() != ResumeDispatchStatus.FAILED) {
+            throw new HumanWaitConflictException(
+                    "Wait " + waitId + " does not have a FAILED resume dispatch (current: " + wait.getResumeDispatchStatus() + ")");
+        }
+
+        HumanWait updated = dispatchResumeForWait(wait.getId(), wait.getWorkflowId(), wait.getExecutionId(),
+                wait.getWaitType(), userId, true);
+        return HumanWaitResponse.fromEntity(updated);
+    }
+
+    public int expireTimedOutWaits(long nowMs, int batchSize) {
+        // Phase 1: Atomically claim and commit TIMED_OUT transitions in a single batch TX
+        List<HumanWait> expired = requiresNewTx.execute(tx -> {
+            List<HumanWait> due = humanWaitRepository.findExpiredPendingForUpdateSkipLocked(nowMs, batchSize);
+            for (HumanWait wait : due) {
+                wait.setStatus(HumanWaitStatus.TIMED_OUT);
+                wait.setResumeDispatchStatus(ResumeDispatchStatus.NOT_REQUIRED);
+                wait.setUpdatedAt(nowMs);
+                humanWaitRepository.saveAndFlush(wait);
+            }
+            return due;
+        });
+
+        if (expired == null || expired.isEmpty()) {
+            return 0;
+        }
+
+        // Phase 2: Cancel each owning execution in an independent TX so one terminal/failing
+        // execution cannot roll back the entire batch of TIMED_OUT waits
+        for (HumanWait wait : expired) {
+            cancelExecutionSafely(wait.getWorkflowId(), wait.getExecutionId(), wait.getUserId());
+            recordMetric("timed_out", wait.getWaitType().name().toLowerCase(Locale.ROOT));
+        }
+        return expired.size();
+    }
+
+    private HumanWait dispatchResumeForWait(
+            Long waitId,
+            Long workflowId,
+            Long executionId,
+            HumanWaitType waitType,
+            Long userId,
+            boolean isRetry
+    ) {
+        try {
+            return requiresNewTx.execute(tx -> {
+                workflowService.resumeExecution(workflowId, executionId, userId);
+                HumanWait locked = humanWaitRepository.findByIdAndUserIdForUpdate(waitId, userId)
+                        .orElseThrow(() -> new HumanWaitNotFoundException("Human wait not found: " + waitId));
+                locked.setResumeDispatchStatus(ResumeDispatchStatus.DISPATCHED);
+                locked.setResumeFailureReason(null);
+                locked.setUpdatedAt(System.currentTimeMillis());
+                HumanWait saved = humanWaitRepository.saveAndFlush(locked);
+                log.info("Human wait accepted and execution resumed via outbox: waitId={}, executionId={}",
+                        waitId, executionId);
+                return saved;
+            });
+        } catch (RuntimeException ex) {
+            String safeReason = sanitizeError(ex.getMessage());
+            HumanWait updated = requiresNewTx.execute(tx -> {
+                HumanWait locked = humanWaitRepository.findByIdAndUserIdForUpdate(waitId, userId)
+                        .orElseThrow(() -> new HumanWaitNotFoundException("Human wait not found: " + waitId));
+                // Never downgrade an already-DISPATCHED wait back to FAILED (e.g., concurrent retry race)
+                if (locked.getResumeDispatchStatus() == ResumeDispatchStatus.DISPATCHED) {
+                    return locked;
+                }
+                locked.setResumeDispatchStatus(ResumeDispatchStatus.FAILED);
+                locked.setResumeFailureReason(safeReason);
+                locked.setUpdatedAt(System.currentTimeMillis());
+                return humanWaitRepository.saveAndFlush(locked);
+            });
+            if (updated != null && updated.getResumeDispatchStatus() == ResumeDispatchStatus.DISPATCHED) {
+                if (isRetry) {
+                    throw new HumanWaitConflictException("Wait " + waitId + " resume dispatch already completed");
+                }
+                return updated;
+            }
+            recordMetric("resume_failed", waitType.name().toLowerCase(Locale.ROOT));
+            log.warn("Human wait response persisted but resume dispatch failed: waitId={}, executionId={}, reason={}",
+                    waitId, executionId, safeReason);
+            return updated;
+        }
+    }
+
+    private void cancelExecutionSafely(Long workflowId, Long executionId, Long userId) {
+        try {
+            workflowService.cancelExecution(workflowId, executionId, userId);
+        } catch (RuntimeException ex) {
+            log.warn("Failed to cancel execution {} for workflow {} after human wait terminal state: {}",
+                    executionId, workflowId, sanitizeError(ex.getMessage()));
+        }
+    }
+
+    private Long requireCurrentUserId() {
+        Long userId = UserContext.getUserId();
+        if (userId == null) {
+            throw new UnauthorizedException("Authentication required");
+        }
+        return userId;
+    }
+
+    private static String validateToken(String raw, String fieldName) {
+        String trimmed = raw.trim();
+        if (!TOKEN_PATTERN.matcher(trimmed).matches()) {
+            throw new HumanWaitValidationException(fieldName + " must match ^[A-Za-z0-9._-]{2,64}$");
+        }
+        return trimmed;
+    }
+
+    private void recordMetric(String action, String type) {
+        if (meterRegistry != null) {
+            Counter.builder("orynx.hitl.waits.total")
+                    .tag("action", action)
+                    .tag("type", type)
+                    .register(meterRegistry)
+                    .increment();
+        }
+    }
+
+    private static String sanitizeError(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return "Resume dispatch failed";
+        }
+        String sanitized = raw.replace('\r', ' ').replace('\n', ' ').trim();
+        return sanitized.length() > 500 ? sanitized.substring(0, 500) : sanitized;
+    }
+}

@@ -47,7 +47,7 @@ public class OrchestratorSchemaInvariantVerifier implements ApplicationRunner {
                 "workflow_executions", "execution_events", "user_secrets",
                 "orchestrator_outbox_events", "orchestrator_outbox_replay_audit",
                 "workflow_versions", "workflow_schedules", "schedule_executions",
-                "capabilities", "webhook_triggers", "webhook_deliveries")) {
+                "capabilities", "webhook_triggers", "webhook_deliveries", "human_waits")) {
             verifyIdentityOrDefault(table, "id", violations);
         }
 
@@ -103,6 +103,12 @@ public class OrchestratorSchemaInvariantVerifier implements ApplicationRunner {
         verifyCheckConstraintExists("webhook_triggers", "chk_webhook_triggers_replay_win", violations);
         verifyCheckConstraintTokens("webhook_deliveries", "chk_webhook_delivery_status",
                 List.of("ACCEPTED", "DISPATCHED", "DUPLICATE", "FAILED", "REJECTED"), violations);
+        verifyCheckConstraintTokens("human_waits", "chk_human_waits_type",
+                List.of("APPROVAL", "SIGNAL"), violations);
+        verifyCheckConstraintTokens("human_waits", "chk_human_waits_status",
+                List.of("PENDING", "APPROVED", "REJECTED", "SIGNALLED", "CANCELLED", "TIMED_OUT"), violations);
+        verifyCheckConstraintTokens("human_waits", "chk_human_waits_resume_status",
+                List.of("NOT_REQUIRED", "DISPATCHED", "FAILED"), violations);
 
         // 4. Foreign keys
         verifyForeignKey("workflows", "depends_on_workflow_id", "workflows", violations);
@@ -120,6 +126,8 @@ public class OrchestratorSchemaInvariantVerifier implements ApplicationRunner {
         verifyForeignKey("webhook_triggers", "workflow_id", "workflows", violations);
         verifyForeignKey("webhook_deliveries", "trigger_id", "webhook_triggers", violations);
         verifyForeignKeyWithDeleteRule("webhook_deliveries", "execution_id", "workflow_executions", "n", violations);
+        verifyForeignKey("human_waits", "workflow_id", "workflows", violations);
+        verifyForeignKey("human_waits", "execution_id", "workflow_executions", violations);
 
         // 5. Required NOT NULL columns
         verifyNotNull("workflows", "current_version", violations);
@@ -163,6 +171,10 @@ public class OrchestratorSchemaInvariantVerifier implements ApplicationRunner {
                 "status", "received_at")) {
             verifyNotNull("webhook_deliveries", col, violations);
         }
+        for (String col : List.of("user_id", "workflow_id", "execution_id", "wait_type", "prompt",
+                "status", "resume_dispatch_status", "version", "created_at", "updated_at")) {
+            verifyNotNull("human_waits", col, violations);
+        }
 
         // 6. Query-critical indexes (column-normalized via pg_index + pg_attribute)
         verifyIndexColumns("workflows", "idx_workflows_user_id_id", List.of("user_id", "id"), violations);
@@ -203,6 +215,13 @@ public class OrchestratorSchemaInvariantVerifier implements ApplicationRunner {
                 List.of("workflow_id"), violations);
         verifyIndexColumns("webhook_deliveries", "idx_webhook_deliveries_trigger_ts",
                 List.of("trigger_id", "received_at", "id"), violations);
+        verifyIndexColumns("human_waits", "idx_human_waits_user_status",
+                List.of("user_id", "status", "created_at", "id"), violations);
+        verifyIndexColumns("human_waits", "idx_human_waits_exec_status",
+                List.of("execution_id", "status"), violations);
+        verifyPartialIndexColumns("human_waits", "idx_human_waits_pending_expires",
+                List.of("expires_at", "id"), violations);
+        verifyPartialUniqueIndexExists("human_waits", "uk_human_waits_active_exec_task", violations);
 
         if (!violations.isEmpty()) {
             String message = "orchestrator-service PostgreSQL schema invariant verification failed: "
@@ -398,6 +417,27 @@ public class OrchestratorSchemaInvariantVerifier implements ApplicationRunner {
         );
         if (predicates.isEmpty() || predicates.get(0) == null || predicates.get(0).isBlank()) {
             violations.add("Index " + indexName + " on " + table + " must be a partial index with a WHERE predicate");
+        }
+    }
+
+    private void verifyPartialUniqueIndexExists(String table, String indexName, List<String> violations) {
+        List<String> predicates = jdbcTemplate.query(
+                """
+                SELECT pg_get_expr(ix.indpred, ix.indrelid)
+                FROM pg_class t
+                JOIN pg_namespace n ON n.oid = t.relnamespace
+                JOIN pg_index ix ON t.oid = ix.indrelid
+                JOIN pg_class i ON i.oid = ix.indexrelid
+                WHERE n.nspname = 'public'
+                  AND t.relname = ?
+                  AND i.relname = ?
+                  AND ix.indisunique = true
+                """,
+                (rs, rowNum) -> rs.getString(1),
+                table, indexName
+        );
+        if (predicates.isEmpty() || predicates.get(0) == null || predicates.get(0).isBlank()) {
+            violations.add("Missing partial unique index " + indexName + " on " + table);
         }
     }
 
