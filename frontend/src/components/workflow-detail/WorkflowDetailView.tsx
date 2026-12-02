@@ -157,13 +157,22 @@ export default function WorkflowDetailView({
   useEffect(() => {
     execPageRef.current = execPage;
   }, [execPage]);
+  const selectedExecutionIdRef = useRef<number | null>(null);
+  useEffect(() => {
+    selectedExecutionIdRef.current = selectedExecutionId;
+  }, [selectedExecutionId]);
+  const execTasksReqGenRef = useRef(0);
+  const pinnedVersionReqGenRef = useRef(0);
+  const execListReqGenRef = useRef(0);
 
   const loadExecutions = useCallback(
     async (id: number, page: number, token?: string) => {
+      const reqGen = ++execListReqGenRef.current;
       setExecLoading(true);
       setExecError(null);
       try {
         const envelope = await getWorkflowExecutionsPage(id, token, page, 10);
+        if (reqGen !== execListReqGenRef.current) return;
         setExecutions(envelope.content);
         setExecPage(envelope.number ?? page);
         setExecTotalPages(envelope.totalPages ?? 1);
@@ -171,13 +180,16 @@ export default function WorkflowDetailView({
           envelope.totalElements ?? envelope.content.length,
         );
       } catch (err) {
+        if (reqGen !== execListReqGenRef.current) return;
         setExecError(
           err instanceof Error
             ? err.message
             : "Failed to load execution history",
         );
       } finally {
-        setExecLoading(false);
+        if (reqGen === execListReqGenRef.current) {
+          setExecLoading(false);
+        }
       }
     },
     [],
@@ -228,6 +240,21 @@ export default function WorkflowDetailView({
           : "Failed to load workflow tasks",
       );
     }
+    const activeSelExecId = selectedExecutionIdRef.current;
+    if (activeSelExecId !== null) {
+      const execReqGen = ++execTasksReqGenRef.current;
+      void getWorkflowExecutionTasks(workflowId, activeSelExecId, token)
+        .then((execTaskList) => {
+          if (
+            fetchGenerationRef.current === gen &&
+            execReqGen === execTasksReqGenRef.current &&
+            selectedExecutionIdRef.current === activeSelExecId
+          ) {
+            setExecutionTasks(execTaskList);
+          }
+        })
+        .catch(() => {});
+    }
 
     if (analyticsRes.status === "fulfilled") {
       setAnalytics(analyticsRes.value);
@@ -262,6 +289,7 @@ export default function WorkflowDetailView({
       execPageRef.current = 0;
       setSelectedTaskId(null);
       setSelectedExecutionId(null);
+      setExecutionTasks(null);
       setActionError(null);
       void loadAllRef.current();
     }, 0);
@@ -291,6 +319,7 @@ export default function WorkflowDetailView({
       },
       (taskEvent) => {
         setWsStatus("connected");
+        if (taskEvent.workflowId !== workflowId) return;
         setTasks((prev) =>
           prev.map((t) =>
             t.id === taskEvent.taskId ? { ...t, status: taskEvent.status } : t,
@@ -350,6 +379,7 @@ export default function WorkflowDetailView({
 
   const loadPinnedVersionTasks = useCallback(
     async (versionNum: number | null) => {
+      const reqGen = ++pinnedVersionReqGenRef.current;
       if (workflowId === null || versionNum === null) {
         setInspectedVersionNumber(null);
         setHistoricalTasks(null);
@@ -359,9 +389,11 @@ export default function WorkflowDetailView({
       if (!token) return;
       try {
         const detail = await getWorkflowVersion(workflowId, versionNum, token);
+        if (reqGen !== pinnedVersionReqGenRef.current) return;
         setInspectedVersionNumber(versionNum);
         setHistoricalTasks(versionDefinitionToTasks(detail.definition));
       } catch {
+        if (reqGen !== pinnedVersionReqGenRef.current) return;
         setInspectedVersionNumber(null);
         setHistoricalTasks(null);
       }
@@ -400,9 +432,15 @@ export default function WorkflowDetailView({
     );
   }
 
+  const selectedExecution =
+    selectedExecutionId !== null
+      ? executions.find((e) => e.id === selectedExecutionId) ?? null
+      : null;
   const displayedTasks =
-    historicalTasks ??
-    (selectedExecutionId !== null && executionTasks ? executionTasks : tasks);
+    selectedExecutionId !== null && executionTasks
+      ? executionTasks
+      : (historicalTasks ?? tasks);
+  const effectiveWorkflowStatus = selectedExecution?.status ?? workflow?.status;
   const selectedTask =
     displayedTasks.find((t) => t.id === selectedTaskId) ?? null;
 
@@ -424,11 +462,11 @@ export default function WorkflowDetailView({
   const lifecycleActions = getOperationalLifecycleActions(workflow?.status);
   const operationalSummary = computeExecutionOperationalSummary(
     workflow,
-    tasks,
+    displayedTasks,
     executions,
     selectedExecutionId,
   );
-  const failedDiagnostics = buildFailedTaskDiagnostics(tasks);
+  const failedDiagnostics = buildFailedTaskDiagnostics(displayedTasks);
   const confirmSpec = pendingConfirmAction
     ? getActionConfirmationSpec(pendingConfirmAction, workflow?.name, workflowId)
     : null;
@@ -754,7 +792,7 @@ export default function WorkflowDetailView({
                             setInspectorDrawerOpen(true);
                           }
                         }}
-                        workflowStatus={workflow?.status}
+                        workflowStatus={effectiveWorkflowStatus}
                       />
                     )}
                   </>
@@ -763,11 +801,12 @@ export default function WorkflowDetailView({
                 {activeTab === "executions" && (
                   <div className="space-y-3">
                     {selectedExecutionId !== null && (() => {
-                      const selExec = executions.find(
-                        (e) => e.id === selectedExecutionId,
-                      );
+                      const selExec = selectedExecution;
                       const formattedInput = formatExecutionInputForDisplay(
                         selExec?.inputJson,
+                      );
+                      const formattedOutput = formatExecutionInputForDisplay(
+                        selExec?.outputJson,
                       );
                       return selExec ? (
                         <div className="rounded-lg border border-cyan-500/30 bg-cyan-500/5 p-3 text-xs text-slate-200">
@@ -783,9 +822,24 @@ export default function WorkflowDetailView({
                             )}
                           </div>
                           {formattedInput && (
-                            <pre className="mt-2 max-h-36 overflow-auto rounded bg-black/40 p-2 font-mono text-[11px] text-slate-300">
-                              {formattedInput}
-                            </pre>
+                            <div className="mt-2">
+                              <div className="mb-1 text-[10px] uppercase tracking-wide text-slate-400">
+                                Execution Input (redacted)
+                              </div>
+                              <pre className="max-h-36 overflow-auto rounded bg-black/40 p-2 font-mono text-[11px] text-slate-300">
+                                {formattedInput}
+                              </pre>
+                            </div>
+                          )}
+                          {formattedOutput && (
+                            <div className="mt-2">
+                              <div className="mb-1 text-[10px] uppercase tracking-wide text-slate-400">
+                                Execution Output
+                              </div>
+                              <pre className="max-h-36 overflow-auto rounded bg-black/40 p-2 font-mono text-[11px] text-slate-300">
+                                {formattedOutput}
+                              </pre>
+                            </div>
                           )}
                         </div>
                       ) : null;
@@ -799,6 +853,8 @@ export default function WorkflowDetailView({
                       totalElements={execTotalElements}
                       selectedExecutionId={selectedExecutionId}
                       onSelectExecution={(execId) => {
+                        const reqGen = ++execTasksReqGenRef.current;
+                        setSelectedTaskId(null);
                         setSelectedExecutionId(execId);
                         if (execId === null) {
                           setExecutionTasks(null);
@@ -808,9 +864,11 @@ export default function WorkflowDetailView({
                         const token = getStoredToken();
                         void getWorkflowExecutionTasks(workflowId, execId, token)
                           .then((execTaskList) => {
+                            if (reqGen !== execTasksReqGenRef.current) return;
                             setExecutionTasks(execTaskList);
                           })
                           .catch(() => {
+                            if (reqGen !== execTasksReqGenRef.current) return;
                             setExecutionTasks(null);
                           });
                         const matched = executions.find((e) => e.id === execId);
@@ -900,7 +958,7 @@ export default function WorkflowDetailView({
                 {activeTab === "timeline" && (
                   <WorkflowTimeline
                     workflowId={workflowId}
-                    tasks={tasks}
+                    tasks={displayedTasks}
                     initialEvents={timelineEvents}
                     token={getStoredToken()}
                   />
@@ -908,8 +966,8 @@ export default function WorkflowDetailView({
 
                 {activeTab === "logs" && (
                   <LogsAndErrorsPanel
-                    workflowStatus={workflow?.status}
-                    tasks={tasks}
+                    workflowStatus={effectiveWorkflowStatus}
+                    tasks={displayedTasks}
                     timelineEvents={timelineEvents}
                     actionInFlight={actionInFlight}
                     onRefresh={() => void loadAll()}
@@ -932,7 +990,7 @@ export default function WorkflowDetailView({
             <TaskDetailInspector
               workflow={workflow}
               task={selectedTask}
-              allTasks={tasks}
+              allTasks={displayedTasks}
               timelineEvents={timelineEvents}
               onSelectTaskByKey={handleSelectTaskByKey}
             />
@@ -953,7 +1011,7 @@ export default function WorkflowDetailView({
         <TaskDetailInspector
           workflow={workflow}
           task={selectedTask}
-          allTasks={tasks}
+          allTasks={displayedTasks}
           timelineEvents={timelineEvents}
           onSelectTaskByKey={handleSelectTaskByKey}
         />

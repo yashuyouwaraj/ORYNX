@@ -481,7 +481,10 @@ public class DagValidator {
         if (!(rawUrl instanceof String urlStr) || urlStr.isBlank()) {
             throw new IllegalArgumentException("HTTP_CALL task '" + key + "' requires a non-blank 'url'");
         }
-        String urlForStaticCheck = urlStr.trim().replaceAll("\\{\\{tasks\\.[^}]+\\}\\}", "placeholder");
+        String urlForStaticCheck = urlStr.trim()
+                .replaceAll("\\{\\{tasks\\.[^}]+\\}\\}", "placeholder")
+                .replaceAll("\\{\\{input\\.[^}]+\\}\\}", "placeholder")
+                .replaceAll("\\{\\{input\\[[^}]+\\]\\}\\}", "placeholder");
         try {
             java.net.URI uri = java.net.URI.create(urlForStaticCheck);
             String scheme = uri.getScheme();
@@ -559,8 +562,12 @@ public class DagValidator {
             if (open < 0) {
                 return;
             }
-            // Escaped literal `\{{` is not an expression
-            if (open > 0 && text.charAt(open - 1) == '\\') {
+            // Escaped literal `\{{` is not an expression (odd number of preceding backslashes)
+            int backslashes = 0;
+            for (int p = open - 1; p >= idx && text.charAt(p) == '\\'; p--) {
+                backslashes++;
+            }
+            if ((backslashes & 1) == 1) {
                 idx = open + 2;
                 continue;
             }

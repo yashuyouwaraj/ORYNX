@@ -369,6 +369,9 @@ public class ExecutionCoordinationService {
         if (payloadJson != null) {
             coordination.setPayloadJson(payloadJson);
         }
+        if (inputJson != null) {
+            coordination.setInputJson(inputJson);
+        }
 
         WorkflowExecutionCoordination updated = repository.save(coordination);
         return reclaimedExpiredLease

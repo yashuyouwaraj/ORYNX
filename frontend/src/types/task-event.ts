@@ -1,5 +1,6 @@
 export interface TaskExecutionEvent {
   workflowId: number;
+  executionId?: number;
   taskId: number;
   taskName: string;
   status: string;

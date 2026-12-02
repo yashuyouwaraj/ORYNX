@@ -57,43 +57,44 @@ public class WorkflowResumeConsumer {
     public void consumeWorkflowResumed(WorkflowResumedEvent event, Acknowledgment acknowledgment) {
         if (event != null && event.getWorkflowId() != null) {
             Long workflowId = event.getWorkflowId();
+            Long coordKey = event.getExecutionId() != null ? event.getExecutionId() : workflowId;
             Long generation = event.getGeneration();
 
             if (generation == null || generation <= 0L) {
                 if (!allowUnversionedLegacy) {
-                    log.error("Rejecting unversioned WorkflowResumedEvent for workflow {} (id={}, eventId={}, generation={}): fail-closed fencing active",
-                            event.getWorkflowName(), workflowId, event.getEventId(), generation);
+                    log.error("Rejecting unversioned WorkflowResumedEvent for workflow {} (id={}, exec={}, eventId={}, generation={}): fail-closed fencing active",
+                            event.getWorkflowName(), workflowId, coordKey, event.getEventId(), generation);
                     incrementCounter("orynx.execution.control_events.rejected.unversioned", "resume");
                     if (acknowledgment != null) {
                         acknowledgment.acknowledge();
                     }
                     return;
                 }
-                log.warn("Accepting legacy unversioned WorkflowResumedEvent for workflow {} (id={}, eventId={}) under compatibility mode",
-                        event.getWorkflowName(), workflowId, event.getEventId());
+                log.warn("Accepting legacy unversioned WorkflowResumedEvent for workflow {} (id={}, exec={}, eventId={}) under compatibility mode",
+                        event.getWorkflowName(), workflowId, coordKey, event.getEventId());
                 incrementCounter("orynx.execution.control_events.legacy_accepted", "resume");
                 if (coordinationService != null) {
-                    coordinationService.markResumed(workflowId);
+                    coordinationService.markResumed(coordKey);
                 }
                 if (activeExecutionTracker != null) {
-                    activeExecutionTracker.clearPause(workflowId);
+                    activeExecutionTracker.clearPause(coordKey);
                 }
-                pauseRegistry.clear(workflowId);
+                pauseRegistry.clear(coordKey);
             } else {
-                log.info("Workflow Resumed -> Workflow: {} (id={}, gen={}, eventId={})",
-                        event.getWorkflowName(), workflowId, generation, event.getEventId());
+                log.info("Workflow Resumed -> Workflow: {} (id={}, exec={}, gen={}, eventId={})",
+                        event.getWorkflowName(), workflowId, coordKey, generation, event.getEventId());
                 boolean applied = coordinationService == null
-                        || coordinationService.markResumedFenced(workflowId, generation);
+                        || coordinationService.markResumedFenced(coordKey, generation);
                 if (applied) {
                     if (activeExecutionTracker != null) {
-                        activeExecutionTracker.clearPause(workflowId);
+                        activeExecutionTracker.clearPause(coordKey);
                     }
-                    pauseRegistry.clear(workflowId);
-                    log.info("Pause state cleared for workflow {} (id={}, gen={})",
-                            event.getWorkflowName(), workflowId, generation);
+                    pauseRegistry.clear(coordKey);
+                    log.info("Pause state cleared for workflow {} (id={}, exec={}, gen={})",
+                            event.getWorkflowName(), workflowId, coordKey, generation);
                 } else {
-                    log.info("Resume signal for workflow {} (id={}, gen={}) was fenced or ignored; skipping in-memory mutation.",
-                            event.getWorkflowName(), workflowId, generation);
+                    log.info("Resume signal for workflow {} (id={}, exec={}, gen={}) was fenced or ignored; skipping in-memory mutation.",
+                            event.getWorkflowName(), workflowId, coordKey, generation);
                     incrementCounter("orynx.execution.control_events.fenced", "resume");
                 }
             }

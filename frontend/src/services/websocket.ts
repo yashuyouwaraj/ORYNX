@@ -36,15 +36,16 @@ export interface WebSocketDeduplicator {
     workflowId: number | undefined,
     eventId?: string,
     generation?: number,
+    executionId?: number,
   ) => boolean;
 }
 
 export const createEventDeduplicator = (): WebSocketDeduplicator => {
   const seenEventIds = new Set<string>();
-  const latestGenerationByWorkflow = new Map<number, number>();
+  const latestGenerationByWorkflow = new Map<string, number>();
 
   return {
-    shouldProcess(workflowId, eventId, generation) {
+    shouldProcess(workflowId, eventId, generation, executionId) {
       if (eventId) {
         if (seenEventIds.has(eventId)) {
           return false;
@@ -59,12 +60,16 @@ export const createEventDeduplicator = (): WebSocketDeduplicator => {
       }
 
       if (workflowId !== undefined && generation !== undefined) {
-        const currentMax = latestGenerationByWorkflow.get(workflowId);
+        const scopeKey =
+          executionId !== undefined
+            ? `${workflowId}:${executionId}`
+            : String(workflowId);
+        const currentMax = latestGenerationByWorkflow.get(scopeKey);
         if (currentMax !== undefined && generation < currentMax) {
           return false;
         }
         if (currentMax === undefined || generation > currentMax) {
-          latestGenerationByWorkflow.set(workflowId, generation);
+          latestGenerationByWorkflow.set(scopeKey, generation);
         }
       }
 

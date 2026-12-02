@@ -124,7 +124,34 @@ public class ExecutionEventConsumer {
             if (!Objects.equals(beforeGen, execution.getExecutionGeneration())) {
                 workflowExecutionRepository.save(execution);
             }
-            updateExecutionTaskStarted(execution.getId(), event.getTaskKey(), event.getExecutionOrder());
+            int execTaskResult = updateExecutionTaskStarted(execution.getId(), event.getTaskKey(), event.getExecutionOrder());
+            if (execTaskResult == 0) {
+                log.info("Execution task {} for execution {} already RUNNING/terminal. Suppressing duplicate task-started event.",
+                        task.getName(), execution.getId());
+                return;
+            }
+            if (execTaskResult == 1) {
+                task.setStatus(TaskStatus.RUNNING);
+                task.setStartedAt(System.currentTimeMillis());
+                workflowTaskRepository.save(task);
+                recordConsumerEvent(com.orynx.orchestrator.workflow.event.WorkflowEventRecorder.RecordRequest.builder()
+                        .workflowId(event.getWorkflowId())
+                        .taskId(task.getId())
+                        .executionId(execution.getId())
+                        .taskName(task.getName())
+                        .generation(event.getGeneration())
+                        .eventId(event.getEventId())
+                        .eventType("TASK_STARTED")
+                        .eventCategory("TASK")
+                        .sourceService("execution-service")
+                        .actorType("WORKER")
+                        .previousState(TaskStatus.PENDING.name())
+                        .newState(TaskStatus.RUNNING.name())
+                        .outcome("INFO")
+                        .message("Task " + task.getName() + " started")
+                        .build());
+                return;
+            }
         } else {
             Optional<Workflow> workflowOptional = workflowRepository.findById(event.getWorkflowId());
             if (workflowOptional.isPresent()) {
@@ -217,11 +244,6 @@ public class ExecutionEventConsumer {
 
         Optional<Workflow> workflowOptional = workflowRepository.findById(event.getWorkflowId());
         WorkflowStatus wfStatus = workflowOptional.map(Workflow::getStatus).orElse(null);
-        if (wfStatus == WorkflowStatus.CANCELLED) {
-            log.info("Workflow {} is CANCELLED. Suppressing late task-completed event for order {}.",
-                    event.getWorkflowId(), event.getExecutionOrder());
-            return;
-        }
 
         Optional<WorkflowExecution> executionOptional = resolveExecution(event.getWorkflowId(), event.getExecutionId());
 
@@ -276,17 +298,22 @@ public class ExecutionEventConsumer {
             sanitizedErr = redacted.length() > 512 ? redacted.substring(0, 512) : redacted;
         }
 
-        if (execution != null) {
-            updateExecutionTaskCompleted(execution.getId(), event, targetStatus, sanitizedErr);
+        int execTaskResult = execution != null
+                ? updateExecutionTaskCompleted(execution.getId(), event, targetStatus, sanitizedErr)
+                : -1;
+        if (execTaskResult == 0) {
+            log.info("Execution task {} for execution {} already marked terminal. Suppressing duplicate/regression task-completed update.",
+                    task.getName(), execution.getId());
+            return;
         }
 
-        if (task.getStatus() == TaskStatus.COMPLETED && !event.isSuccess()) {
+        if (execTaskResult < 0 && task.getStatus() == TaskStatus.COMPLETED && !event.isSuccess()) {
             log.warn("Task {} for workflow {} is already COMPLETED. Suppressing regression to {}.",
                     task.getName(), event.getWorkflowId(), targetStatus);
             return;
         }
 
-        if (task.getStatus() == targetStatus && task.getCompletedAt() != null) {
+        if (execTaskResult < 0 && task.getStatus() == targetStatus && task.getCompletedAt() != null) {
             log.info("Task {} for workflow {} already marked {}. Suppressing duplicate task-completed update.",
                     task.getName(), event.getWorkflowId(), targetStatus);
         } else {
@@ -358,7 +385,8 @@ public class ExecutionEventConsumer {
                 if (execution.getStatus() != WorkflowStatus.CANCELLED
                         && execution.getStatus() != WorkflowStatus.COMPLETED
                         && execution.getStatus() != WorkflowStatus.FAILED) {
-                    Integer candidateWatermark = computeSafeWatermark(event.getWorkflowId(), task, event.getExecutionOrder());
+                    Integer candidateWatermark = computeSafeWatermark(
+                            event.getWorkflowId(), execution.getId(), task, event.getExecutionOrder());
                     if (candidateWatermark != null
                             && (execution.getLastCompletedExecutionOrder() == null
                             || candidateWatermark > execution.getLastCompletedExecutionOrder())) {
@@ -406,8 +434,9 @@ public class ExecutionEventConsumer {
                 event.getGeneration()
         );
 
-        Optional<Workflow> workflowOptional =
-                workflowRepository.findById(event.getWorkflowId());
+        Optional<Workflow> workflowOptional = workflowRepository
+                .findByIdForUpdate(event.getWorkflowId())
+                .or(() -> workflowRepository.findById(event.getWorkflowId()));
 
         if (workflowOptional.isEmpty()) {
             log.warn("Workflow {} not found", event.getWorkflowId());
@@ -464,9 +493,18 @@ public class ExecutionEventConsumer {
         long remainingPaused = workflowExecutionRepository.countByWorkflowIdAndStatusIn(
                 workflow.getId(), java.util.List.of(WorkflowStatus.PAUSED)
         );
-        WorkflowStatus summaryStatus = remainingRunning > 0
-                ? WorkflowStatus.RUNNING
-                : (remainingPaused > 0 ? WorkflowStatus.PAUSED : targetStatus);
+        WorkflowStatus summaryStatus;
+        if (remainingRunning > 0) {
+            summaryStatus = WorkflowStatus.RUNNING;
+        } else if (remainingPaused > 0) {
+            summaryStatus = WorkflowStatus.PAUSED;
+        } else {
+            WorkflowStatus latestStatus = workflowExecutionRepository
+                    .findFirstByWorkflowIdOrderByStartedAtDescIdDesc(workflow.getId())
+                    .map(WorkflowExecution::getStatus)
+                    .orElse(null);
+            summaryStatus = latestStatus == WorkflowStatus.FAILED ? WorkflowStatus.FAILED : targetStatus;
+        }
 
         workflow.setStatus(summaryStatus);
         if (remainingRunning == 0 && remainingPaused == 0) {
@@ -518,6 +556,7 @@ public class ExecutionEventConsumer {
             Long gen = executionOptional.map(WorkflowExecution::getExecutionGeneration).orElse(event.getGeneration());
             workflowEventPublisher.publishWorkflowUpdate(WorkflowExecutionEvent.builder()
                     .workflowId(workflow.getId())
+                    .executionId(executionOptional.map(WorkflowExecution::getId).orElse(event.getExecutionId()))
                     .workflowName(workflow.getName())
                     .status(workflow.getStatus().name())
                     .userId(workflow.getUserId())
@@ -555,11 +594,7 @@ public class ExecutionEventConsumer {
                 event.getGeneration()
         );
 
-        Optional<WorkflowExecution> executionOptional =
-                workflowExecutionRepository
-                        .findFirstByWorkflowIdOrderByStartedAtDesc(
-                                event.getWorkflowId()
-                        );
+        Optional<WorkflowExecution> executionOptional = resolveExecution(event.getWorkflowId(), event.getExecutionId());
 
         if (executionOptional.isEmpty()) {
             log.warn("Execution not found for workflow {}", event.getWorkflowId());
@@ -603,10 +638,17 @@ public class ExecutionEventConsumer {
 
         workflowExecutionRepository.save(execution);
 
-        if (workflowAdmissionController != null) {
-            Optional<Workflow> wfOpt = workflowRepository.findById(event.getWorkflowId());
-            wfOpt.ifPresent(wf -> workflowAdmissionController.release(wf.getId(), wf.getUserId()));
-        }
+        long remainingRunning = workflowExecutionRepository.countByWorkflowIdAndStatusIn(
+                event.getWorkflowId(), java.util.List.of(WorkflowStatus.RUNNING));
+        workflowRepository.findByIdForUpdate(event.getWorkflowId())
+                .or(() -> workflowRepository.findById(event.getWorkflowId()))
+                .ifPresent(wf -> {
+                    wf.setStatus(remainingRunning > 0 ? WorkflowStatus.RUNNING : WorkflowStatus.PAUSED);
+                    workflowRepository.save(wf);
+                    if (workflowAdmissionController != null && remainingRunning == 0) {
+                        workflowAdmissionController.release(wf.getId(), wf.getUserId());
+                    }
+                });
 
         log.info(
                 "Workflow execution {} marked PAUSED",
@@ -621,8 +663,26 @@ public class ExecutionEventConsumer {
      * to the highest contiguous completed executionOrder prefix so an out-of-order parallel sibling
      * never implies lower-order tasks are complete.
      */
-    private Integer computeSafeWatermark(Long workflowId, WorkflowTask completedTask, Integer eventOrder) {
+    private Integer computeSafeWatermark(Long workflowId, Long executionId, WorkflowTask completedTask, Integer eventOrder) {
         if (completedTask != null && completedTask.getDependsOnJson() != null) {
+            if (workflowExecutionTaskRepository != null && executionId != null) {
+                java.util.List<WorkflowExecutionTask> execTasks =
+                        workflowExecutionTaskRepository.findByExecutionIdOrderByExecutionOrderAscIdAsc(executionId);
+                if (execTasks != null && !execTasks.isEmpty()) {
+                    Integer contiguous = null;
+                    for (WorkflowExecutionTask t : execTasks) {
+                        boolean isCompleted = t.getStatus() == TaskStatus.COMPLETED
+                                || (completedTask.getTaskKey() != null && completedTask.getTaskKey().equals(t.getTaskKey()));
+                        if (!isCompleted) {
+                            break;
+                        }
+                        if (t.getExecutionOrder() != null) {
+                            contiguous = t.getExecutionOrder();
+                        }
+                    }
+                    return contiguous;
+                }
+            }
             java.util.List<WorkflowTask> allTasks =
                     workflowTaskRepository.findByWorkflowIdOrderByExecutionOrder(workflowId);
             if (allTasks != null && !allTasks.isEmpty()) {
@@ -702,18 +762,15 @@ public class ExecutionEventConsumer {
 
     private Optional<WorkflowExecution> resolveExecution(Long workflowId, Long executionId) {
         if (executionId != null) {
-            Optional<WorkflowExecution> byId = workflowExecutionRepository.findByIdAndWorkflowId(executionId, workflowId);
-            if (byId.isPresent()) {
-                return byId;
-            }
+            return workflowExecutionRepository.findByIdAndWorkflowId(executionId, workflowId);
         }
         return workflowExecutionRepository.findFirstByWorkflowIdOrderByStartedAtDescIdDesc(workflowId)
                 .or(() -> workflowExecutionRepository.findFirstByWorkflowIdOrderByStartedAtDesc(workflowId));
     }
 
-    private void updateExecutionTaskStarted(Long executionId, String taskKey, Integer executionOrder) {
+    private int updateExecutionTaskStarted(Long executionId, String taskKey, Integer executionOrder) {
         if (workflowExecutionTaskRepository == null || executionId == null) {
-            return;
+            return -1;
         }
         Optional<WorkflowExecutionTask> opt = (taskKey != null && !taskKey.isBlank())
                 ? workflowExecutionTaskRepository.findByExecutionIdAndTaskKey(executionId, taskKey)
@@ -721,23 +778,27 @@ public class ExecutionEventConsumer {
         if (opt.isEmpty() && executionOrder != null) {
             opt = workflowExecutionTaskRepository.findByExecutionIdAndExecutionOrder(executionId, executionOrder);
         }
-        opt.ifPresent(et -> {
-            if (et.getStatus() == TaskStatus.PENDING || et.getStatus() == TaskStatus.RETRYING) {
-                et.setStatus(TaskStatus.RUNNING);
-                et.setStartedAt(System.currentTimeMillis());
-                workflowExecutionTaskRepository.save(et);
-            }
-        });
+        if (opt.isEmpty()) {
+            return -1;
+        }
+        WorkflowExecutionTask et = opt.get();
+        if (et.getStatus() == TaskStatus.PENDING || et.getStatus() == TaskStatus.RETRYING) {
+            et.setStatus(TaskStatus.RUNNING);
+            et.setStartedAt(System.currentTimeMillis());
+            workflowExecutionTaskRepository.save(et);
+            return 1;
+        }
+        return 0;
     }
 
-    private void updateExecutionTaskCompleted(
+    private int updateExecutionTaskCompleted(
             Long executionId,
             TaskCompletedEvent event,
             TaskStatus targetStatus,
             String sanitizedErrorMessage
     ) {
         if (workflowExecutionTaskRepository == null || executionId == null) {
-            return;
+            return -1;
         }
         Optional<WorkflowExecutionTask> opt = (event.getTaskKey() != null && !event.getTaskKey().isBlank())
                 ? workflowExecutionTaskRepository.findByExecutionIdAndTaskKey(executionId, event.getTaskKey())
@@ -745,22 +806,28 @@ public class ExecutionEventConsumer {
         if (opt.isEmpty() && event.getExecutionOrder() != null) {
             opt = workflowExecutionTaskRepository.findByExecutionIdAndExecutionOrder(executionId, event.getExecutionOrder());
         }
-        opt.ifPresent(et -> {
-            if (et.getStatus() == TaskStatus.COMPLETED && !event.isSuccess()) {
-                return;
-            }
-            et.setStatus(targetStatus);
-            et.setCompletedAt(System.currentTimeMillis());
-            if (event.getAttempts() > 0) {
-                et.setRetryCount(Math.max(0, event.getAttempts() - 1));
-            }
-            if (event.getOutputJson() != null) {
-                et.setOutputJson(event.getOutputJson());
-            }
-            if (sanitizedErrorMessage != null) {
-                et.setErrorMessage(sanitizedErrorMessage);
-            }
-            workflowExecutionTaskRepository.save(et);
-        });
+        if (opt.isEmpty()) {
+            return -1;
+        }
+        WorkflowExecutionTask et = opt.get();
+        if (et.getStatus() == TaskStatus.COMPLETED && !event.isSuccess()) {
+            return 0;
+        }
+        if (et.getStatus() == targetStatus && et.getCompletedAt() != null) {
+            return 0;
+        }
+        et.setStatus(targetStatus);
+        et.setCompletedAt(System.currentTimeMillis());
+        if (event.getAttempts() > 0) {
+            et.setRetryCount(Math.max(0, event.getAttempts() - 1));
+        }
+        if (event.getOutputJson() != null) {
+            et.setOutputJson(event.getOutputJson());
+        }
+        if (sanitizedErrorMessage != null) {
+            et.setErrorMessage(sanitizedErrorMessage);
+        }
+        workflowExecutionTaskRepository.save(et);
+        return 1;
     }
 }

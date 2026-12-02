@@ -15,6 +15,7 @@ export interface Workflow {
 
 export interface WorkflowEvent {
   workflowId: number;
+  executionId?: number;
   workflowName: string;
   goal?: string;
   status: string;

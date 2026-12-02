@@ -341,4 +341,82 @@ class Step58ExecutionConcurrencyPostgreSqlTest {
         assertThat(dispatches).hasSizeGreaterThanOrEqualTo(2);
         assertThat(dispatches).allMatch(d -> d.getDispatchStatus() == ScheduleDispatchStatus.DISPATCHED);
     }
+
+    @Test
+    void auditRemediation_executionScopedControlDeterministicSummaryAndForbidOverlap() throws Exception {
+        // 1. DagValidator allows {{input.*}} inside HTTP_CALL url
+        Workflow httpWf;
+        UserContext.set(503L, "USER");
+        try {
+            CreateWorkflowRequest req = new CreateWorkflowRequest();
+            req.setName("http-input-wf");
+            req.setGoal("HTTP_CALL input URL test");
+            CreateWorkflowTaskRequest t = new CreateWorkflowTaskRequest();
+            t.setTaskKey("call-api");
+            t.setName("call-api");
+            t.setTaskType("HTTP_CALL");
+            t.setExecutionOrder(1);
+            t.setDependsOn(List.of());
+            t.setConfig(Map.of("method", "GET", "url", "https://api.example.com/{{input.region}}/items"));
+            req.setTasks(List.of(t));
+            httpWf = workflowService.createWorkflow(req);
+        } finally {
+            UserContext.clear();
+        }
+        assertThat(httpWf.getId()).isNotNull();
+
+        String jwt503 = jwtFor(503L);
+        String e1Body = mockMvc.perform(post("/api/v1/workflows/" + httpWf.getId() + "/executions")
+                        .header("Authorization", "Bearer " + jwt503)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        long exec1 = objectMapper.readTree(e1Body).get("id").asLong();
+
+        // 2. Atomic forbidOverlap rejects concurrent execution when one is active
+        assertThatThrownBy(() -> workflowService.startExecution(
+                httpWf.getId(), new com.orynx.orchestrator.workflow.dto.StartWorkflowExecutionRequest(), 503L, true))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("concurrent execution forbidden");
+
+        // Start a second concurrent execution normally
+        String e2Body = mockMvc.perform(post("/api/v1/workflows/" + httpWf.getId() + "/executions")
+                        .header("Authorization", "Bearer " + jwt503)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        com.fasterxml.jackson.databind.JsonNode e2Json = objectMapper.readTree(e2Body);
+        long exec2 = e2Json.get("id").asLong();
+        long exec2Gen = e2Json.get("executionGeneration").asLong();
+
+        // 3. Execution-scoped pause & cancel isolate exec1 while keeping workflow RUNNING for exec2
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .patch("/api/v1/workflows/" + httpWf.getId() + "/executions/" + exec1 + "/pause")
+                        .header("Authorization", "Bearer " + jwt503))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("PAUSED"));
+
+        assertThat(workflowRepository.findById(httpWf.getId()).orElseThrow().getStatus())
+                .isEqualTo(WorkflowStatus.RUNNING);
+
+        // 4. Deterministic summary: exec2 (newer) fails, then exec1 resumes and completes -> summary preserves FAILED
+        executionEventConsumer.consumeWorkflowCompleted(WorkflowCompletedEvent.builder()
+                .workflowId(httpWf.getId()).executionId(exec2).workflowName(httpWf.getName())
+                .success(false).generation(exec2Gen).eventId("e2-fail").build());
+
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .patch("/api/v1/workflows/" + httpWf.getId() + "/executions/" + exec1 + "/resume")
+                        .header("Authorization", "Bearer " + jwt503))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("RUNNING"));
+
+        executionEventConsumer.consumeWorkflowCompleted(WorkflowCompletedEvent.builder()
+                .workflowId(httpWf.getId()).executionId(exec1).workflowName(httpWf.getName())
+                .success(true).generation(2L).eventId("e1-complete-late").build());
+
+        assertThat(workflowRepository.findById(httpWf.getId()).orElseThrow().getStatus())
+                .isEqualTo(WorkflowStatus.FAILED);
+    }
 }

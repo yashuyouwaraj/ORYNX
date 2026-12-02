@@ -18,6 +18,10 @@ public interface WorkflowExecutionRepository extends JpaRepository<WorkflowExecu
 
     Optional<WorkflowExecution> findFirstByWorkflowIdOrderByStartedAtDescIdDesc(Long workflowId);
 
+    Optional<WorkflowExecution> findFirstByWorkflowIdAndStatusInOrderByStartedAtDescIdDesc(
+            Long workflowId, Collection<WorkflowStatus> statuses
+    );
+
     Optional<WorkflowExecution> findByIdAndWorkflowId(Long id, Long workflowId);
 
     long countByWorkflowIdAndStatusIn(Long workflowId, Collection<WorkflowStatus> statuses);
