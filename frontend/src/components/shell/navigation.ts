@@ -158,6 +158,18 @@ export function resolveRouteContext(pathname: string): {
       section: "Authoring",
     };
   }
+  if (pathname.startsWith("/login")) {
+    return {
+      title: "Sign In",
+      section: "Authentication",
+    };
+  }
+  if (pathname.startsWith("/register")) {
+    return {
+      title: "Create Account",
+      section: "Authentication",
+    };
+  }
   if (pathname.startsWith("/observability")) {
     return {
       title: "Observability & Traces",

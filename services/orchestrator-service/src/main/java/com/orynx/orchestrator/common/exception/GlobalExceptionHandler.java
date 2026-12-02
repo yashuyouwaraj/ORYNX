@@ -1,5 +1,8 @@
 package com.orynx.orchestrator.common.exception;
 
+import com.orynx.orchestrator.capability.CapabilityConflictException;
+import com.orynx.orchestrator.capability.CapabilityNotFoundException;
+import com.orynx.orchestrator.capability.CapabilityValidationException;
 import com.orynx.orchestrator.common.response.ApiErrorResponse;
 import com.orynx.orchestrator.coordination.admission.WorkflowAdmissionException;
 import com.orynx.orchestrator.outbox.OutboxAdminForbiddenException;
@@ -118,6 +121,48 @@ public class GlobalExceptionHandler {
                 ApiErrorResponse.builder()
                         .timestamp(Instant.now().toString())
                         .status(HttpStatus.CONFLICT.value())
+                        .error(ex.getMessage())
+                        .path(request.getRequestURI())
+                        .requestId(request.getHeader("X-Request-ID"))
+                        .build()
+        );
+    }
+
+    @ExceptionHandler(CapabilityNotFoundException.class)
+    @ResponseStatus(HttpStatus.NOT_FOUND)
+    public ResponseEntity<ApiErrorResponse> handleCapabilityNotFound(CapabilityNotFoundException ex, HttpServletRequest request) {
+        return ResponseEntity.status(HttpStatus.NOT_FOUND).body(
+                ApiErrorResponse.builder()
+                        .timestamp(Instant.now().toString())
+                        .status(HttpStatus.NOT_FOUND.value())
+                        .error(ex.getMessage())
+                        .path(request.getRequestURI())
+                        .requestId(request.getHeader("X-Request-ID"))
+                        .build()
+        );
+    }
+
+    @ExceptionHandler(CapabilityConflictException.class)
+    @ResponseStatus(HttpStatus.CONFLICT)
+    public ResponseEntity<ApiErrorResponse> handleCapabilityConflict(CapabilityConflictException ex, HttpServletRequest request) {
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(
+                ApiErrorResponse.builder()
+                        .timestamp(Instant.now().toString())
+                        .status(HttpStatus.CONFLICT.value())
+                        .error(ex.getMessage())
+                        .path(request.getRequestURI())
+                        .requestId(request.getHeader("X-Request-ID"))
+                        .build()
+        );
+    }
+
+    @ExceptionHandler(CapabilityValidationException.class)
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    public ResponseEntity<ApiErrorResponse> handleCapabilityValidation(CapabilityValidationException ex, HttpServletRequest request) {
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(
+                ApiErrorResponse.builder()
+                        .timestamp(Instant.now().toString())
+                        .status(HttpStatus.BAD_REQUEST.value())
                         .error(ex.getMessage())
                         .path(request.getRequestURI())
                         .requestId(request.getHeader("X-Request-ID"))

@@ -27,7 +27,7 @@ import {
   ShieldCheck,
   X,
 } from "lucide-react";
-import { useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import CommandPalette from "@/components/command/CommandPalette";
 import {
@@ -35,6 +35,13 @@ import {
   resolveRouteContext,
 } from "@/components/shell/navigation";
 import { StatusBadge } from "@/components/ui/StatusBadge";
+import {
+  AUTH_CHANGED_EVENT,
+  clearStoredAuthToken,
+  decodeJwtProfile,
+  getStoredAuthToken,
+} from "@/lib/auth/session";
+import { logoutUser } from "@/services/api";
 import { useUiStore } from "@/store/ui-store";
 
 export interface AppShellProps {
@@ -68,17 +75,38 @@ export default function AppShell({
   const setShortcutsModalOpen = useUiStore((s) => s.setShortcutsModalOpen);
   const wsStatus = useUiStore((s) => s.wsStatus);
 
-  const hasToken = useSyncExternalStore(
+  const [signingOut, setSigningOut] = useState(false);
+
+  const authToken = useSyncExternalStore(
     (onStoreChange) => {
       window.addEventListener("storage", onStoreChange);
-      return () => window.removeEventListener("storage", onStoreChange);
+      window.addEventListener(AUTH_CHANGED_EVENT, onStoreChange);
+      return () => {
+        window.removeEventListener("storage", onStoreChange);
+        window.removeEventListener(AUTH_CHANGED_EVENT, onStoreChange);
+      };
     },
-    () =>
-      Boolean(
-        localStorage.getItem("orynx_token") ?? localStorage.getItem("token"),
-      ),
-    () => false,
+    () => getStoredAuthToken(),
+    () => null,
   );
+  const hasToken = Boolean(authToken);
+  const authProfile = decodeJwtProfile(authToken);
+
+  const handleSignOut = async () => {
+    if (signingOut) return;
+    setSigningOut(true);
+    try {
+      if (authToken) {
+        await logoutUser(authToken);
+      }
+    } catch {
+      // Clear local session even if token was already expired/revoked
+    } finally {
+      clearStoredAuthToken();
+      setSigningOut(false);
+      router.push("/login");
+    }
+  };
 
   const gChordTimerRef = useRef<number | null>(null);
   const gChordActiveRef = useRef(false);
@@ -350,8 +378,36 @@ export default function AppShell({
                 {hasToken ? "Session Active" : "Guest / Unauthenticated"}
               </p>
               <p className="truncate font-mono text-[10px] text-zinc-500">
-                {hasToken ? "Bearer JWT" : "No local token"}
+                {hasToken ? (authProfile.email ?? "Bearer JWT") : "No local token"}
               </p>
+              <div className="mt-1.5 flex items-center gap-2 text-[11px]">
+                {hasToken ? (
+                  <button
+                    type="button"
+                    onClick={handleSignOut}
+                    disabled={signingOut}
+                    className="font-medium text-[#5CC2B6] hover:underline disabled:opacity-60"
+                  >
+                    {signingOut ? "Signing out..." : "Sign out"}
+                  </button>
+                ) : (
+                  <>
+                    <Link
+                      href="/login"
+                      className="font-medium text-[#5CC2B6] hover:underline"
+                    >
+                      Sign in
+                    </Link>
+                    <span className="text-zinc-600">·</span>
+                    <Link
+                      href="/register"
+                      className="text-zinc-400 hover:text-zinc-200 hover:underline"
+                    >
+                      Register
+                    </Link>
+                  </>
+                )}
+              </div>
             </div>
           )}
         </div>

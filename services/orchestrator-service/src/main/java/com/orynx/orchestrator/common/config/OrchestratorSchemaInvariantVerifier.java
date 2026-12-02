@@ -46,7 +46,8 @@ public class OrchestratorSchemaInvariantVerifier implements ApplicationRunner {
         for (String table : List.of("workflows", "workflow_tasks", "workflow_task_dependencies",
                 "workflow_executions", "execution_events", "user_secrets",
                 "orchestrator_outbox_events", "orchestrator_outbox_replay_audit",
-                "workflow_versions", "workflow_schedules", "schedule_executions")) {
+                "workflow_versions", "workflow_schedules", "schedule_executions",
+                "capabilities")) {
             verifyIdentityOrDefault(table, "id", violations);
         }
 
@@ -62,6 +63,8 @@ public class OrchestratorSchemaInvariantVerifier implements ApplicationRunner {
                 List.of("logical_dispatch_key"), violations);
         verifyUniqueConstraint("workflow_execution_tasks", "uk_wf_exec_tasks_exec_key",
                 List.of("execution_id", "task_key"), violations);
+        verifyUniqueConstraint("capabilities", "uk_capability_key_version",
+                List.of("capability_key", "version"), violations);
 
         // 3. Check constraints (token-normalized via pg_get_constraintdef)
         verifyCheckConstraintExists("workflows", "chk_workflows_max_conc", violations);
@@ -91,6 +94,8 @@ public class OrchestratorSchemaInvariantVerifier implements ApplicationRunner {
         verifyCheckConstraintExists("workflow_schedules", "chk_wf_schedules_pinned_policy", violations);
         verifyCheckConstraintTokens("schedule_executions", "chk_sched_exec_status",
                 List.of("CLAIMED", "DISPATCHED", "SKIPPED_CONCURRENCY", "SKIPPED_MISSED", "FAILED"), violations);
+        verifyCheckConstraintTokens("capabilities", "chk_capabilities_status",
+                List.of("ACTIVE", "DEPRECATED"), violations);
 
         // 4. Foreign keys
         verifyForeignKey("workflows", "depends_on_workflow_id", "workflows", violations);
@@ -135,6 +140,10 @@ public class OrchestratorSchemaInvariantVerifier implements ApplicationRunner {
                 "initiated_by", "reason", "previous_status", "resulting_status")) {
             verifyNotNull("orchestrator_outbox_replay_audit", col, violations);
         }
+        for (String col : List.of("capability_key", "version", "display_name", "category",
+                "execution_type", "status", "created_at", "updated_at")) {
+            verifyNotNull("capabilities", col, violations);
+        }
 
         // 6. Query-critical indexes (column-normalized via pg_index + pg_attribute)
         verifyIndexColumns("workflows", "idx_workflows_user_id_id", List.of("user_id", "id"), violations);
@@ -165,6 +174,10 @@ public class OrchestratorSchemaInvariantVerifier implements ApplicationRunner {
                 List.of("event_id", "replay_sequence"), violations);
         verifyIndexColumns("orchestrator_outbox_replay_audit", "idx_orch_outbox_replay_audit_outbox_id",
                 List.of("outbox_event_id"), violations);
+        verifyIndexColumns("capabilities", "idx_capabilities_status_category",
+                List.of("status", "category", "capability_key"), violations);
+        verifyIndexColumns("capabilities", "idx_capabilities_key_created",
+                List.of("capability_key", "created_at", "id"), violations);
 
         if (!violations.isEmpty()) {
             String message = "orchestrator-service PostgreSQL schema invariant verification failed: "
