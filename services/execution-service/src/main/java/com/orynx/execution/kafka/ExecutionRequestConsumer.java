@@ -201,10 +201,10 @@ public class ExecutionRequestConsumer {
 
         if (isResume) {
             if (pauseRegistry != null) {
-                pauseRegistry.clear(workflowId);
+                pauseRegistry.clear(coordExecutionId);
             }
             if (activeExecutionTracker != null) {
-                activeExecutionTracker.clearPause(workflowId);
+                activeExecutionTracker.clearPause(coordExecutionId);
             }
         }
 
@@ -216,27 +216,28 @@ public class ExecutionRequestConsumer {
             if (acknowledgment != null) {
                 acknowledgment.acknowledge();
             }
-            log.info("Workflow {} (id={}, gen={}) successfully handed off to worker pool. Kafka offset acknowledged.",
-                    workflowName, workflowId, leaseResult.getGeneration());
+            log.info("Workflow {} (id={}, exec={}, gen={}) successfully handed off to worker pool. Kafka offset acknowledged.",
+                    workflowName, workflowId, coordExecutionId, leaseResult.getGeneration());
         } catch (WorkerQueueFullException e) {
             log.error(
-                    "Worker pool capacity exhausted for workflow {} (id={}). Releasing lease and backpressuring Kafka.",
+                    "Worker pool capacity exhausted for workflow {} (id={}, exec={}). Releasing lease and backpressuring Kafka.",
                     workflowName,
-                    workflowId
+                    workflowId,
+                    coordExecutionId
             );
             try {
-                coordinationService.releaseLeaseOnDispatchFailure(workflowId);
+                coordinationService.releaseLeaseOnDispatchFailure(coordExecutionId);
             } catch (Exception ex) {
-                log.warn("Failed to release lease on dispatch failure for workflow {}: {}", workflowId, ex.getMessage());
+                log.warn("Failed to release lease on dispatch failure for workflow {} (exec={}): {}", workflowId, coordExecutionId, ex.getMessage());
             }
             // Do NOT acknowledge; throw exception so Kafka triggers backpressure and redelivery
             throw e;
         } catch (Exception e) {
-            log.error("Failed to dispatch workflow {} (id={}) to worker pool. Releasing lease.", workflowName, workflowId, e);
+            log.error("Failed to dispatch workflow {} (id={}, exec={}) to worker pool. Releasing lease.", workflowName, workflowId, coordExecutionId, e);
             try {
-                coordinationService.releaseLeaseOnDispatchFailure(workflowId);
+                coordinationService.releaseLeaseOnDispatchFailure(coordExecutionId);
             } catch (Exception ex) {
-                log.warn("Failed to release lease on dispatch failure for workflow {}: {}", workflowId, ex.getMessage());
+                log.warn("Failed to release lease on dispatch failure for workflow {} (exec={}): {}", workflowId, coordExecutionId, ex.getMessage());
             }
             throw e;
         }

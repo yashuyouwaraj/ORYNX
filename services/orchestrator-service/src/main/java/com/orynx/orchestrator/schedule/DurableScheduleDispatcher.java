@@ -314,8 +314,9 @@ public class DurableScheduleDispatcher {
                 return null;
             }
 
-            if ((plan.concurrencyPolicy() == ScheduleConcurrencyPolicy.FORBID_OVERLAPPING
-                    || plan.concurrencyPolicy() == ScheduleConcurrencyPolicy.SKIP_IF_RUNNING)
+            boolean forbidOverlap = plan.concurrencyPolicy() == ScheduleConcurrencyPolicy.FORBID_OVERLAPPING
+                    || plan.concurrencyPolicy() == ScheduleConcurrencyPolicy.SKIP_IF_RUNNING;
+            if (forbidOverlap
                     && (freshWorkflow.getStatus() == WorkflowStatus.RUNNING
                     || freshWorkflow.getStatus() == WorkflowStatus.PAUSED)) {
                 if (metrics != null) {
@@ -392,8 +393,10 @@ public class DurableScheduleDispatcher {
         try {
             StartWorkflowExecutionRequest startReq = new StartWorkflowExecutionRequest();
             startReq.setVersionNumber(reservation.targetVersionNumber());
+            boolean forbidOverlap = plan.concurrencyPolicy() == ScheduleConcurrencyPolicy.FORBID_OVERLAPPING
+                    || plan.concurrencyPolicy() == ScheduleConcurrencyPolicy.SKIP_IF_RUNNING;
             execResp = requiresNewTx.execute(tx ->
-                    workflowService.startExecution(plan.workflowId(), startReq, plan.userId())
+                    workflowService.startExecution(plan.workflowId(), startReq, plan.userId(), forbidOverlap)
             );
         } catch (Exception ex) {
             dispatchError = ex;
@@ -430,7 +433,7 @@ public class DurableScheduleDispatcher {
             boolean isOverlapConflict = (plan.concurrencyPolicy() == ScheduleConcurrencyPolicy.FORBID_OVERLAPPING
                     || plan.concurrencyPolicy() == ScheduleConcurrencyPolicy.SKIP_IF_RUNNING)
                     && finalError instanceof IllegalStateException
-                    && (msg.contains("already RUNNING") || msg.contains("PAUSED"));
+                    && (msg.contains("already RUNNING") || msg.contains("PAUSED") || msg.contains("concurrent execution forbidden"));
 
             if (isOverlapConflict) {
                 row.setDispatchStatus(ScheduleDispatchStatus.SKIPPED_CONCURRENCY);

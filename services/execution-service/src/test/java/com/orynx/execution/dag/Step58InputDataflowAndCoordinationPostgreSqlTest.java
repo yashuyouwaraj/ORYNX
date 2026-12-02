@@ -262,4 +262,33 @@ class Step58InputDataflowAndCoordinationPostgreSqlTest {
         assertThat(DagConditionEvaluator.evaluate(condTrue, Set.of("prev"), outputs, executionInput)).isTrue();
         assertThat(DagConditionEvaluator.evaluate(condFalse, Set.of("prev"), outputs, executionInput)).isFalse();
     }
+
+    @Test
+    void auditRemediation_outboxSpecUsesExecutionIdAndEscapedBackslashResolvesCorrectly() {
+        com.orynx.execution.event.dto.WorkflowCompletedEvent ev1 =
+                com.orynx.execution.event.dto.WorkflowCompletedEvent.builder()
+                        .workflowId(500L)
+                        .executionId(1001L)
+                        .workflowName("wf")
+                        .success(true)
+                        .generation(1L)
+                        .eventId("ev-1001")
+                        .build();
+        com.orynx.execution.outbox.ExecutionOutboxSpec spec =
+                com.orynx.execution.outbox.ExecutionOutboxSpec.forWorkflowCompleted(ev1);
+        assertThat(spec.aggregateId()).isEqualTo("1001");
+        assertThat(spec.partitionKey()).isEqualTo("500");
+
+        // Double backslash before {{ evaluates expression after literal backslash
+        String doubleBackslash = DagDataflowResolver.resolveTemplateString(
+                "\\\\{{input.region}}", Set.of(), Map.of(), Map.of("region", "us-west-2"), null
+        );
+        assertThat(doubleBackslash).isEqualTo("\\\\us-west-2");
+
+        // Single backslash escapes {{
+        String singleBackslash = DagDataflowResolver.resolveTemplateString(
+                "\\{{input.region}}", Set.of(), Map.of(), Map.of("region", "us-west-2"), null
+        );
+        assertThat(singleBackslash).isEqualTo("{{input.region}}");
+    }
 }

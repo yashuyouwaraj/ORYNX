@@ -84,9 +84,16 @@ public class TaskEventConsumer {
             return;
         }
 
-        Optional<WorkflowExecution> activeExecution = workflowExecutionRepository != null
-                ? workflowExecutionRepository.findFirstByWorkflowIdOrderByStartedAtDesc(event.getWorkflowId())
-                : Optional.empty();
+        Optional<WorkflowExecution> activeExecution = Optional.empty();
+        if (workflowExecutionRepository != null) {
+            if (event.getExecutionId() != null) {
+                activeExecution = workflowExecutionRepository.findByIdAndWorkflowId(
+                        event.getExecutionId(), event.getWorkflowId());
+            }
+            if (activeExecution.isEmpty() && event.getExecutionId() == null) {
+                activeExecution = workflowExecutionRepository.findFirstByWorkflowIdOrderByStartedAtDesc(event.getWorkflowId());
+            }
+        }
         if (activeExecution.isPresent()) {
             WorkflowExecution execution = activeExecution.get();
             if (execution.getStatus() == WorkflowStatus.CANCELLED) {

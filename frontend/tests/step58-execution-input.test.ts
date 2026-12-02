@@ -27,6 +27,13 @@ registerHooks?.({
       );
       return { shortCircuit: true, url: pathToFileURL(target).href };
     }
+    if (specifier.startsWith("./") && !specifier.endsWith(".ts") && context && typeof context === "object" && "parentURL" in context) {
+      const parentUrl = (context as { parentURL?: string }).parentURL;
+      if (parentUrl && parentUrl.startsWith("file://")) {
+        const target = path.resolve(path.dirname(fileURLToPath(parentUrl)), `${specifier}.ts`);
+        return { shortCircuit: true, url: pathToFileURL(target).href };
+      }
+    }
     return nextResolve(specifier, context);
   },
 });
@@ -59,6 +66,21 @@ test("Step 58 validateAndParseExecutionInput enforces JSON object, bounds, and s
     validateAndParseExecutionInput('{"token": "{{secret:API_KEY}}"}').valid,
     false,
   );
+
+  // Key length & element bounds
+  const longKey = "k".repeat(129);
+  assert.equal(
+    validateAndParseExecutionInput(JSON.stringify({ [longKey]: "v" })).valid,
+    false,
+  );
+
+  // formatExecutionInputForDisplay redacts sensitive keys
+  const redacted = formatExecutionInputForDisplay(
+    '{"region":"us-east-1","apiKey":"super-secret-value","password":"pw"}',
+  );
+  assert.ok(redacted && redacted.includes("us-east-1"));
+  assert.ok(redacted && !redacted.includes("super-secret-value"));
+  assert.ok(redacted && !redacted.includes("pw"));
 
   // Depth > 8 rejected
   const tooDeep = '{"a":{"b":{"c":{"d":{"e":{"f":{"g":{"h":{"i":1}}}}}}}}}';

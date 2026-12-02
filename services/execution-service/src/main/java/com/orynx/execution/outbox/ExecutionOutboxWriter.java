@@ -43,7 +43,7 @@ public class ExecutionOutboxWriter {
     private static final String ALLOCATE_COORDINATION_SEQ_SQL = """
             UPDATE workflow_execution_coordination
             SET outbox_sequence = outbox_sequence + 1
-            WHERE workflow_id = :workflowId
+            WHERE execution_id = :executionId
             RETURNING outbox_sequence
             """;
 
@@ -160,11 +160,11 @@ public class ExecutionOutboxWriter {
     }
 
     private long allocateAggregateSequence(String aggregateId) {
-        Long workflowId = parseWorkflowId(aggregateId);
-        if (workflowId != null) {
+        Long executionId = parseWorkflowId(aggregateId);
+        if (executionId != null) {
             List<Long> seqs = jdbcTemplate.queryForList(
                     ALLOCATE_COORDINATION_SEQ_SQL,
-                    new MapSqlParameterSource("workflowId", workflowId),
+                    new MapSqlParameterSource("executionId", executionId),
                     Long.class
             );
             if (!seqs.isEmpty() && seqs.get(0) != null) {

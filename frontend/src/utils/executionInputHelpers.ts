@@ -1,27 +1,45 @@
+import { sanitizeJsonPayload } from "./workflowDetailHelpers";
+
 export const MAX_EXECUTION_INPUT_BYTES = 32_768;
 export const MAX_EXECUTION_INPUT_DEPTH = 8;
+export const MAX_EXECUTION_INPUT_ELEMENTS = 256;
+export const MAX_EXECUTION_INPUT_KEY_LENGTH = 128;
+export const MAX_EXECUTION_INPUT_STRING_LENGTH = 8_192;
 
 const SECRET_PATTERN = /\{\{\s*secret\s*:/i;
 
-function computeDepth(value: unknown, depth = 1): number {
+function validateStructure(
+  value: unknown,
+  depth = 1,
+  state = { elements: 0 },
+): string | null {
   if (depth > MAX_EXECUTION_INPUT_DEPTH) {
-    return depth;
+    return `Execution input exceeds maximum nesting depth of ${MAX_EXECUTION_INPUT_DEPTH}.`;
+  }
+  state.elements += 1;
+  if (state.elements > MAX_EXECUTION_INPUT_ELEMENTS) {
+    return `Execution input exceeds maximum element count of ${MAX_EXECUTION_INPUT_ELEMENTS}.`;
+  }
+  if (typeof value === "string" && value.length > MAX_EXECUTION_INPUT_STRING_LENGTH) {
+    return `Execution input string value exceeds maximum length of ${MAX_EXECUTION_INPUT_STRING_LENGTH}.`;
   }
   if (Array.isArray(value)) {
-    let max = depth;
     for (const item of value) {
-      max = Math.max(max, computeDepth(item, depth + 1));
+      const err = validateStructure(item, depth + 1, state);
+      if (err) return err;
     }
-    return max;
+    return null;
   }
   if (value !== null && typeof value === "object") {
-    let max = depth;
-    for (const val of Object.values(value as Record<string, unknown>)) {
-      max = Math.max(max, computeDepth(val, depth + 1));
+    for (const [k, val] of Object.entries(value as Record<string, unknown>)) {
+      if (k.length > MAX_EXECUTION_INPUT_KEY_LENGTH) {
+        return `Execution input key exceeds maximum length of ${MAX_EXECUTION_INPUT_KEY_LENGTH}.`;
+      }
+      const err = validateStructure(val, depth + 1, state);
+      if (err) return err;
     }
-    return max;
   }
-  return depth;
+  return null;
 }
 
 export function validateAndParseExecutionInput(rawText: string): {
@@ -58,10 +76,11 @@ export function validateAndParseExecutionInput(rawText: string): {
       error: "Execution input must be a JSON object (e.g. {\"customerId\": 42}).",
     };
   }
-  if (computeDepth(parsed) > MAX_EXECUTION_INPUT_DEPTH) {
+  const structureErr = validateStructure(parsed);
+  if (structureErr) {
     return {
       valid: false,
-      error: `Execution input exceeds maximum nesting depth of ${MAX_EXECUTION_INPUT_DEPTH}.`,
+      error: structureErr,
     };
   }
   return { valid: true, input: parsed as Record<string, unknown> };
@@ -70,11 +89,5 @@ export function validateAndParseExecutionInput(rawText: string): {
 export function formatExecutionInputForDisplay(
   inputJson?: string | null,
 ): string | null {
-  if (!inputJson || inputJson.trim() === "") return null;
-  try {
-    const parsed = JSON.parse(inputJson) as unknown;
-    return JSON.stringify(parsed, null, 2);
-  } catch {
-    return inputJson;
-  }
+  return sanitizeJsonPayload(inputJson)?.formatted ?? null;
 }

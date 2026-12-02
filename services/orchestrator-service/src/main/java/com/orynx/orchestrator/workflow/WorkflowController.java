@@ -128,15 +128,40 @@ public class WorkflowController {
         return workflowService.cancelWorkflow(id);
     }
 
+    @PatchMapping("/{id}/executions/{executionId}/cancel")
+    public WorkflowExecutionResponse cancelExecution(
+            @PathVariable Long id,
+            @PathVariable Long executionId
+    ) {
+        return workflowService.cancelExecution(id, executionId);
+    }
+
     @PatchMapping("/{id}/pause")
     public Workflow pauseWorkflow(@PathVariable Long id){
         return workflowService.pauseWorkflow(id);
+    }
+
+    @PatchMapping("/{id}/executions/{executionId}/pause")
+    public WorkflowExecutionResponse pauseExecution(
+            @PathVariable Long id,
+            @PathVariable Long executionId
+    ) {
+        return workflowService.pauseExecution(id, executionId);
     }
 
     @PatchMapping("/{id}/resume")
     public Workflow resumeWorkflow(@PathVariable Long id){
         return workflowService.resumeWorkflow(id);
     }
+
+    @PatchMapping("/{id}/executions/{executionId}/resume")
+    public WorkflowExecutionResponse resumeExecution(
+            @PathVariable Long id,
+            @PathVariable Long executionId
+    ) {
+        return workflowService.resumeExecution(id, executionId);
+    }
+
     @PatchMapping("/{id}/retry")
     public Workflow retryWorkflow(@PathVariable Long id) {
         return workflowService.retryWorkflow(id);

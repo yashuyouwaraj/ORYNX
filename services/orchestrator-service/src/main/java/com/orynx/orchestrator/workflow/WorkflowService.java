@@ -287,6 +287,7 @@ public class WorkflowService {
             if (savedExecution == null) {
                 savedExecution = execution;
             }
+            persistExecutionTasks(savedExecution.getId(), updatedWorkflow.getId(), taskRequests);
             String executionEventId = UUID.randomUUID().toString();
 
             try (WorkflowTracingHelper.MdcScope ignored = WorkflowTracingHelper.scopedWorkflowLifecycle(
@@ -814,6 +815,7 @@ public class WorkflowService {
             dispatchWorkflowCancelled(
                     WorkflowCancelledEvent.builder()
                             .workflowId(workflow.getId())
+                            .executionId(activeExecutionId)
                             .workflowName(workflow.getName())
                             .eventId(cancelEventId)
                             .generation(effectiveGeneration)
@@ -838,6 +840,7 @@ public class WorkflowService {
 
             WorkflowExecutionEvent event = WorkflowExecutionEvent.builder()
                     .workflowId(updatedWorkflow.getId())
+                    .executionId(activeExecutionId)
                     .workflowName(updatedWorkflow.getName())
                     .status(updatedWorkflow.getStatus().name())
                     .userId(updatedWorkflow.getUserId())
@@ -906,6 +909,7 @@ public class WorkflowService {
             dispatchWorkflowPaused(
                     WorkflowPausedEvent.builder()
                             .workflowId(updatedWorkflow.getId())
+                            .executionId(activeExecutionId)
                             .workflowName(updatedWorkflow.getName())
                             .eventId(pauseEventId)
                             .generation(effectiveGeneration)
@@ -914,6 +918,7 @@ public class WorkflowService {
 
             WorkflowExecutionEvent event = WorkflowExecutionEvent.builder()
                     .workflowId(updatedWorkflow.getId())
+                    .executionId(activeExecutionId)
                     .workflowName(updatedWorkflow.getName())
                     .status(updatedWorkflow.getStatus().name())
                     .userId(updatedWorkflow.getUserId())
@@ -971,9 +976,7 @@ public class WorkflowService {
                                 )
                         );
 
-        List<WorkflowTask> workflowTasks =
-                workflowTaskRepository
-                        .findByWorkflowIdOrderByExecutionOrder(workflowId);
+        List<WorkflowTask> workflowTasks = loadTasksForExecution(workflow, execution.getId());
 
         boolean isDagWorkflow = workflowTasks.stream()
                 .anyMatch(t -> t.getDependsOnJson() != null);
@@ -1052,6 +1055,7 @@ public class WorkflowService {
                 dispatchWorkflowResumed(
                         WorkflowResumedEvent.builder()
                                 .workflowId(updatedWorkflow.getId())
+                                .executionId(execution.getId())
                                 .workflowName(updatedWorkflow.getName())
                                 .eventId(resumeEventId)
                                 .generation(nextExecutionGeneration)
@@ -1217,6 +1221,7 @@ public class WorkflowService {
             if (savedExecution == null) {
                 savedExecution = execution;
             }
+            persistExecutionTasks(savedExecution.getId(), updatedWorkflow.getId(), taskRequests);
             String retryEventId = UUID.randomUUID().toString();
 
             try (WorkflowTracingHelper.MdcScope ignored = WorkflowTracingHelper.scopedWorkflowLifecycle(
@@ -1455,6 +1460,16 @@ public class WorkflowService {
             com.orynx.orchestrator.workflow.dto.StartWorkflowExecutionRequest request,
             Long userId
     ) {
+        return startExecution(workflowId, request, userId, false);
+    }
+
+    @Transactional
+    public WorkflowExecutionResponse startExecution(
+            Long workflowId,
+            com.orynx.orchestrator.workflow.dto.StartWorkflowExecutionRequest request,
+            Long userId,
+            boolean forbidOverlap
+    ) {
         Workflow workflow = getWorkflowForUpdate(workflowId, userId);
 
         int maxConcurrent = workflow.getMaxConcurrentExecutions() != null
@@ -1463,6 +1478,12 @@ public class WorkflowService {
         long activeCount = workflowExecutionRepository.countByWorkflowIdAndStatusIn(
                 workflowId, List.of(WorkflowStatus.RUNNING, WorkflowStatus.PAUSED)
         );
+        if (forbidOverlap && activeCount > 0) {
+            throw new IllegalStateException(String.format(
+                    "Cannot start execution: concurrent execution forbidden while active execution exists for workflow %d",
+                    workflowId
+            ));
+        }
         if (activeCount >= maxConcurrent) {
             throw new IllegalStateException(String.format(
                     "Cannot start new execution: workflow %d reached maxConcurrentExecutions (%d)",
@@ -1487,8 +1508,10 @@ public class WorkflowService {
         com.orynx.orchestrator.workflow.version.WorkflowVersion pinnedVersion =
                 resolveVersionForStart(workflow, requestedVersion);
 
+        boolean admittedByThisCall = false;
         if (workflowAdmissionController != null && activeCount == 0) {
             workflowAdmissionController.tryAdmit(workflow.getId(), workflow.getUserId());
+            admittedByThisCall = true;
         }
 
         try {
@@ -1594,7 +1617,7 @@ public class WorkflowService {
                     .outputJson(savedExecution.getOutputJson())
                     .build();
         } catch (Exception e) {
-            if (workflowAdmissionController != null) {
+            if (workflowAdmissionController != null && admittedByThisCall) {
                 try {
                     workflowAdmissionController.release(workflow.getId(), workflow.getUserId());
                 } catch (Exception releaseEx) {
@@ -1930,7 +1953,11 @@ public class WorkflowService {
         Workflow workflow = getWorkflow(workflowId, UserContext.getUserId());
         workflowExecutionRepository.findByIdAndWorkflowId(executionId, workflowId)
                 .orElseThrow(() -> new WorkflowNotFoundException("Execution " + executionId + " not found for workflow " + workflowId));
-        if (workflowExecutionTaskRepository != null) {
+        return loadTasksForExecution(workflow, executionId);
+    }
+
+    private List<WorkflowTask> loadTasksForExecution(Workflow workflow, Long executionId) {
+        if (workflowExecutionTaskRepository != null && executionId != null) {
             List<com.orynx.orchestrator.execution.WorkflowExecutionTask> execTasks =
                     workflowExecutionTaskRepository.findByExecutionIdOrderByExecutionOrderAscIdAsc(executionId);
             if (!execTasks.isEmpty()) {
@@ -1957,7 +1984,279 @@ public class WorkflowService {
                         .build()).toList();
             }
         }
-        return workflowTaskRepository.findByWorkflowIdOrderByExecutionOrder(workflowId);
+        return workflowTaskRepository.findByWorkflowIdOrderByExecutionOrder(workflow.getId());
+    }
+
+    @Transactional
+    public WorkflowExecutionResponse cancelExecution(Long workflowId, Long executionId) {
+        Long userId = UserContext.getUserId();
+        Workflow workflow = getWorkflowForUpdate(workflowId, userId);
+        WorkflowExecution execution = workflowExecutionRepository.findByIdAndWorkflowId(executionId, workflowId)
+                .orElseThrow(() -> new WorkflowNotFoundException("Execution " + executionId + " not found for workflow " + workflowId));
+
+        if (execution.getStatus() == WorkflowStatus.CANCELLED) {
+            return toExecutionResponse(execution);
+        }
+        if (execution.getStatus() == WorkflowStatus.COMPLETED || execution.getStatus() == WorkflowStatus.FAILED) {
+            throw new IllegalStateException("Cannot cancel execution " + executionId + ": terminal state " + execution.getStatus());
+        }
+
+        long effectiveGeneration = execution.getExecutionGeneration() != null && execution.getExecutionGeneration() > 0L
+                ? execution.getExecutionGeneration()
+                : 1L;
+        String cancelEventId = UUID.randomUUID().toString();
+        execution.setStatus(WorkflowStatus.CANCELLED);
+        long completedTime = System.currentTimeMillis();
+        execution.setCompletedAt(completedTime);
+        if (execution.getStartedAt() != null) {
+            execution.setDurationMs(completedTime - execution.getStartedAt());
+        }
+        WorkflowExecution saved = workflowExecutionRepository.save(execution);
+
+        long remainingRunning = workflowExecutionRepository.countByWorkflowIdAndStatusIn(workflowId, List.of(WorkflowStatus.RUNNING));
+        long remainingPaused = workflowExecutionRepository.countByWorkflowIdAndStatusIn(workflowId, List.of(WorkflowStatus.PAUSED));
+        WorkflowStatus summary = remainingRunning > 0 ? WorkflowStatus.RUNNING
+                : (remainingPaused > 0 ? WorkflowStatus.PAUSED : WorkflowStatus.CANCELLED);
+        workflow.setStatus(summary);
+        if (remainingRunning == 0 && remainingPaused == 0) {
+            workflow.setCompletedAt(completedTime);
+        }
+        workflowRepository.save(workflow);
+
+        if (workflowAdmissionController != null && remainingRunning == 0) {
+            workflowAdmissionController.release(workflow.getId(), workflow.getUserId());
+        }
+
+        try (WorkflowTracingHelper.MdcScope ignored = WorkflowTracingHelper.scopedWorkflowLifecycle(
+                workflowId, executionId, effectiveGeneration, "CANCELLED", cancelEventId)) {
+            dispatchWorkflowCancelled(
+                    WorkflowCancelledEvent.builder()
+                            .workflowId(workflowId)
+                            .executionId(executionId)
+                            .workflowName(workflow.getName())
+                            .eventId(cancelEventId)
+                            .generation(effectiveGeneration)
+                            .build()
+            );
+            workflowEventPublisher.publishWorkflowUpdate(WorkflowExecutionEvent.builder()
+                    .workflowId(workflowId)
+                    .executionId(executionId)
+                    .workflowName(workflow.getName())
+                    .status(summary.name())
+                    .userId(workflow.getUserId())
+                    .generation(effectiveGeneration)
+                    .build());
+            recordLifecycleEvent(
+                    workflowId, executionId, effectiveGeneration, cancelEventId,
+                    "WORKFLOW_CANCELLED", "CONTROL", "USER",
+                    null, WorkflowStatus.CANCELLED.name(), "CANCELLED",
+                    null, null,
+                    "Execution cancellation requested and applied",
+                    null
+            );
+            if (workflowMetrics != null) {
+                workflowMetrics.recordWorkflowCancelled();
+            }
+        }
+        return toExecutionResponse(saved);
+    }
+
+    @Transactional
+    public WorkflowExecutionResponse pauseExecution(Long workflowId, Long executionId) {
+        Long userId = UserContext.getUserId();
+        Workflow workflow = getWorkflowForUpdate(workflowId, userId);
+        WorkflowExecution execution = workflowExecutionRepository.findByIdAndWorkflowId(executionId, workflowId)
+                .orElseThrow(() -> new WorkflowNotFoundException("Execution " + executionId + " not found for workflow " + workflowId));
+
+        if (execution.getStatus() != WorkflowStatus.RUNNING) {
+            throw new IllegalStateException("Cannot pause execution " + executionId + ": current state is " + execution.getStatus());
+        }
+
+        long effectiveGeneration = execution.getExecutionGeneration() != null && execution.getExecutionGeneration() > 0L
+                ? execution.getExecutionGeneration()
+                : 1L;
+        String pauseEventId = UUID.randomUUID().toString();
+        execution.setStatus(WorkflowStatus.PAUSED);
+        WorkflowExecution saved = workflowExecutionRepository.save(execution);
+
+        long remainingRunning = workflowExecutionRepository.countByWorkflowIdAndStatusIn(workflowId, List.of(WorkflowStatus.RUNNING));
+        WorkflowStatus summary = remainingRunning > 0 ? WorkflowStatus.RUNNING : WorkflowStatus.PAUSED;
+        workflow.setStatus(summary);
+        workflowRepository.save(workflow);
+
+        if (workflowAdmissionController != null && remainingRunning == 0) {
+            workflowAdmissionController.release(workflow.getId(), workflow.getUserId());
+        }
+
+        try (WorkflowTracingHelper.MdcScope ignored = WorkflowTracingHelper.scopedWorkflowLifecycle(
+                workflowId, executionId, effectiveGeneration, "RUNNING->PAUSED", pauseEventId)) {
+            dispatchWorkflowPaused(
+                    WorkflowPausedEvent.builder()
+                            .workflowId(workflowId)
+                            .executionId(executionId)
+                            .workflowName(workflow.getName())
+                            .eventId(pauseEventId)
+                            .generation(effectiveGeneration)
+                            .build()
+            );
+            workflowEventPublisher.publishWorkflowUpdate(WorkflowExecutionEvent.builder()
+                    .workflowId(workflowId)
+                    .executionId(executionId)
+                    .workflowName(workflow.getName())
+                    .status(summary.name())
+                    .userId(workflow.getUserId())
+                    .generation(effectiveGeneration)
+                    .build());
+            recordLifecycleEvent(
+                    workflowId, executionId, effectiveGeneration, pauseEventId,
+                    "WORKFLOW_PAUSE_REQUESTED", "CONTROL", "USER",
+                    WorkflowStatus.RUNNING.name(), WorkflowStatus.PAUSED.name(), "WARNING",
+                    null, null,
+                    "Execution pause requested",
+                    null
+            );
+        }
+        return toExecutionResponse(saved);
+    }
+
+    @Transactional
+    public WorkflowExecutionResponse resumeExecution(Long workflowId, Long executionId) {
+        Long userId = UserContext.getUserId();
+        Workflow workflow = getWorkflowForUpdate(workflowId, userId);
+        WorkflowExecution execution = workflowExecutionRepository.findByIdAndWorkflowId(executionId, workflowId)
+                .orElseThrow(() -> new WorkflowNotFoundException("Execution " + executionId + " not found for workflow " + workflowId));
+
+        if (execution.getStatus() != WorkflowStatus.PAUSED) {
+            throw new IllegalStateException("Cannot resume execution " + executionId + ": current state is " + execution.getStatus());
+        }
+
+        List<WorkflowTask> execTasks = loadTasksForExecution(workflow, executionId);
+        boolean isDagWorkflow = execTasks.stream().anyMatch(t -> t.getDependsOnJson() != null);
+        List<TaskExecutionRequest> tasksToDispatch;
+        List<String> completedTaskKeys = null;
+        if (isDagWorkflow) {
+            List<WorkflowTask> incompleteTasks = execTasks.stream()
+                    .filter(task -> task.getStatus() != TaskStatus.COMPLETED && task.getStatus() != TaskStatus.SKIPPED)
+                    .toList();
+            if (incompleteTasks.isEmpty()) {
+                throw new IllegalStateException("No remaining tasks to resume for execution " + executionId);
+            }
+            completedTaskKeys = execTasks.stream()
+                    .filter(task -> task.getStatus() == TaskStatus.COMPLETED)
+                    .map(task -> (task.getTaskKey() != null && !task.getTaskKey().isBlank())
+                            ? task.getTaskKey()
+                            : (task.getExecutionOrder() != null ? "task-" + task.getExecutionOrder() : null))
+                    .filter(Objects::nonNull)
+                    .toList();
+            tasksToDispatch = execTasks.stream().map(this::toTaskExecutionRequest).toList();
+        } else {
+            int resumeFromOrder = execution.getLastCompletedExecutionOrder() == null ? 0 : execution.getLastCompletedExecutionOrder();
+            tasksToDispatch = execTasks.stream()
+                    .filter(task -> task.getStatus() != TaskStatus.COMPLETED
+                            && (task.getExecutionOrder() == null || task.getExecutionOrder() > resumeFromOrder))
+                    .map(this::toTaskExecutionRequest)
+                    .toList();
+            if (tasksToDispatch.isEmpty()) {
+                throw new IllegalStateException("No remaining tasks to resume for execution " + executionId);
+            }
+        }
+
+        long nextGen = (execution.getExecutionGeneration() != null ? execution.getExecutionGeneration() : 1L) + 1L;
+        long runningBefore = workflowExecutionRepository.countByWorkflowIdAndStatusIn(workflowId, List.of(WorkflowStatus.RUNNING));
+        boolean admitted = false;
+        if (workflowAdmissionController != null && runningBefore == 0) {
+            workflowAdmissionController.tryAdmit(workflow.getId(), workflow.getUserId());
+            admitted = true;
+        }
+        try {
+            workflow.setStatus(WorkflowStatus.RUNNING);
+            workflowRepository.save(workflow);
+            execution.setStatus(WorkflowStatus.RUNNING);
+            execution.setExecutionGeneration(nextGen);
+            WorkflowExecution saved = workflowExecutionRepository.save(execution);
+
+            String resumeEventId = UUID.randomUUID().toString();
+            String execReqEventId = UUID.randomUUID().toString();
+            try (WorkflowTracingHelper.MdcScope ignored = WorkflowTracingHelper.scopedWorkflowLifecycle(
+                    workflowId, executionId, nextGen, "PAUSED->RUNNING", resumeEventId)) {
+                dispatchWorkflowResumed(
+                        WorkflowResumedEvent.builder()
+                                .workflowId(workflowId)
+                                .executionId(executionId)
+                                .workflowName(workflow.getName())
+                                .eventId(resumeEventId)
+                                .generation(nextGen)
+                                .build()
+                );
+            }
+            try (WorkflowTracingHelper.MdcScope ignored = WorkflowTracingHelper.scopedWorkflowLifecycle(
+                    workflowId, executionId, nextGen, "PAUSED->RUNNING", execReqEventId)) {
+                com.orynx.orchestrator.workflow.version.WorkflowVersion pinnedVersion =
+                        resolveVersionByIdOrNumber(workflowId, execution.getVersionId(), execution.getVersionNumber());
+                List<TaskExecutionRequest> pinnedTasks = isDagWorkflow && pinnedVersion != null
+                        ? resolveTaskRequestsFromVersionOrDb(pinnedVersion, workflowId)
+                        : tasksToDispatch;
+                dispatchExecutionRequest(
+                        WorkflowExecutionRequestEvent.builder()
+                                .workflowId(workflowId)
+                                .workflowName(pinnedVersion != null ? pinnedVersion.getName() : workflow.getName())
+                                .userId(workflow.getUserId())
+                                .tasks(pinnedTasks)
+                                .eventId(execReqEventId)
+                                .executionId(executionId)
+                                .resume(true)
+                                .executionMode("RESUME")
+                                .completedTaskKeys(completedTaskKeys)
+                                .generation(nextGen)
+                                .versionId(execution.getVersionId())
+                                .versionNumber(execution.getVersionNumber())
+                                .input(parseInputMap(execution.getInputJson()))
+                                .build()
+                );
+                workflowEventPublisher.publishWorkflowUpdate(WorkflowExecutionEvent.builder()
+                        .workflowId(workflowId)
+                        .executionId(executionId)
+                        .workflowName(workflow.getName())
+                        .status(WorkflowStatus.RUNNING.name())
+                        .userId(workflow.getUserId())
+                        .generation(nextGen)
+                        .build());
+            }
+            return toExecutionResponse(saved);
+        } catch (Exception e) {
+            if (workflowAdmissionController != null && admitted) {
+                try {
+                    workflowAdmissionController.release(workflow.getId(), workflow.getUserId());
+                } catch (Exception ignored) {}
+            }
+            throw e;
+        }
+    }
+
+    private WorkflowExecutionResponse toExecutionResponse(WorkflowExecution execution) {
+        return WorkflowExecutionResponse.builder()
+                .id(execution.getId())
+                .status(execution.getStatus())
+                .startedAt(execution.getStartedAt())
+                .completedAt(execution.getCompletedAt())
+                .durationMs(execution.getDurationMs())
+                .executionGeneration(execution.getExecutionGeneration())
+                .versionId(execution.getVersionId())
+                .versionNumber(execution.getVersionNumber())
+                .inputJson(execution.getInputJson())
+                .outputJson(execution.getOutputJson())
+                .build();
+    }
+
+    private Map<String, Object> parseInputMap(String inputJson) {
+        if (inputJson == null || inputJson.isBlank()) {
+            return null;
+        }
+        try {
+            return dagObjectMapper.readValue(inputJson, new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {});
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     private void persistExecutionTasks(Long executionId, Long workflowId, List<TaskExecutionRequest> taskRequests) {

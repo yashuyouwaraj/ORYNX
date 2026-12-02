@@ -29,14 +29,15 @@ public record ExecutionOutboxSpec(
         }
         String eventId = ensureEventId(event.getEventId());
         event.setEventId(eventId);
-        String key = String.valueOf(event.getWorkflowId());
+        String aggKey = String.valueOf(event.getExecutionId() != null ? event.getExecutionId() : event.getWorkflowId());
+        String partitionKey = String.valueOf(event.getWorkflowId());
         return new ExecutionOutboxSpec(
                 eventId,
                 AGGREGATE_TYPE_WORKFLOW_EXECUTION,
-                key,
+                aggKey,
                 "TaskStartedEvent",
                 ExecutionEventProducer.TOPIC_TASK_STARTED,
-                key,
+                partitionKey,
                 event
         );
     }
@@ -47,14 +48,15 @@ public record ExecutionOutboxSpec(
         }
         String eventId = ensureEventId(event.getEventId());
         event.setEventId(eventId);
-        String key = String.valueOf(event.getWorkflowId());
+        String aggKey = String.valueOf(event.getExecutionId() != null ? event.getExecutionId() : event.getWorkflowId());
+        String partitionKey = String.valueOf(event.getWorkflowId());
         return new ExecutionOutboxSpec(
                 eventId,
                 AGGREGATE_TYPE_WORKFLOW_EXECUTION,
-                key,
+                aggKey,
                 "TaskCompletedEvent",
                 ExecutionEventProducer.TOPIC_TASK_COMPLETED,
-                key,
+                partitionKey,
                 event
         );
     }
@@ -65,14 +67,15 @@ public record ExecutionOutboxSpec(
         }
         String eventId = ensureEventId(event.getEventId());
         event.setEventId(eventId);
-        String key = String.valueOf(event.getWorkflowId());
+        String aggKey = String.valueOf(event.getExecutionId() != null ? event.getExecutionId() : event.getWorkflowId());
+        String partitionKey = String.valueOf(event.getWorkflowId());
         return new ExecutionOutboxSpec(
                 eventId,
                 AGGREGATE_TYPE_WORKFLOW_EXECUTION,
-                key,
+                aggKey,
                 "WorkflowCompletedEvent",
                 ExecutionEventProducer.TOPIC_WORKFLOW_COMPLETED,
-                key,
+                partitionKey,
                 event
         );
     }
@@ -83,14 +86,15 @@ public record ExecutionOutboxSpec(
         }
         String eventId = ensureEventId(event.getEventId());
         event.setEventId(eventId);
-        String key = String.valueOf(event.getWorkflowId());
+        String aggKey = String.valueOf(event.getExecutionId() != null ? event.getExecutionId() : event.getWorkflowId());
+        String partitionKey = String.valueOf(event.getWorkflowId());
         return new ExecutionOutboxSpec(
                 eventId,
                 AGGREGATE_TYPE_WORKFLOW_EXECUTION,
-                key,
+                aggKey,
                 "WorkflowExecutionPausedEvent",
                 ExecutionEventProducer.TOPIC_WORKFLOW_EXECUTION_PAUSED,
-                key,
+                partitionKey,
                 event
         );
     }

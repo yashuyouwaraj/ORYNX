@@ -230,9 +230,9 @@ public final class DagDataflowResolver {
             }
             return out;
         }
-        if (value instanceof List<?> list) {
-            List<Object> out = new ArrayList<>(list.size());
-            for (Object item : list) {
+        if (value instanceof Collection<?> col) {
+            List<Object> out = new ArrayList<>(col.size());
+            for (Object item : col) {
                 out.add(resolveValue(item, allowedAncestors, outputsByTaskKey, executionInput, allowMissing, secretLookup, exprCount));
             }
             return out;
@@ -285,8 +285,12 @@ public final class DagDataflowResolver {
                 sb.append(text, idx, text.length());
                 break;
             }
-            // Escaped literal `\{{` -> `{{`
-            if (open > 0 && text.charAt(open - 1) == '\\') {
+            // Escaped literal `\{{` -> `{{` (odd number of preceding backslashes)
+            int backslashes = 0;
+            for (int p = open - 1; p >= idx && text.charAt(p) == '\\'; p--) {
+                backslashes++;
+            }
+            if ((backslashes & 1) == 1) {
                 sb.append(text, idx, open - 1);
                 sb.append("{{");
                 idx = open + 2;

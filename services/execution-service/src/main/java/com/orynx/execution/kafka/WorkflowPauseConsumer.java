@@ -40,47 +40,48 @@ public class WorkflowPauseConsumer {
     public void consume(WorkflowPausedEvent event, Acknowledgment acknowledgment) {
         if (event != null && event.getWorkflowId() != null) {
             Long workflowId = event.getWorkflowId();
+            Long coordKey = event.getExecutionId() != null ? event.getExecutionId() : workflowId;
             Long generation = event.getGeneration();
 
             if (generation == null || generation <= 0L) {
                 if (!allowUnversionedLegacy) {
-                    log.error("Rejecting unversioned WorkflowPausedEvent for workflow {} (id={}, eventId={}, generation={}): fail-closed fencing active",
-                            event.getWorkflowName(), workflowId, event.getEventId(), generation);
+                    log.error("Rejecting unversioned WorkflowPausedEvent for workflow {} (id={}, exec={}, eventId={}, generation={}): fail-closed fencing active",
+                            event.getWorkflowName(), workflowId, coordKey, event.getEventId(), generation);
                     incrementCounter("orynx.execution.control_events.rejected.unversioned", "pause");
                     if (acknowledgment != null) {
                         acknowledgment.acknowledge();
                     }
                     return;
                 }
-                log.warn("Accepting legacy unversioned WorkflowPausedEvent for workflow {} (id={}, eventId={}) under compatibility mode",
-                        event.getWorkflowName(), workflowId, event.getEventId());
+                log.warn("Accepting legacy unversioned WorkflowPausedEvent for workflow {} (id={}, exec={}, eventId={}) under compatibility mode",
+                        event.getWorkflowName(), workflowId, coordKey, event.getEventId());
                 incrementCounter("orynx.execution.control_events.legacy_accepted", "pause");
-                if (coordinationService.isCancelled(workflowId)) {
-                    log.info("Ignoring legacy pause request for workflow {} (id={}) because workflow is already CANCELLED.",
-                            event.getWorkflowName(), workflowId);
+                if (coordinationService.isCancelled(coordKey)) {
+                    log.info("Ignoring legacy pause request for workflow {} (id={}, exec={}) because execution is already CANCELLED.",
+                            event.getWorkflowName(), workflowId, coordKey);
                     if (acknowledgment != null) {
                         acknowledgment.acknowledge();
                     }
                     return;
                 }
-                coordinationService.markPaused(workflowId, null);
-                activeExecutionTracker.pause(workflowId);
-                pauseRegistry.pause(workflowId);
+                coordinationService.markPaused(coordKey, null);
+                activeExecutionTracker.pause(coordKey);
+                pauseRegistry.pause(coordKey);
             } else {
-                log.info("Received fenced pause request for workflow {} (id={}, gen={}, eventId={})",
-                        event.getWorkflowName(), workflowId, generation, event.getEventId());
+                log.info("Received fenced pause request for workflow {} (id={}, exec={}, gen={}, eventId={})",
+                        event.getWorkflowName(), workflowId, coordKey, generation, event.getEventId());
                 boolean applied = coordinationService.markPausedFenced(
-                        workflowId,
+                        coordKey,
                         event.getWorkflowName(),
                         generation,
                         null
                 );
                 if (applied) {
-                    activeExecutionTracker.pause(workflowId);
-                    pauseRegistry.pause(workflowId);
+                    activeExecutionTracker.pause(coordKey);
+                    pauseRegistry.pause(coordKey);
                 } else {
-                    log.info("Pause signal for workflow {} (id={}, gen={}) was fenced or ignored; skipping in-memory mutation.",
-                            event.getWorkflowName(), workflowId, generation);
+                    log.info("Pause signal for workflow {} (id={}, exec={}, gen={}) was fenced or ignored; skipping in-memory mutation.",
+                            event.getWorkflowName(), workflowId, coordKey, generation);
                     incrementCounter("orynx.execution.control_events.fenced", "pause");
                 }
             }

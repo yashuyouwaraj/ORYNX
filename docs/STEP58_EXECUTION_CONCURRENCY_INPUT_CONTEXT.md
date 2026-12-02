@@ -71,18 +71,19 @@ Step 58 decouples execution runtime state from `workflow_id` to `execution_id` a
 - **New Execution-Scoped Endpoints (`WorkflowController`)**:
   - `GET /api/v1/workflows/{id}/executions/{executionId}` — returns execution metadata including `inputJson` and `outputJson`.
   - `GET /api/v1/workflows/{id}/executions/{executionId}/tasks` — returns execution-scoped task statuses and outputs.
-- **Frontend (`WorkflowDetailView.tsx`, `executionInputHelpers.ts`, `api.ts`)**:
-  - `Run Execution` modal with client-side JSON validation (`validateAndParseExecutionInput` enforcing object root, size/depth/element bounds, and `{{secret:...}}` ban).
-  - Selecting an execution in the history panel fetches and displays its execution-scoped tasks (`getWorkflowExecutionTasks`).
+  - `PATCH /api/v1/workflows/{id}/executions/{executionId}/cancel`, `/pause`, `/resume` — execution-scoped lifecycle control without colliding with concurrent executions of the same workflow.
+- **Frontend (`WorkflowDetailView.tsx`, `executionInputHelpers.ts`, `api.ts`, `websocket.ts`)**:
+  - `Run Execution` modal with client-side JSON validation (`validateAndParseExecutionInput` enforcing object root, byte/depth/element/key/string bounds, and `{{secret:...}}` ban).
+  - Selecting an execution in the history panel drives graph tasks, operational summary, diagnostics, logs, timeline, and inspector from `executionTasks` with request-generation race guards and `sanitizeJsonPayload` redaction for `inputJson`/`outputJson`.
 
 ---
 
 ## 6. Verification Summary
 
 - **Orchestrator Service (`orchestrator-service`)**:
-  - `.\mvnw.cmd -B clean test` (with CI exclusions): **392/392 passed**, including `Step58ExecutionConcurrencyPostgreSqlTest` (PostgreSQL 17 Testcontainers).
+  - `.\mvnw.cmd -B test` (with CI exclusions): **393/393 passed**, including `Step58ExecutionConcurrencyPostgreSqlTest` (PostgreSQL 17 Testcontainers).
 - **Execution Service (`execution-service`)**:
-  - `.\mvnw.cmd -B test` (with CI exclusions): **186/186 passed**, including `Step58InputDataflowAndCoordinationPostgreSqlTest` (PostgreSQL 17 Testcontainers).
+  - `.\mvnw.cmd -B clean test` (with CI exclusions): **187/187 passed**, including `Step58InputDataflowAndCoordinationPostgreSqlTest` (PostgreSQL 17 Testcontainers).
 - **Gateway Service (`gateway-service`)**:
   - `.\mvnw.cmd test -B`: **113/113 passed**.
 - **Frontend (`frontend`)**:
@@ -96,3 +97,5 @@ Step 58 decouples execution runtime state from `workflow_id` to `execution_id` a
 ## 7. Known Remaining Technical Debt (Out of Step 58 Scope)
 
 - `TaskExecutor.java` in `execution-service` (legacy non-DAG executor using `Math.random()`) and `WorkflowExecutionEngine.java` in `orchestrator-service` (legacy local executor) remain untouched and out of Step 58 removal scope.
+- `RedisWorkflowAdmissionController` still tracks global/user concurrency per `workflowId` rather than per `executionId` (slot release is gated on `remainingRunning == 0`).
+- Workflow-level `retryWorkflow` / `cancelWorkflow` / `pauseWorkflow` / `resumeWorkflow` endpoints remain available for legacy single-execution callers; execution-scoped `/executions/{executionId}/cancel|pause|resume` should be preferred for concurrent workflows (per-execution `retry` and URL `?executionId=` persistence are deferred to follow-up).

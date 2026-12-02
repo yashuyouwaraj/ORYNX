@@ -65,10 +65,11 @@ public class ExecutionRecoveryScanner {
 
     public void recoverExecution(WorkflowExecutionCoordination c) {
         Long workflowId = c.getWorkflowId();
+        Long execId = c.getExecutionId() != null ? c.getExecutionId() : workflowId;
         String workflowName = c.getWorkflowName();
 
         ExecutionCoordinationService.RecoveryResult result = coordinationService.reclaimForRecovery(
-                workflowId,
+                execId,
                 dispatcher.getInstanceId(),
                 properties.getLeaseDurationSeconds(),
                 properties.getMaxRecoveryAttempts()
@@ -78,17 +79,18 @@ public class ExecutionRecoveryScanner {
             if (executionMetrics != null) {
                 executionMetrics.recordRecoveryAttempt("failed_max_attempts");
             }
-            log.error("Workflow {} (id={}) exceeded maximum recovery attempts. Emitting workflow failure event.",
-                    workflowName, workflowId);
+            log.error("Workflow {} (id={}, exec={}) exceeded maximum recovery attempts. Emitting workflow failure event.",
+                    workflowName, workflowId, execId);
             if (!coordinationService.isOutboxConfigured()) {
                 Long gen = result.coordination() != null ? result.coordination().getGeneration() : c.getGeneration();
                 executionEventProducer.publishWorkflowCompleted(
                         WorkflowCompletedEvent.builder()
                                 .workflowId(workflowId)
+                                .executionId(c.getExecutionId())
                                 .workflowName(workflowName)
                                 .success(false)
                                 .generation(gen)
-                                .eventId("wf:" + workflowId + ":gen:" + gen + ":workflow-completed")
+                                .eventId("wf:" + workflowId + ":exec:" + execId + ":gen:" + gen + ":workflow-completed")
                                 .build()
                 );
             }
@@ -104,35 +106,36 @@ public class ExecutionRecoveryScanner {
                             WorkflowExecutionRequestEvent.class
                     );
                     event.setExecutionMode("RECOVERY");
-                    log.info("Redispatching recovered workflow {} (id={}, gen={}) to worker pool",
-                            workflowName, workflowId, reclaimed.getGeneration());
+                    log.info("Redispatching recovered workflow {} (id={}, exec={}, gen={}) to worker pool",
+                            workflowName, workflowId, execId, reclaimed.getGeneration());
                     dispatcher.dispatch(event, reclaimed.getGeneration());
                 } catch (WorkerQueueFullException e) {
-                    log.warn("Worker queue saturated during recovery dispatch for workflow {}; releasing lease for retry.",
-                            workflowId);
-                    coordinationService.releaseLeaseOnDispatchFailure(workflowId);
+                    log.warn("Worker queue saturated during recovery dispatch for workflow {} (exec={}); releasing lease for retry.",
+                            workflowId, execId);
+                    coordinationService.releaseLeaseOnDispatchFailure(execId);
                 } catch (Exception e) {
-                    log.error("Failed to deserialize payload for recovered workflow {}: {}", workflowId, e.getMessage());
+                    log.error("Failed to deserialize payload for recovered workflow {} (exec={}): {}", workflowId, execId, e.getMessage());
                 }
             } else {
-                log.warn("Abandoned workflow {} (id={}) has no stored payload; cannot auto-redispatch. Marking FAILED.",
-                        workflowName, workflowId);
+                log.warn("Abandoned workflow {} (id={}, exec={}) has no stored payload; cannot auto-redispatch. Marking FAILED.",
+                        workflowName, workflowId, execId);
                 Long gen = reclaimed.getGeneration();
                 WorkflowCompletedEvent completedEvent = WorkflowCompletedEvent.builder()
                         .workflowId(workflowId)
+                        .executionId(c.getExecutionId())
                         .workflowName(workflowName)
                         .success(false)
                         .generation(gen)
-                        .eventId("wf:" + workflowId + ":gen:" + gen + ":workflow-completed")
+                        .eventId("wf:" + workflowId + ":exec:" + execId + ":gen:" + gen + ":workflow-completed")
                         .build();
                 if (coordinationService.isOutboxConfigured()) {
                     coordinationService.markCompleted(
-                            workflowId,
+                            execId,
                             false,
                             ExecutionOutboxSpec.forWorkflowCompleted(completedEvent)
                     );
                 } else {
-                    coordinationService.markCompleted(workflowId, false);
+                    coordinationService.markCompleted(execId, false);
                     executionEventProducer.publishWorkflowCompleted(completedEvent);
                 }
             }

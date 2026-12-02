@@ -40,40 +40,41 @@ public class WorkflowCancellationConsumer {
     public void consume(WorkflowCancelledEvent event, Acknowledgment acknowledgment) {
         if (event != null && event.getWorkflowId() != null) {
             Long workflowId = event.getWorkflowId();
+            Long coordKey = event.getExecutionId() != null ? event.getExecutionId() : workflowId;
             Long generation = event.getGeneration();
 
             if (generation == null || generation <= 0L) {
                 if (!allowUnversionedLegacy) {
-                    log.error("Rejecting unversioned WorkflowCancelledEvent for workflow {} (id={}, eventId={}, generation={}): fail-closed fencing active",
-                            event.getWorkflowName(), workflowId, event.getEventId(), generation);
+                    log.error("Rejecting unversioned WorkflowCancelledEvent for workflow {} (id={}, exec={}, eventId={}, generation={}): fail-closed fencing active",
+                            event.getWorkflowName(), workflowId, coordKey, event.getEventId(), generation);
                     incrementCounter("orynx.execution.control_events.rejected.unversioned", "cancel");
                     if (acknowledgment != null) {
                         acknowledgment.acknowledge();
                     }
                     return;
                 }
-                log.warn("Accepting legacy unversioned WorkflowCancelledEvent for workflow {} (id={}, eventId={}) under compatibility mode",
-                        event.getWorkflowName(), workflowId, event.getEventId());
+                log.warn("Accepting legacy unversioned WorkflowCancelledEvent for workflow {} (id={}, exec={}, eventId={}) under compatibility mode",
+                        event.getWorkflowName(), workflowId, coordKey, event.getEventId());
                 incrementCounter("orynx.execution.control_events.legacy_accepted", "cancel");
-                coordinationService.markCancelled(workflowId);
-                activeExecutionTracker.clearPause(workflowId);
-                activeExecutionTracker.cancel(workflowId);
-                registry.cancel(workflowId);
+                coordinationService.markCancelled(coordKey);
+                activeExecutionTracker.clearPause(coordKey);
+                activeExecutionTracker.cancel(coordKey);
+                registry.cancel(coordKey);
             } else {
-                log.info("Received fenced cancellation for workflow {} (id={}, gen={}, eventId={})",
-                        event.getWorkflowName(), workflowId, generation, event.getEventId());
+                log.info("Received fenced cancellation for workflow {} (id={}, exec={}, gen={}, eventId={})",
+                        event.getWorkflowName(), workflowId, coordKey, generation, event.getEventId());
                 boolean applied = coordinationService.markCancelledFenced(
-                        workflowId,
+                        coordKey,
                         event.getWorkflowName(),
                         generation
                 );
                 if (applied) {
-                    activeExecutionTracker.clearPause(workflowId);
-                    activeExecutionTracker.cancel(workflowId);
-                    registry.cancel(workflowId);
+                    activeExecutionTracker.clearPause(coordKey);
+                    activeExecutionTracker.cancel(coordKey);
+                    registry.cancel(coordKey);
                 } else {
-                    log.info("Cancellation signal for workflow {} (id={}, gen={}) was fenced or ignored; skipping in-memory mutation.",
-                            event.getWorkflowName(), workflowId, generation);
+                    log.info("Cancellation signal for workflow {} (id={}, exec={}, gen={}) was fenced or ignored; skipping in-memory mutation.",
+                            event.getWorkflowName(), workflowId, coordKey, generation);
                     incrementCounter("orynx.execution.control_events.fenced", "cancel");
                 }
             }
