@@ -24,6 +24,9 @@ export interface DesignerNodeConfig {
   bodyText?: string;
   // Generic JSON config for TRANSFORM / ECHO / SIMULATED / NOOP
   rawConfigJson?: string;
+  // Optional Capability Registry binding metadata
+  capabilityKey?: string;
+  capabilityVersion?: string;
 }
 
 export interface DesignerNode {

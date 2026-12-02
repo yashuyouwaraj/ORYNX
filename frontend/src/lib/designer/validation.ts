@@ -1,3 +1,4 @@
+import type { Capability } from "../../types/capability";
 import type {
   DesignerDraft,
   DesignerEdge,
@@ -5,6 +6,10 @@ import type {
   ValidationIssue,
   ValidationReport,
 } from "./types.ts";
+
+export interface DesignerValidationOptions {
+  capabilities?: Capability[];
+}
 
 export const DAG_BOUNDS = {
   MAX_NODES: 100,
@@ -113,7 +118,10 @@ export function wouldCreateCycle(
 /**
  * Deterministic structural and configuration validator aligned with backend DagValidator.
  */
-export function validateDesignerDraft(draft: DesignerDraft): ValidationReport {
+export function validateDesignerDraft(
+  draft: DesignerDraft,
+  options?: DesignerValidationOptions,
+): ValidationReport {
   const issues: ValidationIssue[] = [];
 
   if (!draft.name.trim()) {
@@ -677,7 +685,66 @@ export function validateDesignerDraft(draft: DesignerDraft): ValidationReport {
     }
   }
 
+  if (options?.capabilities) {
+    validateCapabilityReferences(draft.nodes, options.capabilities, issues);
+  }
+
   return finalizeReport(issues, maxDepth);
+}
+
+function validateCapabilityReferences(
+  nodes: DesignerNode[],
+  capabilities: Capability[],
+  issues: ValidationIssue[],
+): void {
+  for (const node of nodes) {
+    const rawKey = node.config.capabilityKey?.trim();
+    if (!rawKey) continue;
+    const normalizedKey = rawKey.toLowerCase();
+    const rawVersion = node.config.capabilityVersion?.trim();
+    const taskKey = node.taskKey.trim() || node.id;
+
+    const matches = capabilities.filter(
+      (c) => c.capabilityKey.toLowerCase() === normalizedKey,
+    );
+    const matched = rawVersion
+      ? matches.find((c) => c.version === rawVersion)
+      : (matches.find((c) => c.status === "ACTIVE") ?? matches[0]);
+
+    if (!matched) {
+      issues.push({
+        id: `node-cap-unknown-${node.id}`,
+        severity: "warning",
+        code: "UNKNOWN_CAPABILITY",
+        message: `Task '${taskKey}' references capability '${rawKey}${rawVersion ? `@${rawVersion}` : ""}', which was not found in the Capability Registry.`,
+        nodeId: node.id,
+      });
+      continue;
+    }
+
+    if (matched.status === "DEPRECATED") {
+      issues.push({
+        id: `node-cap-deprecated-${node.id}`,
+        severity: "warning",
+        code: "DEPRECATED_CAPABILITY",
+        message: `Task '${taskKey}' references deprecated capability '${matched.capabilityKey}@${matched.version}'${matched.deprecatedReason ? `: ${matched.deprecatedReason}` : "."}`,
+        nodeId: node.id,
+      });
+    }
+
+    if (
+      matched.executionType &&
+      matched.executionType.toUpperCase() !== node.taskType
+    ) {
+      issues.push({
+        id: `node-cap-incompatible-${node.id}`,
+        severity: "error",
+        code: "INCOMPATIBLE_CAPABILITY_TYPE",
+        message: `Task '${taskKey}' references capability '${matched.capabilityKey}' (executionType=${matched.executionType}), which is incompatible with taskType '${node.taskType}'.`,
+        nodeId: node.id,
+      });
+    }
+  }
 }
 
 function finalizeReport(

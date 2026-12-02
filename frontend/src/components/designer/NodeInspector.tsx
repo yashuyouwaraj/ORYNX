@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 
+import type { Capability } from "@/types/capability";
 import type {
   DesignerDraft,
   DesignerEdge,
@@ -37,6 +38,7 @@ export interface NodeInspectorProps {
   selectedNode: DesignerNode | null;
   selectedEdge: DesignerEdge | null;
   validation: ValidationReport;
+  capabilities?: Capability[];
   onUpdateMeta: (patch: { name?: string; goal?: string }) => void;
   onUpdateNode: (
     id: string,
@@ -68,6 +70,7 @@ export default function NodeInspector({
   selectedNode,
   selectedEdge,
   validation,
+  capabilities = [],
   onUpdateMeta,
   onUpdateNode,
   onDeleteNode,
@@ -330,6 +333,68 @@ export default function NodeInspector({
                 </select>
               </div>
             </div>
+
+            {capabilities.length > 0 && (
+              <div>
+                <label
+                  htmlFor="inspector-capability-binding"
+                  className="mb-1 block text-[11px] font-medium text-zinc-400"
+                >
+                  Capability Registry Binding
+                </label>
+                <select
+                  id="inspector-capability-binding"
+                  value={
+                    selectedNode.config.capabilityKey
+                      ? `${selectedNode.config.capabilityKey}@${selectedNode.config.capabilityVersion ?? ""}`
+                      : ""
+                  }
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    if (!val) {
+                      onUpdateNode(selectedNode.id, {
+                        config: {
+                          ...selectedNode.config,
+                          capabilityKey: undefined,
+                          capabilityVersion: undefined,
+                        },
+                      });
+                      return;
+                    }
+                    const [capKey, capVer] = val.split("@");
+                    const cap = capabilities.find(
+                      (c) =>
+                        c.capabilityKey === capKey && c.version === capVer,
+                    );
+                    const nextTaskType =
+                      cap &&
+                      TASK_TYPES.includes(cap.executionType as DesignerTaskType)
+                        ? (cap.executionType as DesignerTaskType)
+                        : selectedNode.taskType;
+                    onUpdateNode(selectedNode.id, {
+                      taskType: nextTaskType,
+                      config: {
+                        ...selectedNode.config,
+                        capabilityKey: capKey,
+                        capabilityVersion: capVer || undefined,
+                      },
+                    });
+                  }}
+                  className={inputClass}
+                >
+                  <option value="">None (manual taskType)</option>
+                  {capabilities.map((cap) => (
+                    <option
+                      key={`${cap.capabilityKey}@${cap.version}`}
+                      value={`${cap.capabilityKey}@${cap.version}`}
+                    >
+                      {cap.capabilityKey}@{cap.version} ({cap.executionType})
+                      {cap.status === "DEPRECATED" ? " [DEPRECATED]" : ""}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
           </div>
 
           {/* Task Type Configuration */}

@@ -35,6 +35,12 @@ import type {
   SigningKeyMetadata,
   TokenRevocationResult,
 } from "@/types/organization";
+import type {
+  Capability,
+  CapabilityListQuery,
+  DeprecateCapabilityPayload,
+  RegisterCapabilityPayload,
+} from "@/types/capability";
 import type { CreateWorkflowPayload } from "@/lib/designer/types";
 import {
   createSafeApiErrorContext,
@@ -911,4 +917,85 @@ export const logoutUser = async (token: string): Promise<void> => {
     err.status = safeCtx.status;
     throw err;
   }
+};
+
+export const getCapabilitiesPage = async (
+  query: CapabilityListQuery = {},
+  token?: string,
+): Promise<PageEnvelope<Capability>> => {
+  const page = query.page ?? 0;
+  const size = query.size ?? DEFAULT_PAGE_SIZE;
+  const params = new URLSearchParams({
+    page: String(page),
+    size: String(size),
+  });
+  if (query.status) {
+    params.set("status", query.status);
+  }
+  if (query.category && query.category.trim() !== "") {
+    params.set("category", query.category.trim());
+  }
+  if (query.q && query.q.trim() !== "") {
+    params.set("q", query.q.trim());
+  }
+  const response = await fetchWithCorrelation(
+    `${API_BASE_URL}/api/v1/capabilities?${params.toString()}`,
+    token,
+    "Failed to fetch capabilities",
+  );
+  const data = (await response.json()) as Capability[] | PageEnvelope<Capability>;
+  return unwrapPageEnvelope(data, page, size);
+};
+
+export const getCapabilityLatest = async (
+  capabilityKey: string,
+  token?: string,
+): Promise<Capability> => {
+  const response = await fetchWithCorrelation(
+    `${API_BASE_URL}/api/v1/capabilities/${encodeURIComponent(capabilityKey)}`,
+    token,
+    "Failed to fetch capability",
+  );
+  return response.json();
+};
+
+export const getCapabilityVersion = async (
+  capabilityKey: string,
+  version: string,
+  token?: string,
+): Promise<Capability> => {
+  const response = await fetchWithCorrelation(
+    `${API_BASE_URL}/api/v1/capabilities/${encodeURIComponent(capabilityKey)}/versions/${encodeURIComponent(version)}`,
+    token,
+    "Failed to fetch capability version",
+  );
+  return response.json();
+};
+
+export const registerCapability = async (
+  payload: RegisterCapabilityPayload,
+  token?: string,
+): Promise<Capability> => {
+  return mutateWithCorrelation<Capability>(
+    `${API_BASE_URL}/api/v1/capabilities`,
+    "POST",
+    token,
+    payload,
+    "Failed to register capability",
+  );
+};
+
+export const deprecateCapability = async (
+  capabilityKey: string,
+  version: string,
+  payload: DeprecateCapabilityPayload,
+  token?: string,
+): Promise<Capability> => {
+  return mutateWithCorrelation<Capability>(
+    `${API_BASE_URL}/api/v1/capabilities/${encodeURIComponent(capabilityKey)}/versions/${encodeURIComponent(version)}/deprecate`,
+    "POST",
+    token,
+    payload,
+    "Failed to deprecate capability",
+  );
 };
