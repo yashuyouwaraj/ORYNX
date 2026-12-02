@@ -43,6 +43,6 @@ Workflow DAG (HUMAN_WAIT node)
 ## 4. Reject, Timeout, Cancellation & Idempotency
 
 - **Reject / Timeout / Cancel:** Marks the corresponding `WorkflowExecutionTask` as `CANCELLED` with a sanitized reason and cancels the owning `WorkflowExecution` consistently with Step 60.
-- **Duplicate / Stale Events:**
+- **Duplicate / Stale Events & Atomic Pause Visibility (Updated in Step 63):**
   - `ExecutionEventConsumer.consumeWorkflowExecutionPaused` rejects stale generations (`isStaleGeneration`) and terminal executions (`CANCELLED`/`COMPLETED`/`FAILED`).
-  - `HumanWaitService.createWaitFromDagNode` runs in `REQUIRES_NEW` and deduplicates against `uk_human_waits_active_exec_task` so duplicate Kafka deliveries are idempotent no-ops and never poison the consumer transaction.
+  - `HumanWaitService.createWaitFromDagNode` participates in the caller's `@Transactional` boundary (`PROPAGATION_REQUIRED`) and inserts via `HumanWaitRepository.insertPendingIfAbsent` (`INSERT ... ON CONFLICT (execution_id, COALESCE(task_key, '')) WHERE status = 'PENDING' DO NOTHING`). This ensures the `PENDING` human wait becomes visible atomically with `WorkflowExecution.status = PAUSED` (preventing premature-visibility races where an operator approves a wait before `PAUSED` commits) while keeping duplicate Kafka deliveries idempotent without aborting or rolling back the consumer transaction.
