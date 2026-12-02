@@ -4,6 +4,10 @@ import com.orynx.orchestrator.capability.CapabilityConflictException;
 import com.orynx.orchestrator.capability.CapabilityNotFoundException;
 import com.orynx.orchestrator.capability.CapabilityValidationException;
 import com.orynx.orchestrator.common.response.ApiErrorResponse;
+import com.orynx.orchestrator.webhook.WebhookTriggerConflictException;
+import com.orynx.orchestrator.webhook.WebhookTriggerNotFoundException;
+import com.orynx.orchestrator.webhook.WebhookUnauthorizedException;
+import com.orynx.orchestrator.webhook.WebhookValidationException;
 import com.orynx.orchestrator.coordination.admission.WorkflowAdmissionException;
 import com.orynx.orchestrator.outbox.OutboxAdminForbiddenException;
 import com.orynx.orchestrator.outbox.OutboxEventNotFoundException;
@@ -159,6 +163,62 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(CapabilityValidationException.class)
     @ResponseStatus(HttpStatus.BAD_REQUEST)
     public ResponseEntity<ApiErrorResponse> handleCapabilityValidation(CapabilityValidationException ex, HttpServletRequest request) {
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(
+                ApiErrorResponse.builder()
+                        .timestamp(Instant.now().toString())
+                        .status(HttpStatus.BAD_REQUEST.value())
+                        .error(ex.getMessage())
+                        .path(request.getRequestURI())
+                        .requestId(request.getHeader("X-Request-ID"))
+                        .build()
+        );
+    }
+
+    @ExceptionHandler(WebhookTriggerNotFoundException.class)
+    @ResponseStatus(HttpStatus.NOT_FOUND)
+    public ResponseEntity<ApiErrorResponse> handleWebhookNotFound(WebhookTriggerNotFoundException ex, HttpServletRequest request) {
+        return ResponseEntity.status(HttpStatus.NOT_FOUND).body(
+                ApiErrorResponse.builder()
+                        .timestamp(Instant.now().toString())
+                        .status(HttpStatus.NOT_FOUND.value())
+                        .error(ex.getMessage())
+                        .path(request.getRequestURI())
+                        .requestId(request.getHeader("X-Request-ID"))
+                        .build()
+        );
+    }
+
+    @ExceptionHandler(WebhookTriggerConflictException.class)
+    @ResponseStatus(HttpStatus.CONFLICT)
+    public ResponseEntity<ApiErrorResponse> handleWebhookConflict(WebhookTriggerConflictException ex, HttpServletRequest request) {
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(
+                ApiErrorResponse.builder()
+                        .timestamp(Instant.now().toString())
+                        .status(HttpStatus.CONFLICT.value())
+                        .error(ex.getMessage())
+                        .path(request.getRequestURI())
+                        .requestId(request.getHeader("X-Request-ID"))
+                        .build()
+        );
+    }
+
+    @ExceptionHandler(WebhookUnauthorizedException.class)
+    @ResponseStatus(HttpStatus.UNAUTHORIZED)
+    public ResponseEntity<ApiErrorResponse> handleWebhookUnauthorized(WebhookUnauthorizedException ex, HttpServletRequest request) {
+        return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(
+                ApiErrorResponse.builder()
+                        .timestamp(Instant.now().toString())
+                        .status(HttpStatus.UNAUTHORIZED.value())
+                        .error(ex.getMessage())
+                        .path(request.getRequestURI())
+                        .requestId(request.getHeader("X-Request-ID"))
+                        .build()
+        );
+    }
+
+    @ExceptionHandler(WebhookValidationException.class)
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    public ResponseEntity<ApiErrorResponse> handleWebhookValidation(WebhookValidationException ex, HttpServletRequest request) {
         return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(
                 ApiErrorResponse.builder()
                         .timestamp(Instant.now().toString())
