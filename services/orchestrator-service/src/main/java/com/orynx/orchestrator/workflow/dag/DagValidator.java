@@ -39,7 +39,14 @@ public class DagValidator {
     public static final double MIN_RETRY_MULTIPLIER = 1.0;
     public static final double MAX_RETRY_MULTIPLIER = 10.0;
 
-    public static final Set<String> ALLOWED_TASK_TYPES = Set.of("NOOP", "ECHO", "TRANSFORM", "SIMULATED", "HTTP_CALL");
+    public static final Set<String> ALLOWED_TASK_TYPES = Set.of("NOOP", "ECHO", "TRANSFORM", "SIMULATED", "HTTP_CALL", "HUMAN_WAIT");
+    public static final Set<String> ALLOWED_HUMAN_WAIT_TYPES = Set.of("APPROVAL", "SIGNAL");
+    public static final Set<String> ALLOWED_HUMAN_WAIT_CONFIG_KEYS = Set.of(
+            "waitType", "prompt", "expectedSignalName", "timeoutSeconds", "capabilityKey", "capabilityVersion"
+    );
+    private static final Pattern HUMAN_WAIT_SIGNAL_PATTERN = Pattern.compile("^[A-Za-z0-9._-]{2,64}$");
+    private static final long MIN_HUMAN_WAIT_TIMEOUT_SECONDS = 10L;
+    private static final long MAX_HUMAN_WAIT_TIMEOUT_SECONDS = 30L * 24L * 3600L;
     public static final Set<String> ALLOWED_HTTP_METHODS = Set.of("GET", "POST", "PUT", "PATCH", "DELETE");
     public static final Set<String> ALLOWED_JOIN_POLICIES = Set.of("ALL_SUCCESS", "ANY_SUCCESS");
     public static final Set<String> ALLOWED_RETRY_POLICY_KEYS = Set.of(
@@ -139,6 +146,9 @@ public class DagValidator {
                     throw new IllegalArgumentException(
                             "Task '" + key + "' of type " + taskType + " must not reference secrets; only HTTP_CALL tasks may resolve secrets"
                     );
+                }
+                if ("HUMAN_WAIT".equals(taskType)) {
+                    validateHumanWaitConfig(key, req.getConfig());
                 }
             }
             totalConfigBytes += validateConfigPayload(key, req.getConfig());
@@ -306,6 +316,62 @@ public class DagValidator {
             );
         }
         return upper;
+    }
+
+    private void validateHumanWaitConfig(String key, Map<String, Object> config) {
+        if (config == null || config.isEmpty()) {
+            throw new IllegalArgumentException("HUMAN_WAIT task '" + key + "' requires config with waitType and prompt");
+        }
+        for (String field : config.keySet()) {
+            if (!ALLOWED_HUMAN_WAIT_CONFIG_KEYS.contains(field)) {
+                throw new IllegalArgumentException(
+                        "HUMAN_WAIT task '" + key + "' contains unsupported config key '" + field + "'"
+                );
+            }
+        }
+        Object rawWaitType = config.get("waitType");
+        if (!(rawWaitType instanceof String waitTypeStr) || waitTypeStr.isBlank()) {
+            throw new IllegalArgumentException("HUMAN_WAIT task '" + key + "' requires waitType (APPROVAL or SIGNAL)");
+        }
+        String waitType = waitTypeStr.trim().toUpperCase(Locale.ROOT);
+        if (!ALLOWED_HUMAN_WAIT_TYPES.contains(waitType)) {
+            throw new IllegalArgumentException(
+                    "HUMAN_WAIT task '" + key + "' has unsupported waitType '" + waitTypeStr + "'. Allowed: " + ALLOWED_HUMAN_WAIT_TYPES
+            );
+        }
+        Object rawPrompt = config.get("prompt");
+        if (!(rawPrompt instanceof String promptStr) || promptStr.isBlank()) {
+            throw new IllegalArgumentException("HUMAN_WAIT task '" + key + "' requires a non-blank prompt");
+        }
+        if (promptStr.trim().length() > 1000) {
+            throw new IllegalArgumentException("HUMAN_WAIT task '" + key + "' prompt must not exceed 1000 characters");
+        }
+        Object rawSignal = config.get("expectedSignalName");
+        if ("SIGNAL".equals(waitType)) {
+            if (!(rawSignal instanceof String sigStr) || sigStr.isBlank()) {
+                throw new IllegalArgumentException("HUMAN_WAIT task '" + key + "' requires expectedSignalName when waitType is SIGNAL");
+            }
+            if (!HUMAN_WAIT_SIGNAL_PATTERN.matcher(sigStr.trim()).matches()) {
+                throw new IllegalArgumentException(
+                        "HUMAN_WAIT task '" + key + "' expectedSignalName must match ^[A-Za-z0-9._-]{2,64}$"
+                );
+            }
+        } else if (rawSignal != null && !String.valueOf(rawSignal).isBlank()) {
+            throw new IllegalArgumentException("HUMAN_WAIT task '" + key + "' expectedSignalName is only allowed when waitType is SIGNAL");
+        }
+        Object rawTimeout = config.get("timeoutSeconds");
+        if (rawTimeout != null) {
+            if (!(rawTimeout instanceof Integer || rawTimeout instanceof Long)) {
+                throw new IllegalArgumentException("HUMAN_WAIT task '" + key + "' timeoutSeconds must be an integer");
+            }
+            long sec = ((Number) rawTimeout).longValue();
+            if (sec < MIN_HUMAN_WAIT_TIMEOUT_SECONDS || sec > MAX_HUMAN_WAIT_TIMEOUT_SECONDS) {
+                throw new IllegalArgumentException(
+                        "HUMAN_WAIT task '" + key + "' timeoutSeconds must be between "
+                                + MIN_HUMAN_WAIT_TIMEOUT_SECONDS + " and " + MAX_HUMAN_WAIT_TIMEOUT_SECONDS
+                );
+            }
+        }
     }
 
     private void validateBounds(String key, CreateWorkflowTaskRequest req) {

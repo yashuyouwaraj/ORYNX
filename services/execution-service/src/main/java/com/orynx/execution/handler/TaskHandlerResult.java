@@ -1,5 +1,6 @@
 package com.orynx.execution.handler;
 
+import com.orynx.execution.event.dto.WorkflowExecutionPausedEvent;
 import lombok.Builder;
 import lombok.Getter;
 
@@ -22,11 +23,25 @@ public class TaskHandlerResult {
 
     private final Long retryAfterMs;
 
+    @Builder.Default
+    private final boolean pauseRequested = false;
+
+    private final WorkflowExecutionPausedEvent.HumanWaitSpec humanWaitSpec;
+
     public static TaskHandlerResult ok(Map<String, Object> output) {
         return TaskHandlerResult.builder()
                 .success(true)
                 .retryable(false)
                 .output(output != null ? output : Collections.emptyMap())
+                .build();
+    }
+
+    public static TaskHandlerResult pauseForHumanWait(WorkflowExecutionPausedEvent.HumanWaitSpec humanWaitSpec) {
+        return TaskHandlerResult.builder()
+                .success(true)
+                .retryable(false)
+                .pauseRequested(true)
+                .humanWaitSpec(humanWaitSpec)
                 .build();
     }
 

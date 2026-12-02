@@ -2166,13 +2166,11 @@ public class WorkflowService {
         boolean isDagWorkflow = execTasks.stream().anyMatch(t -> t.getDependsOnJson() != null);
         List<TaskExecutionRequest> tasksToDispatch;
         List<String> completedTaskKeys = null;
+        Map<String, Map<String, Object>> completedTaskOutputs = new java.util.LinkedHashMap<>();
         if (isDagWorkflow) {
             List<WorkflowTask> incompleteTasks = execTasks.stream()
                     .filter(task -> task.getStatus() != TaskStatus.COMPLETED && task.getStatus() != TaskStatus.SKIPPED)
                     .toList();
-            if (incompleteTasks.isEmpty()) {
-                throw new IllegalStateException("No remaining tasks to resume for execution " + executionId);
-            }
             completedTaskKeys = execTasks.stream()
                     .filter(task -> task.getStatus() == TaskStatus.COMPLETED)
                     .map(task -> (task.getTaskKey() != null && !task.getTaskKey().isBlank())
@@ -2180,6 +2178,22 @@ public class WorkflowService {
                             : (task.getExecutionOrder() != null ? "task-" + task.getExecutionOrder() : null))
                     .filter(Objects::nonNull)
                     .toList();
+            for (WorkflowTask task : execTasks) {
+                if (task.getStatus() == TaskStatus.COMPLETED && task.getOutputJson() != null && !task.getOutputJson().isBlank()) {
+                    String key = (task.getTaskKey() != null && !task.getTaskKey().isBlank())
+                            ? task.getTaskKey()
+                            : (task.getExecutionOrder() != null ? "task-" + task.getExecutionOrder() : null);
+                    if (key != null) {
+                        Map<String, Object> parsedOut = parseInputMap(task.getOutputJson());
+                        if (parsedOut != null) {
+                            completedTaskOutputs.put(key, parsedOut);
+                        }
+                    }
+                }
+            }
+            if (incompleteTasks.isEmpty() && completedTaskKeys.isEmpty()) {
+                throw new IllegalStateException("No remaining tasks to resume for execution " + executionId);
+            }
             tasksToDispatch = execTasks.stream().map(this::toTaskExecutionRequest).toList();
         } else {
             int resumeFromOrder = execution.getLastCompletedExecutionOrder() == null ? 0 : execution.getLastCompletedExecutionOrder();
@@ -2239,6 +2253,7 @@ public class WorkflowService {
                                 .resume(true)
                                 .executionMode("RESUME")
                                 .completedTaskKeys(completedTaskKeys)
+                                .completedTaskOutputs(completedTaskOutputs.isEmpty() ? null : completedTaskOutputs)
                                 .generation(nextGen)
                                 .versionId(execution.getVersionId())
                                 .versionNumber(execution.getVersionNumber())

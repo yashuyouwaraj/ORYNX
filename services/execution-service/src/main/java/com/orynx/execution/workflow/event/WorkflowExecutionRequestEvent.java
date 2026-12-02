@@ -39,6 +39,12 @@ public class WorkflowExecutionRequestEvent {
     private List<String> completedTaskKeys;
 
     /**
+     * Optional outputs of tasks completed externally in orchestrator-service (e.g., HUMAN_WAIT
+     * approval/signal payloads) keyed by taskKey, used to seed checkpoints and downstream dataflow on RESUME.
+     */
+    private java.util.Map<String, java.util.Map<String, Object>> completedTaskOutputs;
+
+    /**
      * Optional workflow owner userId for runtime SecretResolver scoping in execution-service.
      * Backward-compatible: legacy events without userId remain valid for non-secret tasks.
      */
