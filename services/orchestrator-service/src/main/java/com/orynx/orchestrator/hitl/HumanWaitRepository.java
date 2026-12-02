@@ -22,6 +22,8 @@ public interface HumanWaitRepository extends JpaRepository<HumanWait, Long>, Jpa
 
     List<HumanWait> findByExecutionIdAndStatus(Long executionId, HumanWaitStatus status);
 
+    Optional<HumanWait> findByExecutionIdAndTaskKeyAndStatus(Long executionId, String taskKey, HumanWaitStatus status);
+
     @Query(value = """
             SELECT * FROM human_waits
             WHERE status = 'PENDING'

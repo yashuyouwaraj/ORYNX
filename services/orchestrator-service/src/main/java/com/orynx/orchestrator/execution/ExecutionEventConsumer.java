@@ -45,6 +45,13 @@ public class ExecutionEventConsumer {
     @Autowired(required = false)
     private WorkflowExecutionTaskRepository workflowExecutionTaskRepository;
 
+    @Autowired(required = false)
+    private com.orynx.orchestrator.hitl.HumanWaitService humanWaitService;
+
+    public void setHumanWaitService(com.orynx.orchestrator.hitl.HumanWaitService humanWaitService) {
+        this.humanWaitService = humanWaitService;
+    }
+
     public void setWorkflowEventRecorder(com.orynx.orchestrator.workflow.event.WorkflowEventRecorder workflowEventRecorder) {
         this.workflowEventRecorder = workflowEventRecorder;
     }
@@ -640,15 +647,24 @@ public class ExecutionEventConsumer {
 
         long remainingRunning = workflowExecutionRepository.countByWorkflowIdAndStatusIn(
                 event.getWorkflowId(), java.util.List.of(WorkflowStatus.RUNNING));
-        workflowRepository.findByIdForUpdate(event.getWorkflowId())
-                .or(() -> workflowRepository.findById(event.getWorkflowId()))
-                .ifPresent(wf -> {
-                    wf.setStatus(remainingRunning > 0 ? WorkflowStatus.RUNNING : WorkflowStatus.PAUSED);
-                    workflowRepository.save(wf);
-                    if (workflowAdmissionController != null && remainingRunning == 0) {
-                        workflowAdmissionController.release(wf.getId(), wf.getUserId());
-                    }
-                });
+        Optional<Workflow> wfOpt = workflowRepository.findByIdForUpdate(event.getWorkflowId())
+                .or(() -> workflowRepository.findById(event.getWorkflowId()));
+        wfOpt.ifPresent(wf -> {
+            wf.setStatus(remainingRunning > 0 ? WorkflowStatus.RUNNING : WorkflowStatus.PAUSED);
+            workflowRepository.save(wf);
+            if (workflowAdmissionController != null && remainingRunning == 0) {
+                workflowAdmissionController.release(wf.getId(), wf.getUserId());
+            }
+        });
+
+        // Step 61: Idempotently materialize durable human_waits for declarative HUMAN_WAIT DAG nodes
+        if (event.getHumanWaits() != null && !event.getHumanWaits().isEmpty()
+                && humanWaitService != null && wfOpt.isPresent()) {
+            Workflow wf = wfOpt.get();
+            for (WorkflowExecutionPausedEvent.HumanWaitSpec waitSpec : event.getHumanWaits()) {
+                humanWaitService.createWaitFromDagNode(wf.getUserId(), wf.getId(), execution.getId(), waitSpec);
+            }
+        }
 
         log.info(
                 "Workflow execution {} marked PAUSED",

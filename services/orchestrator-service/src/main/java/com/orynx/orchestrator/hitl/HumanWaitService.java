@@ -1,15 +1,20 @@
 package com.orynx.orchestrator.hitl;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.orynx.orchestrator.common.exception.UnauthorizedException;
 import com.orynx.orchestrator.common.security.UserContext;
+import com.orynx.orchestrator.event.dto.WorkflowExecutionPausedEvent;
 import com.orynx.orchestrator.execution.ExecutionInputValidator;
 import com.orynx.orchestrator.execution.WorkflowExecution;
 import com.orynx.orchestrator.execution.WorkflowExecutionRepository;
+import com.orynx.orchestrator.execution.WorkflowExecutionTask;
+import com.orynx.orchestrator.execution.WorkflowExecutionTaskRepository;
 import com.orynx.orchestrator.hitl.dto.CreateHumanWaitRequest;
 import com.orynx.orchestrator.hitl.dto.HumanWaitResponse;
 import com.orynx.orchestrator.hitl.dto.RespondHumanWaitRequest;
 import com.orynx.orchestrator.workflow.WorkflowService;
 import com.orynx.orchestrator.workflow.WorkflowStatus;
+import com.orynx.orchestrator.workflow.task.TaskStatus;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.persistence.criteria.Predicate;
@@ -28,8 +33,11 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
 
@@ -50,6 +58,10 @@ public class HumanWaitService {
     private final WorkflowService workflowService;
     private final MeterRegistry meterRegistry;
     private final TransactionTemplate requiresNewTx;
+    private final ObjectMapper objectMapper = new ObjectMapper();
+
+    @Autowired(required = false)
+    private WorkflowExecutionTaskRepository workflowExecutionTaskRepository;
 
     @Autowired
     public HumanWaitService(
@@ -155,6 +167,117 @@ public class HumanWaitService {
         }
     }
 
+    /**
+     * Step 61: Idempotently creates a durable PENDING human wait requested by a declarative
+     * HUMAN_WAIT DAG node via WorkflowExecutionPausedEvent. Runs in REQUIRES_NEW so any
+     * concurrent duplicate-delivery constraint race cannot poison the Kafka consumer transaction.
+     */
+    public Optional<HumanWaitResponse> createWaitFromDagNode(
+            Long userId,
+            Long workflowId,
+            Long executionId,
+            WorkflowExecutionPausedEvent.HumanWaitSpec spec
+    ) {
+        if (userId == null || workflowId == null || executionId == null || spec == null) {
+            return Optional.empty();
+        }
+        String taskKey = (spec.getTaskKey() != null && !spec.getTaskKey().isBlank())
+                ? validateToken(spec.getTaskKey(), "taskKey")
+                : null;
+        if (spec.getWaitType() == null || spec.getWaitType().isBlank()) {
+            log.warn("Ignoring malformed DAG HumanWaitSpec without waitType for execution={} taskKey={}", executionId, taskKey);
+            return Optional.empty();
+        }
+        HumanWaitType waitType;
+        try {
+            waitType = HumanWaitType.valueOf(spec.getWaitType().trim().toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException ex) {
+            log.warn("Ignoring unsupported DAG HumanWaitSpec waitType={} for execution={} taskKey={}",
+                    spec.getWaitType(), executionId, taskKey);
+            return Optional.empty();
+        }
+
+        String prompt = (spec.getPrompt() != null && !spec.getPrompt().isBlank())
+                ? spec.getPrompt().trim()
+                : "Approval required";
+        if (prompt.length() > 1000) {
+            prompt = prompt.substring(0, 1000);
+        }
+
+        String expectedSignal = null;
+        if (waitType == HumanWaitType.SIGNAL) {
+            if (spec.getExpectedSignalName() == null || spec.getExpectedSignalName().isBlank()) {
+                log.warn("Ignoring DAG SIGNAL HumanWaitSpec missing expectedSignalName for execution={} taskKey={}",
+                        executionId, taskKey);
+                return Optional.empty();
+            }
+            expectedSignal = validateToken(spec.getExpectedSignalName(), "expectedSignalName").toLowerCase(Locale.ROOT);
+        }
+
+        long now = System.currentTimeMillis();
+        Long expiresAt = null;
+        if (spec.getTimeoutSeconds() != null) {
+            long sec = spec.getTimeoutSeconds();
+            if (sec >= MIN_TIMEOUT_SECONDS && sec <= MAX_TIMEOUT_SECONDS) {
+                expiresAt = now + (sec * 1000L);
+            }
+        }
+
+        final String finalPrompt = prompt;
+        final String finalExpectedSignal = expectedSignal;
+        final Long finalExpiresAt = expiresAt;
+
+        try {
+            HumanWait saved = requiresNewTx.execute(tx -> {
+                if (taskKey != null) {
+                    if (workflowExecutionTaskRepository != null) {
+                        Optional<WorkflowExecutionTask> taskOpt =
+                                workflowExecutionTaskRepository.findByExecutionIdAndTaskKey(executionId, taskKey);
+                        if (taskOpt.isPresent() && (taskOpt.get().getStatus() == TaskStatus.COMPLETED
+                                || taskOpt.get().getStatus() == TaskStatus.CANCELLED)) {
+                            log.info("Skipping DAG human wait creation for already-settled task: executionId={}, taskKey={}, taskStatus={}",
+                                    executionId, taskKey, taskOpt.get().getStatus());
+                            return null;
+                        }
+                    }
+                    Optional<HumanWait> existing = humanWaitRepository.findByExecutionIdAndTaskKeyAndStatus(
+                            executionId, taskKey, HumanWaitStatus.PENDING);
+                    if (existing.isPresent()) {
+                        return existing.get();
+                    }
+                }
+                HumanWait entity = HumanWait.builder()
+                        .userId(userId)
+                        .workflowId(workflowId)
+                        .executionId(executionId)
+                        .taskKey(taskKey)
+                        .waitType(waitType)
+                        .prompt(finalPrompt)
+                        .expectedSignalName(finalExpectedSignal)
+                        .status(HumanWaitStatus.PENDING)
+                        .expiresAt(finalExpiresAt)
+                        .resumeDispatchStatus(ResumeDispatchStatus.NOT_REQUIRED)
+                        .createdAt(now)
+                        .updatedAt(now)
+                        .build();
+                HumanWait persisted = humanWaitRepository.saveAndFlush(entity);
+                recordMetric("created", waitType.name().toLowerCase(Locale.ROOT));
+                log.info("Created DAG-native durable human wait: waitId={}, executionId={}, workflowId={}, taskKey={}, waitType={}",
+                        persisted.getId(), executionId, workflowId, taskKey, waitType);
+                return persisted;
+            });
+            return Optional.ofNullable(saved).map(HumanWaitResponse::fromEntity);
+        } catch (DataIntegrityViolationException ex) {
+            // Concurrent duplicate delivery raced on uk_human_waits_active_exec_task -> idempotent no-op
+            log.info("Duplicate DAG human wait creation ignored idempotently: executionId={}, taskKey={}", executionId, taskKey);
+            if (taskKey != null) {
+                return humanWaitRepository.findByExecutionIdAndTaskKeyAndStatus(executionId, taskKey, HumanWaitStatus.PENDING)
+                        .map(HumanWaitResponse::fromEntity);
+            }
+            return Optional.empty();
+        }
+    }
+
     @Transactional(readOnly = true)
     public Page<HumanWaitResponse> listWaits(HumanWaitStatus status, Long executionId, Pageable pageable) {
         Long userId = requireCurrentUserId();
@@ -223,6 +346,7 @@ public class HumanWaitService {
                 wait.setResumeDispatchStatus(ResumeDispatchStatus.NOT_REQUIRED);
                 wait.setUpdatedAt(now);
                 humanWaitRepository.saveAndFlush(wait);
+                markExecutionTaskCancelled(wait.getExecutionId(), wait.getTaskKey(), "Human wait timed out", now);
                 recordMetric("timed_out", wait.getWaitType().name().toLowerCase(Locale.ROOT));
                 return wait;
             }
@@ -271,7 +395,16 @@ public class HumanWaitService {
             wait.setRespondedByEmail(userEmail);
             wait.setRespondedAt(now);
             wait.setUpdatedAt(now);
-            return humanWaitRepository.saveAndFlush(wait);
+            HumanWait persisted = humanWaitRepository.saveAndFlush(wait);
+            if (targetStatus == HumanWaitStatus.APPROVED || targetStatus == HumanWaitStatus.SIGNALLED) {
+                String taskOutputJson = buildTaskOutputJson(
+                        persisted, targetStatus, request.getDecision(), request.getPayload(), comment, userId, userEmail);
+                markExecutionTaskCompleted(persisted.getExecutionId(), persisted.getTaskKey(), taskOutputJson, now);
+            } else if (targetStatus == HumanWaitStatus.REJECTED) {
+                String reason = comment != null ? "Human wait rejected: " + comment : "Human wait rejected";
+                markExecutionTaskCancelled(persisted.getExecutionId(), persisted.getTaskKey(), reason, now);
+            }
+            return persisted;
         });
 
         if (committed == null) {
@@ -319,7 +452,9 @@ public class HumanWaitService {
             wait.setStatus(HumanWaitStatus.CANCELLED);
             wait.setResumeDispatchStatus(ResumeDispatchStatus.NOT_REQUIRED);
             wait.setUpdatedAt(now);
-            return humanWaitRepository.saveAndFlush(wait);
+            HumanWait persisted = humanWaitRepository.saveAndFlush(wait);
+            markExecutionTaskCancelled(persisted.getExecutionId(), persisted.getTaskKey(), "Human wait cancelled", now);
+            return persisted;
         });
 
         if (cancelled == null) {
@@ -361,6 +496,7 @@ public class HumanWaitService {
                 wait.setResumeDispatchStatus(ResumeDispatchStatus.NOT_REQUIRED);
                 wait.setUpdatedAt(nowMs);
                 humanWaitRepository.saveAndFlush(wait);
+                markExecutionTaskCancelled(wait.getExecutionId(), wait.getTaskKey(), "Human wait timed out", nowMs);
             }
             return due;
         });
@@ -423,6 +559,70 @@ public class HumanWaitService {
             log.warn("Human wait response persisted but resume dispatch failed: waitId={}, executionId={}, reason={}",
                     waitId, executionId, safeReason);
             return updated;
+        }
+    }
+
+    private void markExecutionTaskCompleted(Long executionId, String taskKey, String outputJson, long completedAt) {
+        if (workflowExecutionTaskRepository == null || executionId == null || taskKey == null || taskKey.isBlank()) {
+            return;
+        }
+        workflowExecutionTaskRepository.findByExecutionIdAndTaskKey(executionId, taskKey).ifPresent(execTask -> {
+            execTask.setStatus(TaskStatus.COMPLETED);
+            execTask.setOutputJson(outputJson);
+            execTask.setErrorMessage(null);
+            execTask.setCompletedAt(completedAt);
+            workflowExecutionTaskRepository.save(execTask);
+        });
+    }
+
+    private void markExecutionTaskCancelled(Long executionId, String taskKey, String errorMessage, long completedAt) {
+        if (workflowExecutionTaskRepository == null || executionId == null || taskKey == null || taskKey.isBlank()) {
+            return;
+        }
+        workflowExecutionTaskRepository.findByExecutionIdAndTaskKey(executionId, taskKey).ifPresent(execTask -> {
+            if (execTask.getStatus() != TaskStatus.COMPLETED) {
+                execTask.setStatus(TaskStatus.CANCELLED);
+                execTask.setErrorMessage(sanitizeError(errorMessage));
+                execTask.setCompletedAt(completedAt);
+                workflowExecutionTaskRepository.save(execTask);
+            }
+        });
+    }
+
+    private String buildTaskOutputJson(
+            HumanWait wait,
+            HumanWaitStatus targetStatus,
+            ApprovalDecision decision,
+            Map<String, Object> payload,
+            String comment,
+            Long userId,
+            String userEmail
+    ) {
+        Map<String, Object> output = new LinkedHashMap<>();
+        if (payload != null && !payload.isEmpty()) {
+            output.putAll(payload);
+        }
+        output.putIfAbsent("status", targetStatus.name());
+        if (decision != null) {
+            output.putIfAbsent("decision", decision.name());
+        }
+        if (wait.getExpectedSignalName() != null && !wait.getExpectedSignalName().isBlank()) {
+            output.putIfAbsent("signalName", wait.getExpectedSignalName());
+        }
+        if (comment != null && !comment.isBlank()) {
+            output.putIfAbsent("comment", comment);
+        }
+        if (userId != null) {
+            output.putIfAbsent("respondedByUserId", userId);
+        }
+        if (userEmail != null && !userEmail.isBlank()) {
+            output.putIfAbsent("respondedByEmail", userEmail);
+        }
+        try {
+            return objectMapper.writeValueAsString(output);
+        } catch (Exception ex) {
+            log.warn("Failed to serialize human wait task output for waitId={}: {}", wait.getId(), ex.getMessage());
+            return wait.getDecisionPayloadJson();
         }
     }
 

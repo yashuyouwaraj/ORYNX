@@ -215,6 +215,26 @@ public class DagExecutionCoordinator {
                 if (completedInCheckpoint) {
                     Map<String, Object> parsedOut = parseOutputJson(cp.getOutputJson());
                     outputsByTaskKey.put(node.taskKey, parsedOut);
+                } else if ((event.getCompletedTaskOutputs() != null && event.getCompletedTaskOutputs().containsKey(node.taskKey))
+                        || "HUMAN_WAIT".equals(node.taskType)) {
+                    Map<String, Object> externalOut = event.getCompletedTaskOutputs() != null
+                            ? event.getCompletedTaskOutputs().get(node.taskKey)
+                            : null;
+                    Map<String, Object> safeOut = externalOut != null ? externalOut : Collections.emptyMap();
+                    outputsByTaskKey.put(node.taskKey, safeOut);
+                    if (checkpointService != null) {
+                        TaskCheckpointService.setWorkflowIdContext(workflowId);
+                        try {
+                            String outJson = toJsonSafe(safeOut);
+                            checkpointService.markTaskTerminal(
+                                    coordKey, node.taskKey, node.name, node.taskType, node.executionOrder,
+                                    node.dependsOnJson, TaskCheckpointStatus.COMPLETED, effectiveGen, instanceId,
+                                    1, outJson, null
+                            );
+                        } finally {
+                            TaskCheckpointService.clearWorkflowIdContext();
+                        }
+                    }
                 }
                 for (DagNode dep : node.dependents) {
                     dep.remainingDeps.decrementAndGet();
@@ -330,7 +350,8 @@ public class DagExecutionCoordinator {
 
         if (runState.paused.get() || isPaused(coordKey)) {
             Integer contiguousWatermark = computeContiguousCompletedOrder(runState);
-            handleWorkflowPaused(coordKey, workflowId, event.getExecutionId(), workflowName, effectiveGen, instanceId, contiguousWatermark);
+            handleWorkflowPaused(coordKey, workflowId, event.getExecutionId(), workflowName, effectiveGen, instanceId,
+                    contiguousWatermark, runState.humanWaitSpecs);
             return;
         }
 
@@ -691,6 +712,17 @@ public class DagExecutionCoordinator {
 
             if (isFenced(state.coordKey, state.generation, state.instanceId)) {
                 state.fenced.set(true);
+                return;
+            }
+
+            if (finalResult.isPauseRequested()) {
+                if (finalResult.getHumanWaitSpec() != null) {
+                    state.humanWaitSpecs.add(finalResult.getHumanWaitSpec());
+                }
+                state.paused.set(true);
+                log.info("DAG task {}/{} (exec={}, gen={}) paused execution for human wait (type={})",
+                        state.workflowId, node.taskKey, state.coordKey, state.generation,
+                        finalResult.getHumanWaitSpec() != null ? finalResult.getHumanWaitSpec().getWaitType() : "UNKNOWN");
                 return;
             }
 
@@ -1296,13 +1328,24 @@ public class DagExecutionCoordinator {
         }
     }
 
-    private void handleWorkflowPaused(Long coordKey, Long workflowId, Long runExecutionId, String workflowName, long generation, String instanceId, Integer lastOrder) {
+    private void handleWorkflowPaused(
+            Long coordKey,
+            Long workflowId,
+            Long runExecutionId,
+            String workflowName,
+            long generation,
+            String instanceId,
+            Integer lastOrder,
+            List<WorkflowExecutionPausedEvent.HumanWaitSpec> humanWaits
+    ) {
         if (pauseRegistry != null) {
             pauseRegistry.clear(coordKey);
         }
         if (activeExecutionTracker != null) {
             activeExecutionTracker.clearPause(coordKey);
         }
+        List<WorkflowExecutionPausedEvent.HumanWaitSpec> waitPayload =
+                (humanWaits != null && !humanWaits.isEmpty()) ? List.copyOf(humanWaits) : null;
         WorkflowExecutionPausedEvent pausedEvent = WorkflowExecutionPausedEvent.builder()
                 .workflowId(workflowId)
                 .executionId(runExecutionId)
@@ -1310,6 +1353,7 @@ public class DagExecutionCoordinator {
                 .lastCompletedExecutionOrder(lastOrder)
                 .generation(generation)
                 .eventId("wf:" + workflowId + ":exec:" + coordKey + ":gen:" + generation + ":workflow-paused")
+                .humanWaits(waitPayload)
                 .build();
         if (coordinationService != null && coordinationService.isOutboxConfigured()) {
             ExecutionOutboxSpec spec = ExecutionOutboxSpec.forWorkflowExecutionPaused(pausedEvent);
@@ -1692,6 +1736,7 @@ public class DagExecutionCoordinator {
         final AtomicBoolean paused = new AtomicBoolean(false);
         final AtomicBoolean fenced = new AtomicBoolean(false);
         final AtomicBoolean shuttingDown = new AtomicBoolean(false);
+        final List<WorkflowExecutionPausedEvent.HumanWaitSpec> humanWaitSpecs = new CopyOnWriteArrayList<>();
 
         DagRunState(Long coordKey, Long workflowId, String workflowName, Long userId, Long runExecutionId, long generation, String instanceId,
                     String canonicalExecutionId, DagGraph graph, Map<String, Map<String, Object>> outputsByTaskKey,
