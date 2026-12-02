@@ -38,3 +38,16 @@ Routed via `gateway-service` (`routes[17]`: `Path=/api/v1/capabilities/**` -> `o
 | `GET` | `/api/v1/capabilities/{capabilityKey}` | Authenticated | Retrieve the highest semver `ACTIVE` version (`404` if none) |
 | `GET` | `/api/v1/capabilities/{capabilityKey}/versions/{version}` | Authenticated | Retrieve a specific capability version (`404` if missing) |
 | `POST` | `/api/v1/capabilities/{capabilityKey}/versions/{version}/deprecate` | `ADMIN` | Mark an `ACTIVE` version `DEPRECATED` with `reason` (`409` if already `DEPRECATED`) |
+
+## Frontend Catalog & Workflow Designer Integration
+
+- **Catalog Route (`/capabilities`):**
+  - Implemented in `frontend/src/app/capabilities/page.tsx` and `frontend/src/components/capabilities/CapabilitiesView.tsx` (navigation item `Capabilities`, shortcut `G C`).
+  - Supports search (`q`), `status` and `category` filtering, pagination, schema/metadata inspection, and `ADMIN`-gated registration & deprecation modals (backend `ADMIN` RBAC remains authoritative).
+- **Workflow Designer Integration (`WorkflowDesigner` & `NodeInspector`):**
+  - `WorkflowDesigner` loads the capability catalog asynchronously when authenticated and degrades gracefully when offline or unauthenticated.
+  - `NodeInspector` provides an optional **Capability Registry Binding** selector that binds `config.capabilityKey` / `config.capabilityVersion` and aligns `taskType` with `executionType`.
+  - `validateDesignerDraft(draft, { capabilities })` flags unknown capabilities (`UNKNOWN_CAPABILITY` warning), deprecated capabilities (`DEPRECATED_CAPABILITY` warning), and `executionType` mismatches (`INCOMPATIBLE_CAPABILITY_TYPE` error), while preserving full backward compatibility when the catalog is unavailable.
+- **Backend `DagValidator` Boundary:**
+  - `DagValidator` in `orchestrator-service` remains deterministic and free of synchronous database/network lookups. Registry-backed capability validation is performed in the frontend Designer against the live `/api/v1/capabilities` API without introducing blocking DB queries into `DagValidator`.
+

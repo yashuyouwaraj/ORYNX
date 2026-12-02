@@ -12,6 +12,7 @@ import {
   Building2,
   CalendarClock,
   ChevronRight,
+  Cpu,
   GitBranch,
   Keyboard,
   Layers,
@@ -190,6 +191,12 @@ export default function AppShell({
           router.push("/organization");
           return;
         }
+        if (keyLower === "c") {
+          e.preventDefault();
+          clearChord();
+          router.push("/capabilities");
+          return;
+        }
         if (keyLower === "p") {
           e.preventDefault();
           clearChord();
@@ -272,6 +279,9 @@ export default function AppShell({
     }
     if (id === "integrations") {
       return <Plug className={cls} aria-hidden="true" />;
+    }
+    if (id === "capabilities") {
+      return <Cpu className={cls} aria-hidden="true" />;
     }
     if (id === "analytics") {
       return <BarChart3 className={cls} aria-hidden="true" />;

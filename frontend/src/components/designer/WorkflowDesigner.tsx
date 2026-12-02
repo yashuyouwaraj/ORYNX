@@ -64,11 +64,13 @@ import type { DesignerTaskType } from "@/lib/designer/types";
 import { validateDesignerDraft } from "@/lib/designer/validation";
 import {
   createWorkflow,
+  getCapabilitiesPage,
   getWorkflowById,
   getWorkflowVersion,
   getWorkflowVersions,
   updateWorkflow,
 } from "@/services/api";
+import type { Capability } from "@/types/capability";
 import type { WorkflowVersionSummary } from "@/types/workflow";
 
 const nodeTypes: NodeTypes = {
@@ -125,6 +127,8 @@ function WorkflowDesignerInner() {
   const [conflictDetected, setConflictDetected] = useState(false);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [versions, setVersions] = useState<WorkflowVersionSummary[]>([]);
+  const [capabilities, setCapabilities] = useState<Capability[]>([]);
+  const [capabilitiesLoaded, setCapabilitiesLoaded] = useState(false);
   const [loadingWorkflow, setLoadingWorkflow] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -185,7 +189,32 @@ function WorkflowDesignerInner() {
     return () => window.clearTimeout(timer);
   }, [queryWorkflowId, queryVersion, loadExistingWorkflow]);
 
-  const validation = useMemo(() => validateDesignerDraft(draft), [draft]);
+  useEffect(() => {
+    const token = readToken();
+    if (!token) return;
+    let active = true;
+    getCapabilitiesPage({ page: 0, size: 100 }, token)
+      .then((res) => {
+        if (!active) return;
+        setCapabilities(res.content);
+        setCapabilitiesLoaded(true);
+      })
+      .catch(() => {
+        // Degrade gracefully when Capability Registry is unreachable
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const validation = useMemo(
+    () =>
+      validateDesignerDraft(
+        draft,
+        capabilitiesLoaded ? { capabilities } : undefined,
+      ),
+    [draft, capabilities, capabilitiesLoaded],
+  );
 
   const flowNodes = useMemo<TaskFlowNode[]>(() => {
     const incomingSet = new Set(draft.edges.map((e) => e.target));
@@ -447,6 +476,7 @@ function WorkflowDesignerInner() {
     selectedNode,
     selectedEdge,
     validation,
+    capabilities,
     onUpdateMeta: setDraftMeta,
     onUpdateNode: updateNode,
     onDeleteNode: removeNode,

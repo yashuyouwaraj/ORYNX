@@ -57,6 +57,13 @@ export const PRIMARY_NAV_ITEMS: NavItem[] = [
     description: "HTTP_CALL capabilities, outbound webhooks, and connector roadmap",
   },
   {
+    id: "capabilities",
+    label: "Capabilities",
+    href: "/capabilities",
+    shortcut: "G C",
+    description: "Registered platform capabilities, schemas, and versions",
+  },
+  {
     id: "observability",
     label: "Observability",
     href: "/observability",
@@ -100,6 +107,12 @@ export function resolveRouteContext(pathname: string): {
     return {
       title: "Integrations",
       section: "Connectivity",
+    };
+  }
+  if (pathname === "/capabilities" || pathname.startsWith("/capabilities/")) {
+    return {
+      title: "Capability Registry",
+      section: "Registry",
     };
   }
   if (pathname === "/templates" || pathname.startsWith("/templates/")) {
