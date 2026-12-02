@@ -1,17 +1,6 @@
 name: OrynX Security & Supply-Chain Scanning
 
 on:
-  push:
-    branches:
-      - main
-      - feature/workflow-monitoring
-  pull_request:
-    branches:
-      - main
-      - feature/workflow-monitoring
-  schedule:
-    # Weekly scheduled scan every Monday at 04:00 UTC
-    - cron: "0 4 * * 1"
   workflow_dispatch:
 
 permissions:

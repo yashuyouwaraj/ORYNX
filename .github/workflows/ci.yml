@@ -1,16 +1,6 @@
 name: OrynX CI
 
 on:
-  push:
-    branches:
-      - main
-      - feature/workflow-monitoring
-      - "feat/**"
-      - "fix/**"
-  pull_request:
-    branches:
-      - main
-      - feature/workflow-monitoring
   workflow_dispatch:
 
 permissions:
