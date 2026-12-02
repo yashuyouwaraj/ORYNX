@@ -15,6 +15,8 @@ import com.orynx.orchestrator.workflow.event.WorkflowExecutionEvent;
 import com.orynx.orchestrator.workflow.task.TaskStatus;
 import com.orynx.orchestrator.workflow.task.WorkflowTask;
 import com.orynx.orchestrator.workflow.task.WorkflowTaskRepository;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.kafka.annotation.KafkaListener;
@@ -47,6 +49,9 @@ public class ExecutionEventConsumer {
 
     @Autowired(required = false)
     private com.orynx.orchestrator.hitl.HumanWaitService humanWaitService;
+
+    @PersistenceContext
+    private EntityManager entityManager;
 
     public void setHumanWaitService(com.orynx.orchestrator.hitl.HumanWaitService humanWaitService) {
         this.humanWaitService = humanWaitService;
@@ -116,6 +121,9 @@ public class ExecutionEventConsumer {
         Optional<WorkflowExecution> executionOptional = resolveExecution(event.getWorkflowId(), event.getExecutionId());
         if (executionOptional.isPresent()) {
             WorkflowExecution execution = executionOptional.get();
+            if (entityManager != null) {
+                entityManager.detach(execution);
+            }
             if (execution.getStatus() == WorkflowStatus.CANCELLED
                     || execution.getStatus() == WorkflowStatus.PAUSED
                     || execution.getStatus() == WorkflowStatus.COMPLETED
@@ -128,8 +136,9 @@ public class ExecutionEventConsumer {
             if (isStaleGeneration(execution, event.getGeneration(), event.getWorkflowId(), "task-started")) {
                 return;
             }
-            if (!Objects.equals(beforeGen, execution.getExecutionGeneration())) {
-                workflowExecutionRepository.save(execution);
+            if (!Objects.equals(beforeGen, execution.getExecutionGeneration()) && execution.getId() != null) {
+                workflowExecutionRepository.advanceExecutionGenerationIfHigher(
+                        execution.getId(), execution.getExecutionGeneration());
             }
             int execTaskResult = updateExecutionTaskStarted(execution.getId(), event.getTaskKey(), event.getExecutionOrder());
             if (execTaskResult == 0) {
@@ -254,8 +263,12 @@ public class ExecutionEventConsumer {
 
         Optional<WorkflowExecution> executionOptional = resolveExecution(event.getWorkflowId(), event.getExecutionId());
 
-        boolean executionModified = false;
         WorkflowExecution execution = executionOptional.orElse(null);
+        if (execution != null && entityManager != null) {
+            // Detach so Hibernate dirty-checking never flushes a full-row UPDATE with stale
+            // execution.status over a concurrent PAUSED/COMPLETED commit on another Kafka topic.
+            entityManager.detach(execution);
+        }
         WorkflowTask task = taskOptional.get();
 
         WorkflowStatus effectiveStatus = execution != null ? execution.getStatus() : wfStatus;
@@ -284,8 +297,9 @@ public class ExecutionEventConsumer {
             if (isStaleGeneration(execution, event.getGeneration(), event.getWorkflowId(), "task-completed")) {
                 return;
             }
-            if (!Objects.equals(beforeGen, execution.getExecutionGeneration())) {
-                executionModified = true;
+            if (!Objects.equals(beforeGen, execution.getExecutionGeneration()) && execution.getId() != null) {
+                workflowExecutionRepository.advanceExecutionGenerationIfHigher(
+                        execution.getId(), execution.getExecutionGeneration());
             }
         }
 
@@ -398,7 +412,10 @@ public class ExecutionEventConsumer {
                             && (execution.getLastCompletedExecutionOrder() == null
                             || candidateWatermark > execution.getLastCompletedExecutionOrder())) {
                         execution.setLastCompletedExecutionOrder(candidateWatermark);
-                        executionModified = true;
+                        if (execution.getId() != null) {
+                            workflowExecutionRepository.advanceLastCompletedExecutionOrder(
+                                    execution.getId(), candidateWatermark);
+                        }
                         log.info(
                                 "Workflow {} last completed execution order watermark updated to {}",
                                 event.getWorkflowId(),
@@ -409,11 +426,6 @@ public class ExecutionEventConsumer {
             } else {
                 log.warn("Execution record not found for workflow {}", event.getWorkflowId());
             }
-        }
-
-        if (executionModified && execution != null
-                && execution.getStatus() != WorkflowStatus.CANCELLED) {
-            workflowExecutionRepository.save(execution);
         }
         }
     }
@@ -454,10 +466,21 @@ public class ExecutionEventConsumer {
 
         Optional<WorkflowExecution> executionOptional = resolveExecution(event.getWorkflowId(), event.getExecutionId());
         WorkflowExecution execution = executionOptional.orElse(null);
+        if (execution != null && entityManager != null) {
+            // Detach so Hibernate dirty-checking never flushes a stale lastCompletedExecutionOrder
+            // over a concurrent task-completed watermark advancement.
+            entityManager.detach(execution);
+        }
 
-        if (executionOptional.isPresent()
-                && isStaleGeneration(executionOptional.get(), event.getGeneration(), workflow.getId(), "workflow-completed")) {
-            return;
+        if (execution != null) {
+            Long beforeGen = execution.getExecutionGeneration();
+            if (isStaleGeneration(execution, event.getGeneration(), workflow.getId(), "workflow-completed")) {
+                return;
+            }
+            if (!Objects.equals(beforeGen, execution.getExecutionGeneration()) && execution.getId() != null) {
+                workflowExecutionRepository.advanceExecutionGenerationIfHigher(
+                        execution.getId(), execution.getExecutionGeneration());
+            }
         }
 
         WorkflowStatus targetStatus = event.isSuccess()
@@ -491,7 +514,14 @@ public class ExecutionEventConsumer {
             if (execution.getStartedAt() != null) {
                 execution.setDurationMs(completedAt - execution.getStartedAt());
             }
-            workflowExecutionRepository.save(execution);
+            if (execution.getId() != null) {
+                workflowExecutionRepository.completeExecution(
+                        execution.getId(),
+                        targetStatus.name(),
+                        completedAt,
+                        execution.getDurationMs()
+                );
+            }
         }
 
         long remainingRunning = workflowExecutionRepository.countByWorkflowIdAndStatusIn(
