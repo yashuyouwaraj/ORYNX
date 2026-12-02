@@ -168,10 +168,14 @@ public class HumanWaitService {
     }
 
     /**
-     * Step 61: Idempotently creates a durable PENDING human wait requested by a declarative
-     * HUMAN_WAIT DAG node via WorkflowExecutionPausedEvent. Runs in REQUIRES_NEW so any
-     * concurrent duplicate-delivery constraint race cannot poison the Kafka consumer transaction.
+     * Step 61/63: Atomically and idempotently creates a durable PENDING human wait requested by
+     * a declarative HUMAN_WAIT DAG node via WorkflowExecutionPausedEvent.
+     * Participates in the caller's transaction (PROPAGATION_REQUIRED) using PostgreSQL
+     * ON CONFLICT DO NOTHING so the PENDING wait becomes visible atomically with
+     * WorkflowExecution.status = PAUSED (preventing premature-visibility races where a client
+     * approves a wait before PAUSED commits) while never aborting the transaction on duplicate delivery.
      */
+    @Transactional
     public Optional<HumanWaitResponse> createWaitFromDagNode(
             Long userId,
             Long workflowId,
@@ -223,59 +227,41 @@ public class HumanWaitService {
             }
         }
 
-        final String finalPrompt = prompt;
-        final String finalExpectedSignal = expectedSignal;
-        final Long finalExpiresAt = expiresAt;
-
-        try {
-            HumanWait saved = requiresNewTx.execute(tx -> {
-                if (taskKey != null) {
-                    if (workflowExecutionTaskRepository != null) {
-                        Optional<WorkflowExecutionTask> taskOpt =
-                                workflowExecutionTaskRepository.findByExecutionIdAndTaskKey(executionId, taskKey);
-                        if (taskOpt.isPresent() && (taskOpt.get().getStatus() == TaskStatus.COMPLETED
-                                || taskOpt.get().getStatus() == TaskStatus.CANCELLED)) {
-                            log.info("Skipping DAG human wait creation for already-settled task: executionId={}, taskKey={}, taskStatus={}",
-                                    executionId, taskKey, taskOpt.get().getStatus());
-                            return null;
-                        }
-                    }
-                    Optional<HumanWait> existing = humanWaitRepository.findByExecutionIdAndTaskKeyAndStatus(
-                            executionId, taskKey, HumanWaitStatus.PENDING);
-                    if (existing.isPresent()) {
-                        return existing.get();
-                    }
-                }
-                HumanWait entity = HumanWait.builder()
-                        .userId(userId)
-                        .workflowId(workflowId)
-                        .executionId(executionId)
-                        .taskKey(taskKey)
-                        .waitType(waitType)
-                        .prompt(finalPrompt)
-                        .expectedSignalName(finalExpectedSignal)
-                        .status(HumanWaitStatus.PENDING)
-                        .expiresAt(finalExpiresAt)
-                        .resumeDispatchStatus(ResumeDispatchStatus.NOT_REQUIRED)
-                        .createdAt(now)
-                        .updatedAt(now)
-                        .build();
-                HumanWait persisted = humanWaitRepository.saveAndFlush(entity);
-                recordMetric("created", waitType.name().toLowerCase(Locale.ROOT));
-                log.info("Created DAG-native durable human wait: waitId={}, executionId={}, workflowId={}, taskKey={}, waitType={}",
-                        persisted.getId(), executionId, workflowId, taskKey, waitType);
-                return persisted;
-            });
-            return Optional.ofNullable(saved).map(HumanWaitResponse::fromEntity);
-        } catch (DataIntegrityViolationException ex) {
-            // Concurrent duplicate delivery raced on uk_human_waits_active_exec_task -> idempotent no-op
-            log.info("Duplicate DAG human wait creation ignored idempotently: executionId={}, taskKey={}", executionId, taskKey);
-            if (taskKey != null) {
-                return humanWaitRepository.findByExecutionIdAndTaskKeyAndStatus(executionId, taskKey, HumanWaitStatus.PENDING)
-                        .map(HumanWaitResponse::fromEntity);
+        if (taskKey != null && workflowExecutionTaskRepository != null) {
+            Optional<WorkflowExecutionTask> taskOpt =
+                    workflowExecutionTaskRepository.findByExecutionIdAndTaskKey(executionId, taskKey);
+            if (taskOpt.isPresent() && (taskOpt.get().getStatus() == TaskStatus.COMPLETED
+                    || taskOpt.get().getStatus() == TaskStatus.CANCELLED)) {
+                log.info("Skipping DAG human wait creation for already-settled task: executionId={}, taskKey={}, taskStatus={}",
+                        executionId, taskKey, taskOpt.get().getStatus());
+                return Optional.empty();
             }
-            return Optional.empty();
         }
+
+        int inserted = humanWaitRepository.insertPendingIfAbsent(
+                userId,
+                workflowId,
+                executionId,
+                taskKey,
+                waitType.name(),
+                prompt,
+                expectedSignal,
+                expiresAt,
+                now
+        );
+        if (inserted > 0) {
+            recordMetric("created", waitType.name().toLowerCase(Locale.ROOT));
+            log.info("Created DAG-native durable human wait: executionId={}, workflowId={}, taskKey={}, waitType={}",
+                    executionId, workflowId, taskKey, waitType);
+        } else {
+            log.info("Duplicate DAG human wait creation ignored idempotently: executionId={}, taskKey={}",
+                    executionId, taskKey);
+        }
+        if (taskKey != null) {
+            return humanWaitRepository.findByExecutionIdAndTaskKeyAndStatus(executionId, taskKey, HumanWaitStatus.PENDING)
+                    .map(HumanWaitResponse::fromEntity);
+        }
+        return Optional.empty();
     }
 
     @Transactional(readOnly = true)

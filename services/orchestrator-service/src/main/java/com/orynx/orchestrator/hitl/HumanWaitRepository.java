@@ -4,6 +4,7 @@ import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -23,6 +24,32 @@ public interface HumanWaitRepository extends JpaRepository<HumanWait, Long>, Jpa
     List<HumanWait> findByExecutionIdAndStatus(Long executionId, HumanWaitStatus status);
 
     Optional<HumanWait> findByExecutionIdAndTaskKeyAndStatus(Long executionId, String taskKey, HumanWaitStatus status);
+
+    @Modifying
+    @Query(value = """
+            INSERT INTO human_waits (
+                user_id, workflow_id, execution_id, task_key, wait_type, prompt,
+                expected_signal_name, status, expires_at, resume_dispatch_status,
+                version, created_at, updated_at
+            ) VALUES (
+                :userId, :workflowId, :executionId, :taskKey, :waitType, :prompt,
+                :expectedSignalName, 'PENDING', :expiresAt, 'NOT_REQUIRED',
+                0, :nowMs, :nowMs
+            )
+            ON CONFLICT (execution_id, COALESCE(task_key, '')) WHERE status = 'PENDING'
+            DO NOTHING
+            """, nativeQuery = true)
+    int insertPendingIfAbsent(
+            @Param("userId") Long userId,
+            @Param("workflowId") Long workflowId,
+            @Param("executionId") Long executionId,
+            @Param("taskKey") String taskKey,
+            @Param("waitType") String waitType,
+            @Param("prompt") String prompt,
+            @Param("expectedSignalName") String expectedSignalName,
+            @Param("expiresAt") Long expiresAt,
+            @Param("nowMs") long nowMs
+    );
 
     @Query(value = """
             SELECT * FROM human_waits
