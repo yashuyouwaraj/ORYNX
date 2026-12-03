@@ -9,10 +9,12 @@ import { usePathname, useRouter } from "next/navigation";
 import {
   Activity,
   BarChart3,
+  Bot,
   Building2,
   CalendarClock,
   ChevronRight,
   Cpu,
+  Database,
   GitBranch,
   Keyboard,
   Layers,
@@ -235,6 +237,18 @@ export default function AppShell({
           router.push("/webhooks");
           return;
         }
+        if (keyLower === "e") {
+          e.preventDefault();
+          clearChord();
+          router.push("/agents");
+          return;
+        }
+        if (keyLower === "m") {
+          e.preventDefault();
+          clearChord();
+          router.push("/memory");
+          return;
+        }
         clearChord();
       }
 
@@ -296,6 +310,12 @@ export default function AppShell({
     }
     if (id === "capabilities") {
       return <Cpu className={cls} aria-hidden="true" />;
+    }
+    if (id === "agents") {
+      return <Bot className={cls} aria-hidden="true" />;
+    }
+    if (id === "memory") {
+      return <Database className={cls} aria-hidden="true" />;
     }
     if (id === "approvals") {
       return <UserCheck className={cls} aria-hidden="true" />;

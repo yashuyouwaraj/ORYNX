@@ -37,6 +37,18 @@ import type {
   WebhookTrigger,
 } from "@/types/webhook";
 import type {
+  Agent,
+  AgentListQuery,
+  CreateAgentPayload,
+  UpdateAgentPayload,
+} from "@/types/agent";
+import type {
+  MemoryEntry,
+  MemoryListQuery,
+  MemoryScope,
+  UpsertMemoryPayload,
+} from "@/types/memory";
+import type {
   ApiEnvelope,
   AuthRoleAudit,
   CreateSecretInput,
@@ -1174,4 +1186,169 @@ export const getWebhookDeliveriesPage = async (
     | WebhookDelivery[]
     | PageEnvelope<WebhookDelivery>;
   return unwrapPageEnvelope(data, page, size);
+};
+
+// ---------------------------------------------------------------------------
+// Step 65 / Step 68: Agent Registry (/api/v1/agents)
+// ---------------------------------------------------------------------------
+
+export const getAgentsPage = async (
+  query: AgentListQuery = {},
+  token?: string,
+): Promise<PageEnvelope<Agent>> => {
+  const page = query.page ?? 0;
+  const size = query.size ?? DEFAULT_PAGE_SIZE;
+  const params = new URLSearchParams({
+    page: String(page),
+    size: String(size),
+  });
+  if (query.status) {
+    params.set("status", query.status);
+  }
+  const response = await fetchWithCorrelation(
+    `${API_BASE_URL}/api/v1/agents?${params.toString()}`,
+    token,
+    "Failed to fetch agents",
+  );
+  const data = (await response.json()) as Agent[] | PageEnvelope<Agent>;
+  return unwrapPageEnvelope(data, page, size);
+};
+
+export const getAgentById = async (
+  agentId: number,
+  token?: string,
+): Promise<Agent> => {
+  const response = await fetchWithCorrelation(
+    `${API_BASE_URL}/api/v1/agents/${agentId}`,
+    token,
+    "Failed to fetch agent",
+  );
+  return response.json();
+};
+
+export const createAgent = async (
+  payload: CreateAgentPayload,
+  token?: string,
+): Promise<Agent> => {
+  return mutateWithCorrelation<Agent>(
+    `${API_BASE_URL}/api/v1/agents`,
+    "POST",
+    token,
+    payload,
+    "Failed to register agent",
+  );
+};
+
+export const updateAgent = async (
+  agentId: number,
+  payload: UpdateAgentPayload,
+  token?: string,
+): Promise<Agent> => {
+  return mutateWithCorrelation<Agent>(
+    `${API_BASE_URL}/api/v1/agents/${agentId}`,
+    "PATCH",
+    token,
+    payload,
+    "Failed to update agent",
+  );
+};
+
+export const deleteAgent = async (
+  agentId: number,
+  token?: string,
+): Promise<void> => {
+  return mutateWithCorrelation<void>(
+    `${API_BASE_URL}/api/v1/agents/${agentId}`,
+    "DELETE",
+    token,
+    undefined,
+    "Failed to delete agent",
+  );
+};
+
+// ---------------------------------------------------------------------------
+// Step 66 / Step 68: Shared Organizational Memory (/api/v1/memory)
+// ---------------------------------------------------------------------------
+
+export const getMemoryEntriesPage = async (
+  query: MemoryListQuery = {},
+  token?: string,
+): Promise<PageEnvelope<MemoryEntry>> => {
+  const page = query.page ?? 0;
+  const size = query.size ?? DEFAULT_PAGE_SIZE;
+  const params = new URLSearchParams({
+    page: String(page),
+    size: String(size),
+  });
+  if (query.scope) {
+    params.set("scope", query.scope);
+  }
+  if (query.scopeKey && query.scopeKey.trim() !== "") {
+    params.set("scopeKey", query.scopeKey.trim());
+  }
+  if (query.tag && query.tag.trim() !== "") {
+    params.set("tag", query.tag.trim());
+  }
+  if (query.sourceAgentKey && query.sourceAgentKey.trim() !== "") {
+    params.set("sourceAgentKey", query.sourceAgentKey.trim());
+  }
+  if (query.keyPrefix && query.keyPrefix.trim() !== "") {
+    params.set("keyPrefix", query.keyPrefix.trim());
+  }
+  const response = await fetchWithCorrelation(
+    `${API_BASE_URL}/api/v1/memory?${params.toString()}`,
+    token,
+    "Failed to fetch organizational memory entries",
+  );
+  const data = (await response.json()) as
+    | MemoryEntry[]
+    | PageEnvelope<MemoryEntry>;
+  return unwrapPageEnvelope(data, page, size);
+};
+
+export const lookupMemoryEntry = async (
+  scope: MemoryScope,
+  memoryKey: string,
+  scopeKey?: string,
+  token?: string,
+): Promise<MemoryEntry> => {
+  const params = new URLSearchParams({
+    scope,
+    memoryKey: memoryKey.trim(),
+  });
+  if (scopeKey && scopeKey.trim() !== "") {
+    params.set("scopeKey", scopeKey.trim());
+  }
+  const response = await fetchWithCorrelation(
+    `${API_BASE_URL}/api/v1/memory/lookup?${params.toString()}`,
+    token,
+    "Failed to lookup memory entry",
+  );
+  return response.json();
+};
+
+export const upsertMemoryEntry = async (
+  payload: UpsertMemoryPayload,
+  token?: string,
+): Promise<MemoryEntry> => {
+  return mutateWithCorrelation<MemoryEntry>(
+    `${API_BASE_URL}/api/v1/memory`,
+    "PUT",
+    token,
+    payload,
+    "Failed to upsert memory entry",
+  );
+};
+
+export const deleteMemoryEntry = async (
+  entryId: number,
+  token?: string,
+): Promise<void> => {
+  return mutateWithCorrelation<void>(
+    `${API_BASE_URL}/api/v1/memory/${entryId}`,
+    "DELETE",
+    token,
+    undefined,
+    "Failed to delete memory entry",
+  );
 };
