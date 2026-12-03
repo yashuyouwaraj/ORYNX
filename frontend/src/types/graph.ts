@@ -20,6 +20,7 @@ export interface WorkflowTaskNode {
   taskKey?: string;
   name: string;
   taskType?: string;
+  agentKey?: string | null;
   status?: string;
   executionOrder?: number;
   dependsOn?: string[];
