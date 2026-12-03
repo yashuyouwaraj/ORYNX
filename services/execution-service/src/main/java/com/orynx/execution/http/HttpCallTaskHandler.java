@@ -158,14 +158,18 @@ public class HttpCallTaskHandler implements TaskHandler {
                 ? context.getExecutionInput()
                 : Map.of();
 
+        Map<String, Object> executionMemory = context.getExecutionMemory() != null
+                ? context.getExecutionMemory()
+                : Map.of();
+
         try {
             // Single-pass resolution for URL (dataflow only; secrets forbidden in URLs; control chars rejected)
-            String resolvedUrl = resolveUrl(rawUrl, allowedAncestors, upstreamOutputs, executionInput);
+            String resolvedUrl = resolveUrl(rawUrl, allowedAncestors, upstreamOutputs, executionInput, executionMemory);
             Map<String, String> headers = resolveHeaders(
-                    cfg.get("headers"), context.getUserId(), allowedAncestors, upstreamOutputs, executionInput,
+                    cfg.get("headers"), context.getUserId(), allowedAncestors, upstreamOutputs, executionInput, executionMemory,
                     resolvedSecrets, secretBearingHeaders);
             String body = resolveBody(
-                    cfg.get("body"), context.getUserId(), allowedAncestors, upstreamOutputs, executionInput,
+                    cfg.get("body"), context.getUserId(), allowedAncestors, upstreamOutputs, executionInput, executionMemory,
                     resolvedSecrets, bodyContainsSecret);
 
             // Deterministic Idempotency-Key for at-least-once safety unless caller provided one
@@ -836,10 +840,11 @@ public class HttpCallTaskHandler implements TaskHandler {
             String rawUrl,
             Set<String> allowedAncestors,
             Map<String, Map<String, Object>> upstreamOutputs,
-            Map<String, Object> executionInput
+            Map<String, Object> executionInput,
+            Map<String, Object> executionMemory
     ) {
         // Secrets are strictly forbidden in URLs; only dataflow placeholders are resolved
-        String resolved = DagDataflowResolver.resolveTemplateString(rawUrl, allowedAncestors, upstreamOutputs, executionInput, null);
+        String resolved = DagDataflowResolver.resolveTemplateString(rawUrl, allowedAncestors, upstreamOutputs, executionInput, executionMemory, null);
         if (resolved == null || resolved.isBlank()) {
             throw new IllegalArgumentException("HTTP_CALL resolved URL must not be blank");
         }
@@ -855,6 +860,7 @@ public class HttpCallTaskHandler implements TaskHandler {
             Set<String> allowedAncestors,
             Map<String, Map<String, Object>> upstreamOutputs,
             Map<String, Object> executionInput,
+            Map<String, Object> executionMemory,
             List<String> resolvedSecrets,
             Set<String> secretBearingHeaders
     ) {
@@ -868,6 +874,7 @@ public class HttpCallTaskHandler implements TaskHandler {
                         allowedAncestors,
                         upstreamOutputs,
                         executionInput,
+                        executionMemory,
                         secretKey -> {
                             secretBearingHeaders.add(key.toLowerCase(Locale.ROOT));
                             return lookupSecret(secretKey, userId, resolvedSecrets);
@@ -885,6 +892,7 @@ public class HttpCallTaskHandler implements TaskHandler {
             Set<String> allowedAncestors,
             Map<String, Map<String, Object>> upstreamOutputs,
             Map<String, Object> executionInput,
+            Map<String, Object> executionMemory,
             List<String> resolvedSecrets,
             AtomicBoolean bodyContainsSecret
     ) {
@@ -897,6 +905,7 @@ public class HttpCallTaskHandler implements TaskHandler {
                 allowedAncestors,
                 upstreamOutputs,
                 executionInput,
+                executionMemory,
                 secretKey -> {
                     bodyContainsSecret.set(true);
                     return lookupSecret(secretKey, userId, resolvedSecrets);

@@ -37,7 +37,8 @@ class GatewayRouteConfigurationTest {
                 "orchestrator-timeline",
                 "orchestrator-websocket",
                 "planning-service",
-                "orchestrator-agents"
+                "orchestrator-agents",
+                "orchestrator-memory"
         );
     }
 }

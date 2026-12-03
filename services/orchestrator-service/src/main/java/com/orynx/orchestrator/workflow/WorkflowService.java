@@ -90,6 +90,9 @@ public class WorkflowService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.orynx.orchestrator.agent.AgentService agentService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.orynx.orchestrator.memory.OrganizationalMemoryService organizationalMemoryService;
+
     @org.springframework.beans.factory.annotation.Value("${orynx.execution.default-max-concurrent-per-workflow:10}")
     private int defaultMaxConcurrentExecutions = 10;
 
@@ -1902,6 +1905,14 @@ public class WorkflowService {
     private void dispatchExecutionRequest(WorkflowExecutionRequestEvent event) {
         if (event.getGeneration() == null || event.getGeneration() <= 0L) {
             throw new IllegalStateException("WorkflowExecutionRequestEvent must carry positive generation");
+        }
+        if (organizationalMemoryService != null
+                && event.getMemory() == null
+                && event.getUserId() != null
+                && event.getWorkflowId() != null) {
+            event.setMemory(organizationalMemoryService.buildExecutionMemorySnapshot(
+                    event.getUserId(), event.getWorkflowId()
+            ));
         }
         if (outboxWriter != null && outboxWriter.isWriteEnabled()) {
             outboxWriter.enqueue(

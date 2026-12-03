@@ -63,6 +63,9 @@ public class DagValidator {
     private static final Pattern INPUT_EXPR_PATTERN = Pattern.compile(
             "^\\{\\{input((?:\\.[A-Za-z0-9_-]{1,64}|\\[(?:0|[1-9][0-9]{0,3})\\])+)\\}\\}$"
     );
+    private static final Pattern MEMORY_EXPR_PATTERN = Pattern.compile(
+            "^\\{\\{memory((?:\\.[A-Za-z0-9_-]{1,64}|\\[(?:0|[1-9][0-9]{0,3})\\])+)\\}\\}$"
+    );
     private static final Pattern PATH_TOKEN_PATTERN = Pattern.compile(
             "\\.([A-Za-z0-9_-]{1,64})|\\[(0|[1-9][0-9]{0,3})\\]"
     );
@@ -584,7 +587,9 @@ public class DagValidator {
         String urlForStaticCheck = urlStr.trim()
                 .replaceAll("\\{\\{tasks\\.[^}]+\\}\\}", "placeholder")
                 .replaceAll("\\{\\{input\\.[^}]+\\}\\}", "placeholder")
-                .replaceAll("\\{\\{input\\[[^}]+\\]\\}\\}", "placeholder");
+                .replaceAll("\\{\\{input\\[[^}]+\\]\\}\\}", "placeholder")
+                .replaceAll("\\{\\{memory\\.[^}]+\\}\\}", "placeholder")
+                .replaceAll("\\{\\{memory\\[[^}]+\\]\\}\\}", "placeholder");
         try {
             java.net.URI uri = java.net.URI.create(urlForStaticCheck);
             String scheme = uri.getScheme();
@@ -673,7 +678,7 @@ public class DagValidator {
             }
             int close = text.indexOf("}}", open + 2);
             if (close < 0) {
-                if (text.startsWith("{{tasks", open) || text.startsWith("{{input", open)) {
+                if (text.startsWith("{{tasks", open) || text.startsWith("{{input", open) || text.startsWith("{{memory", open)) {
                     throw new IllegalArgumentException("Task '" + taskKey + "' contains an unclosed dataflow expression");
                 }
                 if (text.startsWith("{{secret:", open)) {
@@ -695,7 +700,9 @@ public class DagValidator {
             if (token.startsWith("{{tasks")) {
                 validateSingleDataflowExpression(taskKey, token, allowedAncestors, exprCount);
             } else if (token.startsWith("{{input")) {
-                validateSingleInputExpression(taskKey, token, exprCount);
+                validateSingleInputOrMemoryExpression(taskKey, token, INPUT_EXPR_PATTERN, "input", exprCount);
+            } else if (token.startsWith("{{memory")) {
+                validateSingleInputOrMemoryExpression(taskKey, token, MEMORY_EXPR_PATTERN, "memory", exprCount);
             } else {
                 throw new IllegalArgumentException(
                         "Task '" + taskKey + "' contains unsupported expression syntax '" + token + "'"
@@ -759,7 +766,13 @@ public class DagValidator {
         }
     }
 
-    private void validateSingleInputExpression(String taskKey, String expr, int[] exprCount) {
+    private void validateSingleInputOrMemoryExpression(
+            String taskKey,
+            String expr,
+            Pattern exprPattern,
+            String label,
+            int[] exprCount
+    ) {
         if (++exprCount[0] > MAX_EXPRESSIONS_PER_TASK_CONFIG) {
             throw new IllegalArgumentException(
                     "Task '" + taskKey + "' exceeds maximum dataflow expression limit of " + MAX_EXPRESSIONS_PER_TASK_CONFIG
@@ -770,10 +783,10 @@ public class DagValidator {
                     "Task '" + taskKey + "' dataflow expression exceeds maximum length of " + MAX_EXPRESSION_LENGTH
             );
         }
-        java.util.regex.Matcher m = INPUT_EXPR_PATTERN.matcher(expr);
+        java.util.regex.Matcher m = exprPattern.matcher(expr);
         if (!m.matches()) {
             throw new IllegalArgumentException(
-                    "Task '" + taskKey + "' has malformed input expression '" + expr + "'"
+                    "Task '" + taskKey + "' has malformed " + label + " expression '" + expr + "'"
             );
         }
         String pathPart = m.group(1);
@@ -783,14 +796,14 @@ public class DagValidator {
             segments++;
             if (segments > MAX_PATH_SEGMENTS) {
                 throw new IllegalArgumentException(
-                        "Task '" + taskKey + "' input path exceeds maximum depth of " + MAX_PATH_SEGMENTS
+                        "Task '" + taskKey + "' " + label + " path exceeds maximum depth of " + MAX_PATH_SEGMENTS
                 );
             }
             if (pm.group(2) != null) {
                 int arrIdx = Integer.parseInt(pm.group(2));
                 if (arrIdx < 0 || arrIdx > MAX_ARRAY_INDEX) {
                     throw new IllegalArgumentException(
-                            "Task '" + taskKey + "' input array index out of bounds: " + arrIdx
+                            "Task '" + taskKey + "' " + label + " array index out of bounds: " + arrIdx
                     );
                 }
             }

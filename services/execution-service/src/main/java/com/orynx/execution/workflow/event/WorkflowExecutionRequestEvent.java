@@ -56,4 +56,6 @@ public class WorkflowExecutionRequestEvent {
 
     private java.util.Map<String, Object> input;
 
+    private java.util.Map<String, Object> memory;
+
 }

@@ -59,4 +59,9 @@ public class WorkflowExecutionRequestEvent {
      */
     private java.util.Map<String, Object> input;
 
+    /**
+     * Optional bounded read-only organizational/workflow memory snapshot for {{memory.<path>}} resolution.
+     */
+    private java.util.Map<String, Object> memory;
+
 }

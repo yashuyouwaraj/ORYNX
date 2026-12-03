@@ -38,6 +38,9 @@ public class TaskHandlerContext {
     private final Map<String, Object> executionInput = Collections.emptyMap();
 
     @Builder.Default
+    private final Map<String, Object> executionMemory = Collections.emptyMap();
+
+    @Builder.Default
     private final Set<String> ancestorKeys = Collections.emptySet();
 
     @Builder.Default
