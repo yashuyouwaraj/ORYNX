@@ -130,6 +130,11 @@ export default function WorkflowDetailView({
   const [executionTasks, setExecutionTasks] = useState<WorkflowTaskNode[] | null>(
     null,
   );
+  const [executionTasksLoading, setExecutionTasksLoading] =
+    useState<boolean>(false);
+  const [executionTasksError, setExecutionTasksError] = useState<string | null>(
+    null,
+  );
   const [runModalOpen, setRunModalOpen] = useState(false);
   const [runVersionInput, setRunVersionInput] = useState<string>("");
   const [runJsonInput, setRunJsonInput] = useState<string>("{}");
@@ -502,6 +507,53 @@ export default function WorkflowDetailView({
     [workflowId],
   );
 
+  const handleSelectExecution = useCallback(
+    (execId: number | null) => {
+      if (workflowId === null) return;
+      const reqGen = ++execTasksReqGenRef.current;
+      setSelectedTaskId(null);
+      setSelectedExecutionId(execId);
+      setExecutionTasksError(null);
+      if (execId === null) {
+        setExecutionTasks(null);
+        setExecutionTasksLoading(false);
+        void loadPinnedVersionTasks(null);
+        return;
+      }
+      setExecutionTasksLoading(true);
+      const token = getStoredToken();
+      void getWorkflowExecutionTasks(workflowId, execId, token)
+        .then((execTaskList) => {
+          if (reqGen !== execTasksReqGenRef.current) return;
+          setExecutionTasks(execTaskList);
+        })
+        .catch((err) => {
+          if (reqGen !== execTasksReqGenRef.current) return;
+          setExecutionTasks(null);
+          setExecutionTasksError(
+            err instanceof Error
+              ? err.message
+              : `Failed to load tasks for execution #${execId}`,
+          );
+        })
+        .finally(() => {
+          if (reqGen === execTasksReqGenRef.current) {
+            setExecutionTasksLoading(false);
+          }
+        });
+      const matched = executions.find((e) => e.id === execId);
+      if (
+        matched?.versionNumber &&
+        matched.versionNumber !== workflow?.currentVersion
+      ) {
+        void loadPinnedVersionTasks(matched.versionNumber);
+      } else {
+        void loadPinnedVersionTasks(null);
+      }
+    },
+    [workflowId, executions, workflow?.currentVersion, loadPinnedVersionTasks],
+  );
+
   if (workflowId === null) {
     return (
       <AppShell>
@@ -836,7 +888,7 @@ export default function WorkflowDetailView({
               >
                 <Tab
                   value="graph"
-                  label={`Execution Graph (${displayedTasks.length})`}
+                  label={`Orchestration Graph (${displayedTasks.length})`}
                 />
                 <Tab
                   value="executions"
@@ -878,28 +930,40 @@ export default function WorkflowDetailView({
                         </Button>
                       </div>
                     )}
-                    {tasksError ? (
-                      <ErrorState
-                        compact
-                        title="Unable to load workflow tasks"
-                        message={tasksError}
-                        onRetry={() => void loadAll()}
-                      />
-                    ) : workflowLoading && displayedTasks.length === 0 ? (
-                      <LoadingSkeleton rows={5} height={70} />
-                    ) : (
-                      <ExecutionGraphView
-                        tasks={displayedTasks}
-                        selectedTaskId={selectedTaskId}
-                        onSelectTask={(id) => {
-                          setSelectedTaskId(id);
-                          if (id !== null && window.innerWidth < 1024) {
-                            setInspectorDrawerOpen(true);
-                          }
-                        }}
-                        workflowStatus={effectiveWorkflowStatus}
-                      />
-                    )}
+                    <ExecutionGraphView
+                      tasks={displayedTasks}
+                      selectedTaskId={selectedTaskId}
+                      onSelectTask={(id) => {
+                        setSelectedTaskId(id);
+                        if (id !== null && window.innerWidth < 1024) {
+                          setInspectorDrawerOpen(true);
+                        }
+                      }}
+                      workflowStatus={effectiveWorkflowStatus}
+                      executions={executions}
+                      selectedExecutionId={selectedExecutionId}
+                      onSelectExecution={handleSelectExecution}
+                      inspectedVersionNumber={inspectedVersionNumber}
+                      currentVersionNumber={workflow?.currentVersion ?? null}
+                      handoffMessages={
+                        inspectedVersionNumber !== null &&
+                        selectedExecutionId === null
+                          ? []
+                          : handoffMessages
+                      }
+                      loading={
+                        (workflowLoading && displayedTasks.length === 0) ||
+                        executionTasksLoading
+                      }
+                      error={executionTasksError ?? tasksError}
+                      onRetry={() => {
+                        if (selectedExecutionId !== null) {
+                          handleSelectExecution(selectedExecutionId);
+                        } else {
+                          void loadAll();
+                        }
+                      }}
+                    />
                   </>
                 )}
 
@@ -957,35 +1021,7 @@ export default function WorkflowDetailView({
                       totalPages={execTotalPages}
                       totalElements={execTotalElements}
                       selectedExecutionId={selectedExecutionId}
-                      onSelectExecution={(execId) => {
-                        const reqGen = ++execTasksReqGenRef.current;
-                        setSelectedTaskId(null);
-                        setSelectedExecutionId(execId);
-                        if (execId === null) {
-                          setExecutionTasks(null);
-                          void loadPinnedVersionTasks(null);
-                          return;
-                        }
-                        const token = getStoredToken();
-                        void getWorkflowExecutionTasks(workflowId, execId, token)
-                          .then((execTaskList) => {
-                            if (reqGen !== execTasksReqGenRef.current) return;
-                            setExecutionTasks(execTaskList);
-                          })
-                          .catch(() => {
-                            if (reqGen !== execTasksReqGenRef.current) return;
-                            setExecutionTasks(null);
-                          });
-                        const matched = executions.find((e) => e.id === execId);
-                        if (
-                          matched?.versionNumber &&
-                          matched.versionNumber !== workflow?.currentVersion
-                        ) {
-                          void loadPinnedVersionTasks(matched.versionNumber);
-                        } else {
-                          void loadPinnedVersionTasks(null);
-                        }
-                      }}
+                      onSelectExecution={handleSelectExecution}
                       onPageChange={(nextPage) => {
                         setExecPage(nextPage);
                         void loadExecutions(

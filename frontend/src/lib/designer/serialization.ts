@@ -194,6 +194,10 @@ export function versionDefinitionToTasks(
     taskKey: t.taskKey,
     name: t.name,
     taskType: t.taskType,
+    agentKey:
+      typeof t.agentKey === "string" && t.agentKey.trim() !== ""
+        ? t.agentKey.trim()
+        : null,
     status: "HISTORICAL",
     executionOrder: t.executionOrder ?? idx + 1,
     dependsOn: t.dependsOn ?? [],

@@ -168,6 +168,11 @@ export default function TaskDetailInspector({
             ID #{task.id} · {task.taskType ?? "NOOP"} ·{" "}
             {task.joinPolicy ?? "ALL_SUCCESS"}
           </p>
+          {task.agentKey && (
+            <p className="mt-1 font-mono text-[11px] text-[#4FB8A9]">
+              Assigned Agent: {task.agentKey}
+            </p>
+          )}
         </div>
 
         {task.errorMessage && (
