@@ -1,0 +1,196 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: orynx-common-config
+  namespace: orynx
+  labels:
+    app.kubernetes.io/part-of: orynx
+    app.kubernetes.io/component: config
+data:
+  SPRING_PROFILES_ACTIVE: "docker"
+  SPRING_DATASOURCE_URL: "jdbc:postgresql://postgres.orynx.svc.cluster.local:5432/orynx"
+  SPRING_FLYWAY_ENABLED: "true"
+  SPRING_FLYWAY_BASELINE_ON_MIGRATE: "true"
+  SPRING_JPA_HIBERNATE_DDL_AUTO: "validate"
+  ORYNX_SCHEMA_VERIFY_INVARIANTS: "true"
+  SPRING_KAFKA_BOOTSTRAP_SERVERS: "kafka.orynx.svc.cluster.local:9092"
+  SPRING_DATA_REDIS_HOST: "redis.orynx.svc.cluster.local"
+  SPRING_DATA_REDIS_PORT: "6379"
+  ORYNX_JWT_JWKS_URI: "http://auth-service.orynx.svc.cluster.local:8081/.well-known/jwks.json"
+  ORYNX_JWT_JWKS_ALLOWED_HOSTS: "auth-service,auth-service.orynx.svc.cluster.local,localhost,127.0.0.1"
+  ORYNX_JWT_ISSUER: "orynx-auth"
+  ORYNX_JWT_AUDIENCE: "orynx-platform"
+  ORYNX_JWT_LEGACY_HS256_ENABLED: "false"
+  ORYNX_JWT_REVOCATION_ENABLED: "true"
+  ORYNX_JWT_REVOCATION_FAIL_CLOSED: "true"
+  ORYNX_OBSERVABILITY_METRICS_ENABLED: "true"
+  ORYNX_OBSERVABILITY_METRICS_PORT: "9100"
+  ORYNX_OBSERVABILITY_METRICS_BIND_ADDRESS: "0.0.0.0"
+  OTEL_JAVAAGENT_ENABLED: "true"
+  OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-collector.monitoring.svc.cluster.local:4317"
+  OTEL_EXPORTER_OTLP_PROTOCOL: "grpc"
+  OTEL_TRACES_SAMPLER: "parentbased_traceidratio"
+  OTEL_TRACES_SAMPLER_ARG: "1.0"
+  OTEL_METRICS_EXPORTER: "none"
+  OTEL_LOGS_EXPORTER: "otlp"
+  OTEL_RESOURCE_ATTRIBUTES: "deployment.environment=kubernetes"
+  OTEL_BSP_SCHEDULE_DELAY: "2000"
+  OTEL_BSP_MAX_QUEUE_SIZE: "2048"
+  OTEL_BSP_EXPORT_TIMEOUT: "5000"
+  OTEL_BLRP_SCHEDULE_DELAY: "2000"
+  OTEL_BLRP_MAX_QUEUE_SIZE: "2048"
+  OTEL_BLRP_EXPORT_TIMEOUT: "5000"
+  OTEL_INSTRUMENTATION_SPRING_SCHEDULING_ENABLED: "false"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: auth-service-config
+  namespace: orynx
+  labels:
+    app.kubernetes.io/part-of: orynx
+    app.kubernetes.io/name: auth-service
+data:
+  OTEL_SERVICE_NAME: "auth-service"
+  JWT_EXPIRATION: "3600000"
+  ORYNX_AUTH_BOOTSTRAP_ENABLED: "false"
+  ORYNX_AUTH_ABUSE_ENABLED: "true"
+  ORYNX_AUTH_ABUSE_MAX_FAILED_ATTEMPTS: "5"
+  ORYNX_AUTH_ABUSE_BASE_LOCKOUT_SECONDS: "60"
+  ORYNX_AUTH_ABUSE_MAX_LOCKOUT_SECONDS: "900"
+  ORYNX_AUTH_PASSWORD_MIN_LENGTH: "12"
+  ORYNX_AUTH_JWT_ISSUER: "orynx-auth"
+  ORYNX_AUTH_JWT_AUDIENCE: "orynx-platform"
+  ORYNX_AUTH_JWT_REQUIRE_ISSUER_AUDIENCE: "true"
+  ORYNX_AUTH_JWT_ACTIVE_KEY_ID: "orynx-key-1"
+  ORYNX_AUTH_JWT_EPHEMERAL_DEV_KEY_ENABLED: "false"
+  ORYNX_AUTH_JWT_LEGACY_HS256_ENABLED: "false"
+  ORYNX_AUTH_REVOCATION_REDIS_ENABLED: "true"
+  ORYNX_AUTH_REVOCATION_REDIS_FAIL_CLOSED: "true"
+  OTEL_INSTRUMENTATION_LOGBACK_APPENDER_EXPERIMENTAL_CAPTURE_MDC_ATTRIBUTES: "correlationId,requestId"
+  OTEL_INSTRUMENTATION_KAFKA_EXPERIMENTAL_SPAN_ATTRIBUTES: "true"
+  OTEL_INSTRUMENTATION_HIBERNATE_ENABLED: "false"
+  OTEL_INSTRUMENTATION_SPRING_DATA_ENABLED: "false"
+  JAVA_OPTS: "-XX:+UseContainerSupport -XX:MaxRAMPercentage=60.0"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: planning-service-config
+  namespace: orynx
+  labels:
+    app.kubernetes.io/part-of: orynx
+    app.kubernetes.io/name: planning-service
+data:
+  OTEL_SERVICE_NAME: "planning-service"
+  OTEL_INSTRUMENTATION_LOGBACK_APPENDER_EXPERIMENTAL_CAPTURE_MDC_ATTRIBUTES: "correlationId,requestId"
+  JAVA_OPTS: "-XX:+UseContainerSupport -XX:MaxRAMPercentage=75.0"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: orchestrator-service-config
+  namespace: orynx
+  labels:
+    app.kubernetes.io/part-of: orynx
+    app.kubernetes.io/name: orchestrator-service
+data:
+  OTEL_SERVICE_NAME: "orchestrator-service"
+  PLANNING_SERVICE_URL: "http://planning-service.orynx.svc.cluster.local:8083"
+  ORYNX_ADMISSION_ENABLED: "true"
+  ORYNX_ADMISSION_MAX_GLOBAL: "100"
+  ORYNX_ADMISSION_MAX_PER_USER: "10"
+  ORYNX_ADMISSION_FAILURE_POLICY: "FAIL_CLOSED"
+  ORYNX_SECRETS_KEY_VERSION: "1"
+  ORYNX_OUTBOX_WRITE_ENABLED: "true"
+  ORYNX_OUTBOX_RELAY_ENABLED: "true"
+  ORYNX_OUTBOX_RELAY_BATCH_SIZE: "10"
+  ORYNX_OUTBOX_RELAY_SEND_TIMEOUT_MS: "3000"
+  ORYNX_OUTBOX_RELAY_LEASE_DURATION_SECONDS: "60"
+  ORYNX_OUTBOX_RELAY_LEASE_SAFETY_MARGIN_SECONDS: "5"
+  ORYNX_OUTBOX_RELAY_POLL_INTERVAL_MS: "1000"
+  ORYNX_OUTBOX_RELAY_MAX_BATCHES_PER_TICK: "5"
+  ORYNX_OUTBOX_RELAY_MAX_ATTEMPTS: "10"
+  WEBSOCKET_ALLOWED_ORIGINS: "https://orynx.local,http://orynx.local"
+  OTEL_INSTRUMENTATION_LOGBACK_APPENDER_EXPERIMENTAL_CAPTURE_MDC_ATTRIBUTES: "correlationId,requestId,workflowId,executionId,eventId,workerId,attemptNumber,errorCategory"
+  OTEL_INSTRUMENTATION_KAFKA_EXPERIMENTAL_SPAN_ATTRIBUTES: "true"
+  OTEL_INSTRUMENTATION_HIBERNATE_ENABLED: "false"
+  OTEL_INSTRUMENTATION_SPRING_DATA_ENABLED: "false"
+  JAVA_OPTS: "-XX:+UseContainerSupport -XX:MaxRAMPercentage=75.0"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: execution-service-config
+  namespace: orynx
+  labels:
+    app.kubernetes.io/part-of: orynx
+    app.kubernetes.io/name: execution-service
+data:
+  OTEL_SERVICE_NAME: "execution-service"
+  ORYNX_EXECUTION_WORKER_CORE_POOL_SIZE: "4"
+  ORYNX_EXECUTION_WORKER_MAX_POOL_SIZE: "8"
+  ORYNX_EXECUTION_WORKER_QUEUE_CAPACITY: "50"
+  ORYNX_EXECUTION_KAFKA_TOPICS_PROVISIONING_ENABLED: "true"
+  ORYNX_EXECUTION_KAFKA_TOPICS_FAIL_FAST: "false"
+  ORYNX_EXECUTION_KAFKA_TOPICS_EXECUTION_PARTITIONS: "6"
+  ORYNX_EXECUTION_KAFKA_TOPICS_CONTROL_PARTITIONS: "6"
+  ORYNX_EXECUTION_KAFKA_TOPICS_DLT_PARTITIONS: "3"
+  ORYNX_EXECUTION_KAFKA_TOPICS_REPLICATION_FACTOR: "1"
+  ORYNX_EXECUTION_KAFKA_CONSUMER_GROUP_ID: "execution-service"
+  ORYNX_EXECUTION_KAFKA_CONSUMER_CONCURRENCY: "2"
+  ORYNX_EXECUTION_KAFKA_CONSUMER_CONTROL_CONCURRENCY: "1"
+  ORYNX_EXECUTION_HTTP_CONNECT_TIMEOUT_MS: "5000"
+  ORYNX_EXECUTION_HTTP_READ_TIMEOUT_MS: "10000"
+  ORYNX_EXECUTION_HTTP_MAX_RESPONSE_BYTES: "32768"
+  ORYNX_EXECUTION_HTTP_MAX_REDIRECTS: "3"
+  ORYNX_EXECUTION_DAG_DEFAULT_INITIAL_BACKOFF_MS: "500"
+  ORYNX_EXECUTION_DAG_DEFAULT_MAX_BACKOFF_MS: "30000"
+  ORYNX_EXECUTION_DAG_DEFAULT_BACKOFF_MULTIPLIER: "2.0"
+  ORYNX_EXECUTION_DAG_DEFAULT_JITTER_ENABLED: "true"
+  ORYNX_EXECUTION_CONTROL_EVENTS_ALLOW_UNVERSIONED_LEGACY: "false"
+  ORYNX_EXECUTION_OUTBOX_WRITE_ENABLED: "true"
+  ORYNX_EXECUTION_OUTBOX_RELAY_ENABLED: "true"
+  ORYNX_EXECUTION_OUTBOX_RELAY_BATCH_SIZE: "10"
+  ORYNX_EXECUTION_OUTBOX_RELAY_SEND_TIMEOUT_MS: "3000"
+  ORYNX_EXECUTION_OUTBOX_RELAY_LEASE_DURATION_SECONDS: "60"
+  ORYNX_EXECUTION_OUTBOX_RELAY_LEASE_SAFETY_MARGIN_SECONDS: "5"
+  ORYNX_EXECUTION_OUTBOX_RELAY_POLL_INTERVAL_MS: "1000"
+  ORYNX_EXECUTION_OUTBOX_RELAY_MAX_BATCHES_PER_TICK: "5"
+  ORYNX_EXECUTION_OUTBOX_RELAY_MAX_ATTEMPTS: "10"
+  OTEL_INSTRUMENTATION_LOGBACK_APPENDER_EXPERIMENTAL_CAPTURE_MDC_ATTRIBUTES: "correlationId,requestId,workflowId,executionId,eventId,workerId,attemptNumber,errorCategory"
+  OTEL_INSTRUMENTATION_KAFKA_EXPERIMENTAL_SPAN_ATTRIBUTES: "true"
+  OTEL_INSTRUMENTATION_HIBERNATE_ENABLED: "false"
+  OTEL_INSTRUMENTATION_SPRING_DATA_ENABLED: "false"
+  JAVA_OPTS: "-XX:+UseContainerSupport -XX:MaxRAMPercentage=60.0"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gateway-service-config
+  namespace: orynx
+  labels:
+    app.kubernetes.io/part-of: orynx
+    app.kubernetes.io/name: gateway-service
+data:
+  OTEL_SERVICE_NAME: "gateway-service"
+  AUTH_SERVICE_URL: "http://auth-service.orynx.svc.cluster.local:8081"
+  ORCHESTRATOR_SERVICE_URL: "http://orchestrator-service.orynx.svc.cluster.local:8082"
+  PLANNING_SERVICE_URL: "http://planning-service.orynx.svc.cluster.local:8083"
+  EXECUTION_SERVICE_URL: "http://execution-service.orynx.svc.cluster.local:8084"
+  OTEL_INSTRUMENTATION_LOGBACK_APPENDER_EXPERIMENTAL_CAPTURE_MDC_ATTRIBUTES: "correlationId,requestId"
+  JAVA_OPTS: "-XX:+UseContainerSupport -XX:MaxRAMPercentage=75.0"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: frontend-config
+  namespace: orynx
+  labels:
+    app.kubernetes.io/part-of: orynx
+    app.kubernetes.io/name: frontend
+data:
+  NODE_ENV: "production"
+  NEXT_TELEMETRY_DISABLED: "1"
+  PORT: "3000"
+  HOSTNAME: "0.0.0.0"

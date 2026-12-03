@@ -1,0 +1,44 @@
+# Public edge Ingress exposing only frontend (/) and gateway-service (/api, /ws).
+# Auth routes live under /api/v1/auth/** in gateway-service.
+# Internal services (auth, orchestrator, execution, planning), datastores (postgres, redis, kafka),
+# and Prometheus metrics endpoints (:9100) are intentionally NOT exposed via Ingress.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: orynx-edge-ingress
+  namespace: orynx
+  labels:
+    app.kubernetes.io/part-of: orynx
+    app.kubernetes.io/component: ingress
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-http-version: "1.1"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-body-size: "4m"
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: orynx.local
+      http:
+        paths:
+          - path: /api
+            pathType: Prefix
+            backend:
+              service:
+                name: gateway-service
+                port:
+                  name: http
+          - path: /ws
+            pathType: Prefix
+            backend:
+              service:
+                name: gateway-service
+                port:
+                  name: http
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: frontend
+                port:
+                  name: http
