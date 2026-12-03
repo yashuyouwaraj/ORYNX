@@ -39,6 +39,7 @@ import type {
 import type {
   Agent,
   AgentListQuery,
+  AgentMessage,
   CreateAgentPayload,
   UpdateAgentPayload,
 } from "@/types/agent";
@@ -1264,6 +1265,19 @@ export const deleteAgent = async (
     undefined,
     "Failed to delete agent",
   );
+};
+
+export const getExecutionAgentMessages = async (
+  workflowId: number,
+  executionId: number,
+  token?: string,
+): Promise<AgentMessage[]> => {
+  const response = await fetchWithCorrelation(
+    `${API_BASE_URL}/api/v1/workflows/${workflowId}/executions/${executionId}/agent-messages`,
+    token,
+    "Failed to fetch agent handoff messages",
+  );
+  return response.json();
 };
 
 // ---------------------------------------------------------------------------

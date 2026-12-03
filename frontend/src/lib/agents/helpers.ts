@@ -1,4 +1,6 @@
 import type {
+  Agent,
+  AgentMessage,
   AgentStatus,
   CreateAgentPayload,
   UpdateAgentPayload,
@@ -250,4 +252,96 @@ export function validateUpdateAgentForm(
         : {}),
     },
   };
+}
+
+/**
+ * Step 69: Filters tenant agents for the workflow designer picker.
+ * Only ACTIVE agents are selectable for new assignments, while a currently
+ * assigned DISABLED agent is preserved in the list so existing drafts stay visible
+ * and can be cleanly reassigned or cleared.
+ */
+export function filterSelectableAgents(
+  agents: Agent[],
+  currentAgentKey?: string,
+): Agent[] {
+  const current = currentAgentKey?.trim() ?? "";
+  return agents.filter(
+    (a) => a.status === "ACTIVE" || (current !== "" && a.agentKey === current),
+  );
+}
+
+/**
+ * Step 69: Picks only the supported, sanitized AgentMessageResponse fields
+ * so unexpected or internal properties are never rendered in the live handoff feed.
+ */
+export function sanitizeAgentMessage(raw: AgentMessage): AgentMessage {
+  return {
+    id: typeof raw.id === "number" ? raw.id : null,
+    workflowId: raw.workflowId,
+    executionId: raw.executionId,
+    generation: raw.generation,
+    fromAgentKey: raw.fromAgentKey,
+    toAgentKey: raw.toAgentKey,
+    sourceTaskKey: raw.sourceTaskKey,
+    targetTaskKey: raw.targetTaskKey,
+    messageType: raw.messageType,
+    payloadJson: typeof raw.payloadJson === "string" ? raw.payloadJson : null,
+    correlationId:
+      typeof raw.correlationId === "string" ? raw.correlationId : null,
+    idempotencyKey: raw.idempotencyKey,
+    createdAt: raw.createdAt,
+  };
+}
+
+/**
+ * Step 69: Merges REST and live STOMP handoff messages for a single workflow
+ * (and optional executionId), deduplicating by idempotencyKey (or id) and
+ * sorting chronologically (createdAt ASC, id ASC).
+ */
+export function mergeHandoffMessages(
+  existing: AgentMessage[],
+  incoming: AgentMessage[],
+  workflowId: number,
+  executionId?: number | null,
+): AgentMessage[] {
+  const byKey = new Map<string, AgentMessage>();
+  const add = (msg: AgentMessage) => {
+    if (!msg || msg.workflowId !== workflowId) return;
+    if (
+      executionId !== undefined &&
+      executionId !== null &&
+      msg.executionId !== executionId
+    ) {
+      return;
+    }
+    const clean = sanitizeAgentMessage(msg);
+    const dedupKey =
+      clean.idempotencyKey ||
+      (clean.id !== null
+        ? `id:${clean.id}`
+        : `${clean.executionId}:${clean.generation}:${clean.sourceTaskKey}:${clean.targetTaskKey}`);
+    byKey.set(dedupKey, clean);
+  };
+
+  for (const m of existing) add(m);
+  for (const m of incoming) add(m);
+
+  return Array.from(byKey.values()).sort((a, b) => {
+    if (a.createdAt !== b.createdAt) return a.createdAt - b.createdAt;
+    return (a.id ?? 0) - (b.id ?? 0);
+  });
+}
+
+export function formatHandoffPayloadPreview(
+  payloadJson?: string | null,
+  maxLength = 1200,
+): string | null {
+  if (!payloadJson || !payloadJson.trim()) return null;
+  let text = payloadJson.trim();
+  try {
+    text = JSON.stringify(JSON.parse(text), null, 2);
+  } catch {
+    // Keep raw string if not JSON
+  }
+  return text.length > maxLength ? `${text.slice(0, maxLength)}…` : text;
 }

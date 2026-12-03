@@ -8,8 +8,10 @@ import {
 } from "@stomp/stompjs";
 import SockJS from "sockjs-client";
 
+import type { AgentMessage } from "@/types/agent";
 import type { TaskExecutionEvent } from "@/types/task-event";
 import type { WorkflowEvent } from "@/types/workflow";
+import { sanitizeAgentMessage } from "../lib/agents/helpers.ts";
 
 const WS_BASE_URL =
   process.env.NEXT_PUBLIC_WS_BASE_URL ?? "http://localhost:8080";
@@ -26,6 +28,7 @@ export type WebSocketConnectionState =
 export interface ConnectWebSocketOptions {
   token?: string;
   workflowId?: number;
+  onAgentMessage?: (message: AgentMessage) => void;
   onReconnect?: () => void;
   onConnectionStateChange?: (state: WebSocketConnectionState) => void;
   clientFactory?: (config: ConstructorParameters<typeof Client>[0]) => Client;
@@ -88,6 +91,7 @@ export const connectWebSocket = (
   const {
     token,
     workflowId,
+    onAgentMessage,
     onReconnect,
     onConnectionStateChange,
     clientFactory,
@@ -150,6 +154,30 @@ export const connectWebSocket = (
     }
   };
 
+  const handleAgentMessage = (message: IMessage) => {
+    if (!onAgentMessage) return;
+    try {
+      const raw = JSON.parse(message.body) as AgentMessage;
+      if (!raw || typeof raw.workflowId !== "number") return;
+      const body = sanitizeAgentMessage(raw);
+      const dedupId =
+        body.idempotencyKey || (body.id !== null ? `agent-msg:${body.id}` : undefined);
+      if (
+        !deduplicator.shouldProcess(
+          body.workflowId,
+          dedupId,
+          body.generation,
+          body.executionId,
+        )
+      ) {
+        return;
+      }
+      onAgentMessage(body);
+    } catch (err) {
+      console.error("Malformed agent handoff WebSocket payload:", err);
+    }
+  };
+
   onConnectionStateChange?.("connecting");
 
   const wsCorrelationId =
@@ -180,6 +208,11 @@ export const connectWebSocket = (
         client.subscribe("/user/queue/workflows", handleWorkflowMessage),
         client.subscribe("/user/queue/tasks", handleTaskMessage),
       );
+      if (onAgentMessage) {
+        subscriptions.push(
+          client.subscribe("/user/queue/agent-messages", handleAgentMessage),
+        );
+      }
 
       if (workflowId !== undefined) {
         subscriptions.push(
@@ -192,6 +225,14 @@ export const connectWebSocket = (
             handleTaskMessage,
           ),
         );
+        if (onAgentMessage) {
+          subscriptions.push(
+            client.subscribe(
+              `/topic/workflows/${workflowId}/agent-messages`,
+              handleAgentMessage,
+            ),
+          );
+        }
       }
 
       if (hasConnectedOnce) {

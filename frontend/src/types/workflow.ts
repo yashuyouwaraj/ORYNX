@@ -54,6 +54,7 @@ export interface WorkflowVersionTaskSpec {
   timeoutMs?: number | null;
   executionOrder?: number | null;
   maxRetries?: number | null;
+  agentKey?: string | null;
   retryPolicy?: {
     initialBackoffMs?: number;
     maxBackoffMs?: number;

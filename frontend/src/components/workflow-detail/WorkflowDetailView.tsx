@@ -28,6 +28,7 @@ import AppShell from "@/components/shell/AppShell";
 import WorkflowTimeline from "@/components/WorkflowTimeline";
 import ExecutionGraphView from "@/components/workflow-detail/ExecutionGraphView";
 import ExecutionHistoryPanel from "@/components/workflow-detail/ExecutionHistoryPanel";
+import LiveHandoffFeedPanel from "@/components/workflow-detail/LiveHandoffFeedPanel";
 import LogsAndErrorsPanel from "@/components/workflow-detail/LogsAndErrorsPanel";
 import OperationalControlBar from "@/components/workflow-detail/OperationalControlBar";
 import TaskDetailInspector from "@/components/workflow-detail/TaskDetailInspector";
@@ -39,6 +40,7 @@ import {
 } from "@/components/ui/StateViews";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import {
+  getExecutionAgentMessages,
   getTimelineEvents,
   getWorkflowAnalyticsById,
   getWorkflowById,
@@ -54,9 +56,14 @@ import {
   formatExecutionInputForDisplay,
   validateAndParseExecutionInput,
 } from "@/utils/executionInputHelpers";
+import { mergeHandoffMessages } from "@/lib/agents/helpers";
 import { versionDefinitionToTasks } from "@/lib/designer/serialization";
-import { connectWebSocket } from "@/services/websocket";
+import {
+  connectWebSocket,
+  type WebSocketConnectionState,
+} from "@/services/websocket";
 import { useUiStore } from "@/store/ui-store";
+import type { AgentMessage } from "@/types/agent";
 import type { WorkflowTaskNode } from "@/types/graph";
 import type { TimelineEvent } from "@/types/timeline";
 import type {
@@ -77,7 +84,13 @@ import {
   getOperationalLifecycleActions,
 } from "@/utils/operationalControlHelpers";
 
-type DetailTab = "graph" | "executions" | "versions" | "timeline" | "logs";
+type DetailTab =
+  | "graph"
+  | "executions"
+  | "versions"
+  | "timeline"
+  | "handoffs"
+  | "logs";
 
 const getStoredToken = (): string | undefined =>
   typeof window !== "undefined"
@@ -144,6 +157,11 @@ export default function WorkflowDetailView({
     useState<WorkflowLifecycleAction | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
+  const [handoffMessages, setHandoffMessages] = useState<AgentMessage[]>([]);
+  const [handoffsLoading, setHandoffsLoading] = useState<boolean>(false);
+  const [handoffsError, setHandoffsError] = useState<string | null>(null);
+  const [wsConnState, setWsConnState] =
+    useState<WebSocketConnectionState>("disconnected");
 
   const fetchGenerationRef = useRef(0);
   const isMountedRef = useRef(true);
@@ -164,6 +182,64 @@ export default function WorkflowDetailView({
   const execTasksReqGenRef = useRef(0);
   const pinnedVersionReqGenRef = useRef(0);
   const execListReqGenRef = useRef(0);
+  const handoffsReqGenRef = useRef(0);
+  const activeHandoffExecutionId =
+    selectedExecutionId ?? executions[0]?.id ?? null;
+  const activeHandoffExecutionIdRef = useRef<number | null>(null);
+  useEffect(() => {
+    activeHandoffExecutionIdRef.current = activeHandoffExecutionId;
+  }, [activeHandoffExecutionId]);
+
+  const loadHandoffs = useCallback(
+    async (wfId: number, execId: number | null, token?: string) => {
+      const reqGen = ++handoffsReqGenRef.current;
+      if (execId === null || !token) {
+        setHandoffMessages([]);
+        setHandoffsLoading(false);
+        setHandoffsError(null);
+        return;
+      }
+      setHandoffsLoading(true);
+      setHandoffsError(null);
+      try {
+        const list = await getExecutionAgentMessages(wfId, execId, token);
+        if (reqGen !== handoffsReqGenRef.current || !isMountedRef.current) return;
+        setHandoffMessages((prev) =>
+          mergeHandoffMessages(
+            prev.filter((m) => m.executionId === execId),
+            list,
+            wfId,
+            execId,
+          ),
+        );
+      } catch (err) {
+        if (reqGen !== handoffsReqGenRef.current || !isMountedRef.current) return;
+        setHandoffsError(
+          err instanceof Error
+            ? err.message
+            : "Failed to load agent handoff messages.",
+        );
+      } finally {
+        if (reqGen === handoffsReqGenRef.current && isMountedRef.current) {
+          setHandoffsLoading(false);
+        }
+      }
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (workflowId === null) return;
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (cancelled) return;
+      setHandoffMessages([]);
+      return loadHandoffs(workflowId, activeHandoffExecutionId, getStoredToken());
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [workflowId, activeHandoffExecutionId, loadHandoffs]);
 
   const loadExecutions = useCallback(
     async (id: number, page: number, token?: string) => {
@@ -328,9 +404,33 @@ export default function WorkflowDetailView({
       },
       {
         token,
+        workflowId,
+        onAgentMessage: (agentMsg) => {
+          if (agentMsg.workflowId !== workflowId) return;
+          setWsStatus("connected");
+          const targetExec = activeHandoffExecutionIdRef.current;
+          setHandoffMessages((prev) =>
+            mergeHandoffMessages(prev, [agentMsg], workflowId, targetExec),
+          );
+        },
+        onConnectionStateChange: (state) => {
+          setWsConnState(state);
+          if (state === "connected") {
+            setWsStatus("connected");
+          } else if (state === "reconnecting") {
+            setWsStatus("reconnecting");
+          } else if (state === "connecting") {
+            setWsStatus("connecting");
+          }
+        },
         onReconnect: () => {
           setWsStatus("reconnecting");
           void loadAllRef.current();
+          void loadHandoffs(
+            workflowId,
+            activeHandoffExecutionIdRef.current,
+            getStoredToken(),
+          );
         },
       },
     );
@@ -338,9 +438,10 @@ export default function WorkflowDetailView({
     return () => {
       window.clearTimeout(timer);
       setWsStatus("idle");
+      setWsConnState("disconnected");
       disconnect();
     };
-  }, [workflowId, setWsStatus]);
+  }, [workflowId, setWsStatus, loadHandoffs]);
 
   const handleLifecycleAction = async (action: WorkflowLifecycleAction) => {
     if (workflowId === null || actionInFlight || !workflow) return;
@@ -746,6 +847,10 @@ export default function WorkflowDetailView({
                   label={`Versions (${versions.length})`}
                 />
                 <Tab value="timeline" label="Event Timeline" />
+                <Tab
+                  value="handoffs"
+                  label={`Agent Handoffs (${handoffMessages.length})`}
+                />
                 <Tab value="logs" label="Errors & Diagnostics" />
               </Tabs>
 
@@ -961,6 +1066,23 @@ export default function WorkflowDetailView({
                     tasks={displayedTasks}
                     initialEvents={timelineEvents}
                     token={getStoredToken()}
+                  />
+                )}
+
+                {activeTab === "handoffs" && (
+                  <LiveHandoffFeedPanel
+                    messages={handoffMessages}
+                    loading={handoffsLoading}
+                    error={handoffsError}
+                    connectionState={wsConnState}
+                    executionId={activeHandoffExecutionId}
+                    onRefresh={() =>
+                      void loadHandoffs(
+                        workflowId,
+                        activeHandoffExecutionId,
+                        getStoredToken(),
+                      )
+                    }
                   />
                 )}
 

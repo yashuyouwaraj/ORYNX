@@ -33,3 +33,19 @@ export interface AgentListQuery {
   page?: number;
   size?: number;
 }
+
+export interface AgentMessage {
+  id: number | null;
+  workflowId: number;
+  executionId: number;
+  generation: number;
+  fromAgentKey: string;
+  toAgentKey: string;
+  sourceTaskKey: string;
+  targetTaskKey: string;
+  messageType: string;
+  payloadJson?: string | null;
+  correlationId?: string | null;
+  idempotencyKey: string;
+  createdAt: number;
+}

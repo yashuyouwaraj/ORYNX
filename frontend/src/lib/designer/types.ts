@@ -47,6 +47,7 @@ export interface DesignerNode {
   retryPolicy: RetryPolicySpec;
   config: DesignerNodeConfig;
   whenJson: string;
+  agentKey?: string;
 }
 
 export interface DesignerEdge {
@@ -93,6 +94,7 @@ export interface CreateWorkflowTaskPayload {
   timeoutMs: number;
   maxRetries: number;
   retryPolicy?: RetryPolicySpec;
+  agentKey?: string;
 }
 
 export interface CreateWorkflowPayload {
