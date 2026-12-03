@@ -1907,12 +1907,26 @@ public class WorkflowService {
             throw new IllegalStateException("WorkflowExecutionRequestEvent must carry positive generation");
         }
         if (organizationalMemoryService != null
-                && event.getMemory() == null
                 && event.getUserId() != null
-                && event.getWorkflowId() != null) {
-            event.setMemory(organizationalMemoryService.buildExecutionMemorySnapshot(
-                    event.getUserId(), event.getWorkflowId()
-            ));
+                && event.getWorkflowId() != null
+                && (event.getMemory() == null || event.getAgentMemories() == null)) {
+            java.util.List<String> assignedAgentKeys = (event.getTasks() != null && !event.getTasks().isEmpty())
+                    ? event.getTasks().stream()
+                            .map(TaskExecutionRequest::getAgentKey)
+                            .filter(k -> k != null && !k.isBlank())
+                            .distinct()
+                            .toList()
+                    : java.util.List.of();
+            com.orynx.orchestrator.memory.OrganizationalMemoryService.ExecutionMemoryBundle bundle =
+                    organizationalMemoryService.buildExecutionMemoryBundle(
+                            event.getUserId(), event.getWorkflowId(), event.getExecutionId(), assignedAgentKeys
+                    );
+            if (event.getMemory() == null) {
+                event.setMemory(bundle.memory());
+            }
+            if (event.getAgentMemories() == null) {
+                event.setAgentMemories(bundle.agentMemories());
+            }
         }
         if (outboxWriter != null && outboxWriter.isWriteEnabled()) {
             outboxWriter.enqueue(

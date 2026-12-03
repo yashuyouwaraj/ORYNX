@@ -162,6 +162,9 @@ public class DagExecutionCoordinator {
         List<TaskExecutionRequest> tasks = event.getTasks();
         Map<String, Object> executionInput = event.getInput() != null ? event.getInput() : Collections.emptyMap();
         Map<String, Object> executionMemory = event.getMemory() != null ? event.getMemory() : Collections.emptyMap();
+        Map<String, Map<String, Object>> agentMemories = event.getAgentMemories() != null
+                ? event.getAgentMemories()
+                : Collections.emptyMap();
 
         if (tasks == null || tasks.isEmpty()) {
             completeWorkflowSuccess(coordKey, workflowId, event.getExecutionId(), workflowName, effectiveGen, instanceId, startMs);
@@ -298,6 +301,7 @@ public class DagExecutionCoordinator {
                 outputsByTaskKey,
                 executionInput,
                 executionMemory,
+                agentMemories,
                 initialRemaining,
                 perWorkflowLimit,
                 maxCompletedOrder,
@@ -484,11 +488,14 @@ public class DagExecutionCoordinator {
                 return;
             }
 
+            // Step 72: Resolve per-task memory view (ORG < WORKFLOW < AGENT(node.agentKey) < EXECUTION)
+            Map<String, Object> taskMemory = resolveTaskMemory(state.executionMemory, state.agentMemories, node.agentKey);
+
             // 2. Evaluate optional `when` condition against upstream outputs and execution input
             if (node.when != null && !node.when.isEmpty()) {
                 boolean shouldExecute;
                 try {
-                    shouldExecute = DagConditionEvaluator.evaluate(node.when, node.ancestorKeys, state.outputsByTaskKey, state.executionInput, state.executionMemory);
+                    shouldExecute = DagConditionEvaluator.evaluate(node.when, node.ancestorKeys, state.outputsByTaskKey, state.executionInput, taskMemory);
                 } catch (DagConditionEvaluator.ConditionEvaluationException cex) {
                     taskSpan.setStatus(StatusCode.ERROR, cex.getMessage());
                     handleTaskFailure(state, node, 0, "Condition evaluation error: " + cex.getMessage(),
@@ -507,7 +514,7 @@ public class DagExecutionCoordinator {
             Map<String, Object> effectiveConfig = node.config;
             if (!"HTTP_CALL".equals(node.taskType)) {
                 try {
-                    effectiveConfig = DagDataflowResolver.resolveConfig(node.config, node.ancestorKeys, state.outputsByTaskKey, state.executionInput, state.executionMemory);
+                    effectiveConfig = DagDataflowResolver.resolveConfig(node.config, node.ancestorKeys, state.outputsByTaskKey, state.executionInput, taskMemory);
                 } catch (DagDataflowResolver.DataflowResolutionException dre) {
                     taskSpan.setStatus(StatusCode.ERROR, dre.getMessage());
                     handleTaskFailure(state, node, 0, "Dataflow resolution error: " + dre.getMessage(),
@@ -648,7 +655,7 @@ public class DagExecutionCoordinator {
                         .config(effectiveConfig)
                         .upstreamOutputs(upstreamOutputs)
                         .executionInput(state.executionInput)
-                        .executionMemory(state.executionMemory)
+                        .executionMemory(taskMemory)
                         .ancestorKeys(node.ancestorKeys)
                         .cancellationCheck(() -> node.terminal.get()
                                 || isCancelled(state.coordKey)
@@ -1680,6 +1687,24 @@ public class DagExecutionCoordinator {
         }
     }
 
+    static Map<String, Object> resolveTaskMemory(
+            Map<String, Object> baseMemory,
+            Map<String, Map<String, Object>> agentMemories,
+            String agentKey
+    ) {
+        Map<String, Object> safeBase = baseMemory != null ? baseMemory : Collections.emptyMap();
+        if (agentKey == null || agentKey.isBlank() || agentMemories == null || agentMemories.isEmpty()) {
+            return safeBase;
+        }
+        Map<String, Object> agentScoped = agentMemories.get(agentKey.trim());
+        if (agentScoped == null || agentScoped.isEmpty()) {
+            return safeBase;
+        }
+        Map<String, Object> merged = new LinkedHashMap<>(safeBase);
+        merged.putAll(agentScoped);
+        return Collections.unmodifiableMap(merged);
+    }
+
     private static final class DagNode {
         final String taskKey;
         final String name;
@@ -1734,6 +1759,7 @@ public class DagExecutionCoordinator {
         final Map<String, Map<String, Object>> outputsByTaskKey;
         final Map<String, Object> executionInput;
         final Map<String, Object> executionMemory;
+        final Map<String, Map<String, Object>> agentMemories;
         final AtomicInteger remainingNodes;
         final int maxPerWorkflowConcurrency;
         final AtomicInteger maxCompletedOrder;
@@ -1753,7 +1779,8 @@ public class DagExecutionCoordinator {
 
         DagRunState(Long coordKey, Long workflowId, String workflowName, Long userId, Long runExecutionId, long generation, String instanceId,
                     String canonicalExecutionId, DagGraph graph, Map<String, Map<String, Object>> outputsByTaskKey,
-                    Map<String, Object> executionInput, Map<String, Object> executionMemory, int initialRemaining, int maxPerWorkflowConcurrency, AtomicInteger maxCompletedOrder,
+                    Map<String, Object> executionInput, Map<String, Object> executionMemory,
+                    Map<String, Map<String, Object>> agentMemories, int initialRemaining, int maxPerWorkflowConcurrency, AtomicInteger maxCompletedOrder,
                     Context parentOtelContext, Map<String, String> callerMdc) {
             this.coordKey = coordKey;
             this.workflowId = workflowId;
@@ -1767,6 +1794,7 @@ public class DagExecutionCoordinator {
             this.outputsByTaskKey = outputsByTaskKey;
             this.executionInput = executionInput != null ? executionInput : Collections.emptyMap();
             this.executionMemory = executionMemory != null ? executionMemory : Collections.emptyMap();
+            this.agentMemories = agentMemories != null ? agentMemories : Collections.emptyMap();
             this.remainingNodes = new AtomicInteger(initialRemaining);
             this.maxPerWorkflowConcurrency = maxPerWorkflowConcurrency;
             this.maxCompletedOrder = maxCompletedOrder;
