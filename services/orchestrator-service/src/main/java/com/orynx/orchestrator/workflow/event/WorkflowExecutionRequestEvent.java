@@ -60,8 +60,14 @@ public class WorkflowExecutionRequestEvent {
     private java.util.Map<String, Object> input;
 
     /**
-     * Optional bounded read-only organizational/workflow memory snapshot for {{memory.<path>}} resolution.
+     * Optional bounded read-only organizational/workflow/execution memory snapshot for {{memory.<path>}} resolution.
      */
     private java.util.Map<String, Object> memory;
+
+    /**
+     * Step 72: Optional bounded per-agent memory snapshots keyed by agentKey (AGENT scope),
+     * overlaid on top of workflow/org memory only for tasks assigned to that agentKey.
+     */
+    private java.util.Map<String, java.util.Map<String, Object>> agentMemories;
 
 }

@@ -59,4 +59,49 @@ public interface OrganizationalMemoryRepository extends JpaRepository<Organizati
             @Param("workflowScopeKey") String workflowScopeKey,
             @Param("now") long now
     );
+
+    @Query("""
+            SELECT e FROM OrganizationalMemoryEntry e
+            WHERE e.userId = :userId
+              AND (e.expiresAt IS NULL OR e.expiresAt > :now)
+              AND (
+                  (e.scope = com.orynx.orchestrator.memory.MemoryScope.ORG AND e.scopeKey = 'default')
+                  OR (e.scope = com.orynx.orchestrator.memory.MemoryScope.WORKFLOW AND e.scopeKey = :workflowScopeKey)
+                  OR (e.scope = com.orynx.orchestrator.memory.MemoryScope.EXECUTION AND e.scopeKey = :executionScopeKey)
+              )
+            ORDER BY e.updatedAt DESC, e.id DESC
+            """)
+    List<OrganizationalMemoryEntry> findActiveForExecutionSnapshotWithExecution(
+            @Param("userId") Long userId,
+            @Param("workflowScopeKey") String workflowScopeKey,
+            @Param("executionScopeKey") String executionScopeKey,
+            @Param("now") long now
+    );
+
+    @Query("""
+            SELECT e FROM OrganizationalMemoryEntry e
+            WHERE e.userId = :userId
+              AND e.scope = com.orynx.orchestrator.memory.MemoryScope.AGENT
+              AND e.scopeKey IN :agentKeys
+              AND (e.expiresAt IS NULL OR e.expiresAt > :now)
+            ORDER BY e.updatedAt DESC, e.id DESC
+            """)
+    List<OrganizationalMemoryEntry> findActiveForAgents(
+            @Param("userId") Long userId,
+            @Param("agentKeys") java.util.Collection<String> agentKeys,
+            @Param("now") long now
+    );
+
+    @Query("""
+            SELECT e.memoryKey FROM OrganizationalMemoryEntry e
+            WHERE e.userId = :userId
+              AND e.scope = com.orynx.orchestrator.memory.MemoryScope.EXECUTION
+              AND e.scopeKey = :executionScopeKey
+              AND (e.expiresAt IS NULL OR e.expiresAt > :now)
+            """)
+    List<String> findActiveExecutionMemoryKeys(
+            @Param("userId") Long userId,
+            @Param("executionScopeKey") String executionScopeKey,
+            @Param("now") long now
+    );
 }

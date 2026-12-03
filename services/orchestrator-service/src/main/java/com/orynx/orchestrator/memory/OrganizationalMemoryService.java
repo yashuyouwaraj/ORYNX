@@ -1,8 +1,10 @@
 package com.orynx.orchestrator.memory;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.orynx.orchestrator.agent.Agent;
 import com.orynx.orchestrator.agent.AgentRepository;
 import com.orynx.orchestrator.agent.AgentService;
+import com.orynx.orchestrator.agent.AgentStatus;
 import com.orynx.orchestrator.common.exception.UnauthorizedException;
 import com.orynx.orchestrator.common.security.UserContext;
 import com.orynx.orchestrator.execution.WorkflowExecution;
@@ -22,6 +24,9 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -217,25 +222,42 @@ public class OrganizationalMemoryService {
 
     /**
      * Builds a bounded read-only memory snapshot for DAG execution dispatch.
-     * Merges active ORG ('default') entries with WORKFLOW (&lt;workflowId&gt;) entries,
-     * with WORKFLOW overriding ORG on colliding keys. Returns {@code null} when empty
-     * to preserve exact backward compatibility for workflows without memory.
+     * Backward-compatible 2-arg overload merging active ORG ('default') and WORKFLOW (&lt;workflowId&gt;) entries.
      */
     @Transactional(readOnly = true)
     public Map<String, Object> buildExecutionMemorySnapshot(Long userId, Long workflowId) {
+        return buildExecutionMemorySnapshot(userId, workflowId, null);
+    }
+
+    /**
+     * Step 72: Builds a bounded read-only memory snapshot for DAG execution dispatch.
+     * Merges active ORG ('default'), WORKFLOW (&lt;workflowId&gt;), and (when unambiguously owned
+     * by the same tenant and workflow) EXECUTION (&lt;executionId&gt;) entries, with strict
+     * precedence EXECUTION &gt; WORKFLOW &gt; ORG. Returns {@code null} when empty to preserve
+     * exact backward compatibility for workflows without memory.
+     */
+    @Transactional(readOnly = true)
+    public Map<String, Object> buildExecutionMemorySnapshot(Long userId, Long workflowId, Long executionId) {
         if (userId == null || workflowId == null) {
             return null;
         }
         long now = System.currentTimeMillis();
-        List<OrganizationalMemoryEntry> entries = memoryRepository.findActiveForExecutionSnapshot(
-                userId, String.valueOf(workflowId), now
-        );
+        boolean includeExecution = isExecutionOwnedByUserAndWorkflow(userId, workflowId, executionId);
+
+        List<OrganizationalMemoryEntry> entries = includeExecution
+                ? memoryRepository.findActiveForExecutionSnapshotWithExecution(
+                        userId, String.valueOf(workflowId), String.valueOf(executionId), now
+                )
+                : memoryRepository.findActiveForExecutionSnapshot(
+                        userId, String.valueOf(workflowId), now
+                );
         if (entries == null || entries.isEmpty()) {
             return null;
         }
 
-        Map<String, Object> orgEntries = new LinkedHashMap<>();
+        Map<String, Object> executionEntries = new LinkedHashMap<>();
         Map<String, Object> workflowEntries = new LinkedHashMap<>();
+        Map<String, Object> orgEntries = new LinkedHashMap<>();
 
         for (OrganizationalMemoryEntry entry : entries) {
             Object parsed;
@@ -244,7 +266,9 @@ public class OrganizationalMemoryService {
             } catch (Exception ex) {
                 continue;
             }
-            if (entry.getScope() == MemoryScope.WORKFLOW) {
+            if (entry.getScope() == MemoryScope.EXECUTION) {
+                executionEntries.putIfAbsent(entry.getMemoryKey(), parsed);
+            } else if (entry.getScope() == MemoryScope.WORKFLOW) {
                 workflowEntries.putIfAbsent(entry.getMemoryKey(), parsed);
             } else {
                 orgEntries.putIfAbsent(entry.getMemoryKey(), parsed);
@@ -253,34 +277,266 @@ public class OrganizationalMemoryService {
 
         Map<String, Object> merged = new LinkedHashMap<>();
         int totalBytes = 2;
-        // Prioritize WORKFLOW scope entries first, then ORG defaults, within bounds.
-        for (Map.Entry<String, Object> e : workflowEntries.entrySet()) {
-            if (merged.size() >= MAX_SNAPSHOT_ENTRIES) {
-                break;
+        // Strict precedence: EXECUTION > WORKFLOW > ORG within existing bounds.
+        for (Map<String, Object> layer : List.of(executionEntries, workflowEntries, orgEntries)) {
+            for (Map.Entry<String, Object> e : layer.entrySet()) {
+                if (merged.size() >= MAX_SNAPSHOT_ENTRIES) {
+                    break;
+                }
+                if (merged.containsKey(e.getKey())) {
+                    continue;
+                }
+                int entryBytes = estimateEntryBytes(e.getKey(), e.getValue());
+                if (totalBytes + entryBytes > MAX_SNAPSHOT_BYTES) {
+                    continue;
+                }
+                merged.put(e.getKey(), e.getValue());
+                totalBytes += entryBytes;
             }
-            int entryBytes = estimateEntryBytes(e.getKey(), e.getValue());
-            if (totalBytes + entryBytes > MAX_SNAPSHOT_BYTES) {
-                continue;
-            }
-            merged.put(e.getKey(), e.getValue());
-            totalBytes += entryBytes;
-        }
-        for (Map.Entry<String, Object> e : orgEntries.entrySet()) {
-            if (merged.size() >= MAX_SNAPSHOT_ENTRIES) {
-                break;
-            }
-            if (merged.containsKey(e.getKey())) {
-                continue;
-            }
-            int entryBytes = estimateEntryBytes(e.getKey(), e.getValue());
-            if (totalBytes + entryBytes > MAX_SNAPSHOT_BYTES) {
-                continue;
-            }
-            merged.put(e.getKey(), e.getValue());
-            totalBytes += entryBytes;
         }
 
         return merged.isEmpty() ? null : merged;
+    }
+
+    /**
+     * Step 72: Builds bounded, tenant-isolated per-agent memory snapshots ({@code agentKey -> memoryMap})
+     * for active {@link MemoryScope#AGENT} entries belonging to {@code userId} and assigned ACTIVE agents.
+     * Keys explicitly defined in {@link MemoryScope#EXECUTION} for this run are excluded so runtime
+     * precedence remains strictly {@code ORG < WORKFLOW < AGENT < EXECUTION}.
+     * Returns {@code null} when no agent memory applies.
+     */
+    @Transactional(readOnly = true)
+    public Map<String, Map<String, Object>> buildAgentMemorySnapshots(
+            Long userId,
+            Long workflowId,
+            Long executionId,
+            Collection<String> rawAgentKeys
+    ) {
+        if (userId == null || rawAgentKeys == null || rawAgentKeys.isEmpty()) {
+            return null;
+        }
+        Set<String> verifiedAgentKeys = new LinkedHashSet<>();
+        for (String raw : rawAgentKeys) {
+            if (raw == null || raw.isBlank()) {
+                continue;
+            }
+            String trimmed = raw.trim();
+            if (!AgentService.AGENT_KEY_PATTERN.matcher(trimmed).matches()) {
+                continue;
+            }
+            Optional<Agent> ownedActive = agentRepository.findByUserIdAndAgentKey(userId, trimmed)
+                    .filter(a -> a.getStatus() == AgentStatus.ACTIVE);
+            if (ownedActive.isPresent()) {
+                verifiedAgentKeys.add(trimmed);
+            }
+        }
+        if (verifiedAgentKeys.isEmpty()) {
+            return null;
+        }
+
+        long now = System.currentTimeMillis();
+        Set<String> executionOverrideKeys = Collections.emptySet();
+        if (workflowId != null && isExecutionOwnedByUserAndWorkflow(userId, workflowId, executionId)) {
+            List<String> execKeys = memoryRepository.findActiveExecutionMemoryKeys(
+                    userId, String.valueOf(executionId), now
+            );
+            if (execKeys != null && !execKeys.isEmpty()) {
+                executionOverrideKeys = new HashSet<>(execKeys);
+            }
+        }
+
+        List<OrganizationalMemoryEntry> agentEntries = memoryRepository.findActiveForAgents(
+                userId, verifiedAgentKeys, now
+        );
+        if (agentEntries == null || agentEntries.isEmpty()) {
+            return null;
+        }
+
+        Map<String, Map<String, Object>> result = new LinkedHashMap<>();
+        int totalEntries = 0;
+        int totalBytes = 2;
+
+        for (OrganizationalMemoryEntry entry : agentEntries) {
+            if (totalEntries >= MAX_SNAPSHOT_ENTRIES) {
+                break;
+            }
+            String agentKey = entry.getScopeKey();
+            String memoryKey = entry.getMemoryKey();
+            if (executionOverrideKeys.contains(memoryKey)) {
+                continue;
+            }
+            Object parsed;
+            try {
+                parsed = objectMapper.readValue(entry.getValueJson(), Object.class);
+            } catch (Exception ex) {
+                continue;
+            }
+            Map<String, Object> perAgent = result.computeIfAbsent(agentKey, k -> new LinkedHashMap<>());
+            if (perAgent.containsKey(memoryKey)) {
+                continue;
+            }
+            int entryBytes = estimateEntryBytes(memoryKey, parsed);
+            if (totalBytes + entryBytes > MAX_SNAPSHOT_BYTES) {
+                continue;
+            }
+            perAgent.put(memoryKey, parsed);
+            totalEntries++;
+            totalBytes += entryBytes;
+        }
+
+        result.entrySet().removeIf(e -> e.getValue().isEmpty());
+        return result.isEmpty() ? null : result;
+    }
+
+    public record ExecutionMemoryBundle(
+            Map<String, Object> memory,
+            Map<String, Map<String, Object>> agentMemories
+    ) {}
+
+    /**
+     * Step 72: Builds a single, consistently bounded memory bundle ({@code memory} + {@code agentMemories})
+     * under one {@code now} timestamp and one combined {@code MAX_SNAPSHOT_ENTRIES} / {@code MAX_SNAPSHOT_BYTES}
+     * budget, prioritizing higher-precedence scopes in strict order:
+     * {@code EXECUTION > AGENT > WORKFLOW > ORG}.
+     */
+    @Transactional(readOnly = true)
+    public ExecutionMemoryBundle buildExecutionMemoryBundle(
+            Long userId,
+            Long workflowId,
+            Long executionId,
+            Collection<String> rawAgentKeys
+    ) {
+        if (userId == null || workflowId == null) {
+            return new ExecutionMemoryBundle(null, null);
+        }
+        long now = System.currentTimeMillis();
+        boolean includeExecution = isExecutionOwnedByUserAndWorkflow(userId, workflowId, executionId);
+
+        List<OrganizationalMemoryEntry> baseEntries = includeExecution
+                ? memoryRepository.findActiveForExecutionSnapshotWithExecution(
+                        userId, String.valueOf(workflowId), String.valueOf(executionId), now
+                )
+                : memoryRepository.findActiveForExecutionSnapshot(
+                        userId, String.valueOf(workflowId), now
+                );
+
+        Map<String, Object> executionEntries = new LinkedHashMap<>();
+        Map<String, Object> workflowEntries = new LinkedHashMap<>();
+        Map<String, Object> orgEntries = new LinkedHashMap<>();
+
+        if (baseEntries != null) {
+            for (OrganizationalMemoryEntry entry : baseEntries) {
+                Object parsed = parseEntryValueQuietly(entry);
+                if (parsed == null && !"null".equals(entry.getValueJson())) {
+                    continue;
+                }
+                if (entry.getScope() == MemoryScope.EXECUTION) {
+                    executionEntries.putIfAbsent(entry.getMemoryKey(), parsed);
+                } else if (entry.getScope() == MemoryScope.WORKFLOW) {
+                    workflowEntries.putIfAbsent(entry.getMemoryKey(), parsed);
+                } else {
+                    orgEntries.putIfAbsent(entry.getMemoryKey(), parsed);
+                }
+            }
+        }
+
+        Set<String> verifiedAgentKeys = resolveVerifiedActiveAgentKeys(userId, rawAgentKeys);
+        List<OrganizationalMemoryEntry> agentEntries = verifiedAgentKeys.isEmpty()
+                ? Collections.emptyList()
+                : memoryRepository.findActiveForAgents(userId, verifiedAgentKeys, now);
+
+        Map<String, Object> mergedBase = new LinkedHashMap<>();
+        Map<String, Map<String, Object>> mergedAgents = new LinkedHashMap<>();
+        Set<String> includedExecutionKeys = new HashSet<>();
+        int totalEntries = 0;
+        int totalBytes = 4;
+
+        // 1. EXECUTION scope (highest precedence)
+        for (Map.Entry<String, Object> e : executionEntries.entrySet()) {
+            if (totalEntries >= MAX_SNAPSHOT_ENTRIES) break;
+            int entryBytes = estimateEntryBytes(e.getKey(), e.getValue());
+            if (totalBytes + entryBytes > MAX_SNAPSHOT_BYTES) continue;
+            mergedBase.put(e.getKey(), e.getValue());
+            includedExecutionKeys.add(e.getKey());
+            totalEntries++;
+            totalBytes += entryBytes;
+        }
+
+        // 2. AGENT scope (only for verified ACTIVE owned agents; never overrides actually-included EXECUTION keys)
+        if (agentEntries != null) {
+            for (OrganizationalMemoryEntry entry : agentEntries) {
+                if (totalEntries >= MAX_SNAPSHOT_ENTRIES) break;
+                String memoryKey = entry.getMemoryKey();
+                if (includedExecutionKeys.contains(memoryKey)) continue;
+                Object parsed = parseEntryValueQuietly(entry);
+                if (parsed == null && !"null".equals(entry.getValueJson())) continue;
+                Map<String, Object> perAgent = mergedAgents.computeIfAbsent(entry.getScopeKey(), k -> new LinkedHashMap<>());
+                if (perAgent.containsKey(memoryKey)) continue;
+                int entryBytes = estimateEntryBytes(memoryKey, parsed);
+                if (totalBytes + entryBytes > MAX_SNAPSHOT_BYTES) continue;
+                perAgent.put(memoryKey, parsed);
+                totalEntries++;
+                totalBytes += entryBytes;
+            }
+        }
+
+        // 3. WORKFLOW scope, then 4. ORG scope
+        for (Map<String, Object> layer : List.of(workflowEntries, orgEntries)) {
+            for (Map.Entry<String, Object> e : layer.entrySet()) {
+                if (totalEntries >= MAX_SNAPSHOT_ENTRIES) break;
+                if (mergedBase.containsKey(e.getKey())) continue;
+                int entryBytes = estimateEntryBytes(e.getKey(), e.getValue());
+                if (totalBytes + entryBytes > MAX_SNAPSHOT_BYTES) continue;
+                mergedBase.put(e.getKey(), e.getValue());
+                totalEntries++;
+                totalBytes += entryBytes;
+            }
+        }
+
+        mergedAgents.entrySet().removeIf(e -> e.getValue().isEmpty());
+        return new ExecutionMemoryBundle(
+                mergedBase.isEmpty() ? null : mergedBase,
+                mergedAgents.isEmpty() ? null : mergedAgents
+        );
+    }
+
+    private Object parseEntryValueQuietly(OrganizationalMemoryEntry entry) {
+        try {
+            return objectMapper.readValue(entry.getValueJson(), Object.class);
+        } catch (Exception ex) {
+            return null;
+        }
+    }
+
+    private Set<String> resolveVerifiedActiveAgentKeys(Long userId, Collection<String> rawAgentKeys) {
+        if (userId == null || rawAgentKeys == null || rawAgentKeys.isEmpty()) {
+            return Collections.emptySet();
+        }
+        Set<String> verified = new LinkedHashSet<>();
+        for (String raw : rawAgentKeys) {
+            if (raw == null || raw.isBlank()) {
+                continue;
+            }
+            String trimmed = raw.trim();
+            if (!AgentService.AGENT_KEY_PATTERN.matcher(trimmed).matches()) {
+                continue;
+            }
+            Optional<Agent> ownedActive = agentRepository.findByUserIdAndAgentKey(userId, trimmed)
+                    .filter(a -> a.getStatus() == AgentStatus.ACTIVE);
+            if (ownedActive.isPresent()) {
+                verified.add(trimmed);
+            }
+        }
+        return verified;
+    }
+
+    private boolean isExecutionOwnedByUserAndWorkflow(Long userId, Long workflowId, Long executionId) {
+        if (userId == null || workflowId == null || executionId == null || executionId <= 0) {
+            return false;
+        }
+        return workflowExecutionRepository.findByIdAndWorkflowId(executionId, workflowId)
+                .filter(e -> e.getWorkflow() != null && userId.equals(e.getWorkflow().getUserId()))
+                .isPresent();
     }
 
     private int estimateEntryBytes(String key, Object value) {

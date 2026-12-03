@@ -58,4 +58,6 @@ public class WorkflowExecutionRequestEvent {
 
     private java.util.Map<String, Object> memory;
 
+    private java.util.Map<String, java.util.Map<String, Object>> agentMemories;
+
 }
