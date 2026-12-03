@@ -161,6 +161,7 @@ public class DagExecutionCoordinator {
         String canonicalExecutionId = ExecutionKafkaTracePropagator.resolveCanonicalExecutionId(event, effectiveGen);
         List<TaskExecutionRequest> tasks = event.getTasks();
         Map<String, Object> executionInput = event.getInput() != null ? event.getInput() : Collections.emptyMap();
+        Map<String, Object> executionMemory = event.getMemory() != null ? event.getMemory() : Collections.emptyMap();
 
         if (tasks == null || tasks.isEmpty()) {
             completeWorkflowSuccess(coordKey, workflowId, event.getExecutionId(), workflowName, effectiveGen, instanceId, startMs);
@@ -296,6 +297,7 @@ public class DagExecutionCoordinator {
                 graph,
                 outputsByTaskKey,
                 executionInput,
+                executionMemory,
                 initialRemaining,
                 perWorkflowLimit,
                 maxCompletedOrder,
@@ -486,7 +488,7 @@ public class DagExecutionCoordinator {
             if (node.when != null && !node.when.isEmpty()) {
                 boolean shouldExecute;
                 try {
-                    shouldExecute = DagConditionEvaluator.evaluate(node.when, node.ancestorKeys, state.outputsByTaskKey, state.executionInput);
+                    shouldExecute = DagConditionEvaluator.evaluate(node.when, node.ancestorKeys, state.outputsByTaskKey, state.executionInput, state.executionMemory);
                 } catch (DagConditionEvaluator.ConditionEvaluationException cex) {
                     taskSpan.setStatus(StatusCode.ERROR, cex.getMessage());
                     handleTaskFailure(state, node, 0, "Condition evaluation error: " + cex.getMessage(),
@@ -505,7 +507,7 @@ public class DagExecutionCoordinator {
             Map<String, Object> effectiveConfig = node.config;
             if (!"HTTP_CALL".equals(node.taskType)) {
                 try {
-                    effectiveConfig = DagDataflowResolver.resolveConfig(node.config, node.ancestorKeys, state.outputsByTaskKey, state.executionInput);
+                    effectiveConfig = DagDataflowResolver.resolveConfig(node.config, node.ancestorKeys, state.outputsByTaskKey, state.executionInput, state.executionMemory);
                 } catch (DagDataflowResolver.DataflowResolutionException dre) {
                     taskSpan.setStatus(StatusCode.ERROR, dre.getMessage());
                     handleTaskFailure(state, node, 0, "Dataflow resolution error: " + dre.getMessage(),
@@ -646,6 +648,7 @@ public class DagExecutionCoordinator {
                         .config(effectiveConfig)
                         .upstreamOutputs(upstreamOutputs)
                         .executionInput(state.executionInput)
+                        .executionMemory(state.executionMemory)
                         .ancestorKeys(node.ancestorKeys)
                         .cancellationCheck(() -> node.terminal.get()
                                 || isCancelled(state.coordKey)
@@ -1730,6 +1733,7 @@ public class DagExecutionCoordinator {
         final DagGraph graph;
         final Map<String, Map<String, Object>> outputsByTaskKey;
         final Map<String, Object> executionInput;
+        final Map<String, Object> executionMemory;
         final AtomicInteger remainingNodes;
         final int maxPerWorkflowConcurrency;
         final AtomicInteger maxCompletedOrder;
@@ -1749,7 +1753,7 @@ public class DagExecutionCoordinator {
 
         DagRunState(Long coordKey, Long workflowId, String workflowName, Long userId, Long runExecutionId, long generation, String instanceId,
                     String canonicalExecutionId, DagGraph graph, Map<String, Map<String, Object>> outputsByTaskKey,
-                    Map<String, Object> executionInput, int initialRemaining, int maxPerWorkflowConcurrency, AtomicInteger maxCompletedOrder,
+                    Map<String, Object> executionInput, Map<String, Object> executionMemory, int initialRemaining, int maxPerWorkflowConcurrency, AtomicInteger maxCompletedOrder,
                     Context parentOtelContext, Map<String, String> callerMdc) {
             this.coordKey = coordKey;
             this.workflowId = workflowId;
@@ -1762,6 +1766,7 @@ public class DagExecutionCoordinator {
             this.graph = graph;
             this.outputsByTaskKey = outputsByTaskKey;
             this.executionInput = executionInput != null ? executionInput : Collections.emptyMap();
+            this.executionMemory = executionMemory != null ? executionMemory : Collections.emptyMap();
             this.remainingNodes = new AtomicInteger(initialRemaining);
             this.maxPerWorkflowConcurrency = maxPerWorkflowConcurrency;
             this.maxCompletedOrder = maxCompletedOrder;
