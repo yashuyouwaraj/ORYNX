@@ -48,8 +48,15 @@ registerHooks?.({
 });
 
 import {
+  CAPABILITY_EXECUTION_TYPES,
   isAdminRole,
+  MAX_CAPABILITY_DESCRIPTION_LENGTH,
+  MAX_DEPRECATION_REASON_LENGTH,
+  MAX_METADATA_BYTES,
+  MAX_SCHEMA_BYTES,
+  normalizeCategoryFilter,
   pickLatestActiveCapability,
+  validateDeprecateCapabilityReason,
   validateRegisterCapabilityForm,
 } from "../src/lib/capabilities/helpers.ts";
 import { validateDesignerDraft } from "../src/lib/designer/validation.ts";
@@ -292,4 +299,121 @@ test("capability API client sends list, get, register, and deprecate requests wi
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test("capability form and filter helpers enforce bounds, depth, reason, and HUMAN_WAIT support", () => {
+  assert.ok(CAPABILITY_EXECUTION_TYPES.includes("HUMAN_WAIT"));
+
+  // Category filter normalization prevents premature 400 requests while typing
+  assert.deepEqual(normalizeCategoryFilter("  "), { value: undefined, error: null });
+  assert.deepEqual(normalizeCategoryFilter(" integration "), {
+    value: "INTEGRATION",
+    error: null,
+  });
+  assert.equal(normalizeCategoryFilter("i").value, undefined);
+  assert.ok(normalizeCategoryFilter("i").error?.includes("2-40"));
+  assert.ok(normalizeCategoryFilter("bad-token").error?.includes("2-40"));
+
+  // Deprecation reason bounds
+  assert.equal(
+    validateDeprecateCapabilityReason("   "),
+    "Deprecation reason is required.",
+  );
+  assert.equal(
+    validateDeprecateCapabilityReason("x".repeat(MAX_DEPRECATION_REASON_LENGTH + 1)),
+    `Deprecation reason must not exceed ${MAX_DEPRECATION_REASON_LENGTH} characters.`,
+  );
+  assert.equal(validateDeprecateCapabilityReason("Superseded by v2.0.0"), null);
+
+  // Description max length
+  assert.equal(
+    validateRegisterCapabilityForm({
+      capabilityKey: "approval.gate",
+      version: "1.0.0",
+      displayName: "Approval Gate",
+      description: "d".repeat(MAX_CAPABILITY_DESCRIPTION_LENGTH + 1),
+      category: "WORKFLOW",
+      executionType: "HUMAN_WAIT",
+    }),
+    `Description must not exceed ${MAX_CAPABILITY_DESCRIPTION_LENGTH} characters.`,
+  );
+
+  // Metadata size bound
+  const oversizedMetadata = JSON.stringify({
+    blob: "a".repeat(MAX_METADATA_BYTES),
+  });
+  assert.equal(
+    validateRegisterCapabilityForm({
+      capabilityKey: "approval.gate",
+      version: "1.0.0",
+      displayName: "Approval Gate",
+      category: "WORKFLOW",
+      executionType: "HUMAN_WAIT",
+      metadataJson: oversizedMetadata,
+    }),
+    `Metadata exceeds maximum size of ${MAX_METADATA_BYTES} bytes.`,
+  );
+
+  // Schema size bound (> 32 KB)
+  const oversizedSchema = JSON.stringify({
+    blob: "s".repeat(MAX_SCHEMA_BYTES),
+  });
+  assert.equal(
+    validateRegisterCapabilityForm({
+      capabilityKey: "approval.gate",
+      version: "1.0.0",
+      displayName: "Approval Gate",
+      category: "WORKFLOW",
+      executionType: "HUMAN_WAIT",
+      inputSchemaJson: oversizedSchema,
+    }),
+    `Input schema exceeds maximum size of ${MAX_SCHEMA_BYTES} bytes.`,
+  );
+
+  // JSON nesting depth boundary (depth 8 passes, depth 9 fails)
+  const maxAllowedDepthSchema = JSON.stringify({
+    a: { b: { c: { d: { e: { f: { g: 1 } } } } } },
+  });
+  assert.equal(
+    validateRegisterCapabilityForm({
+      capabilityKey: "approval.gate",
+      version: "1.0.0",
+      displayName: "Approval Gate",
+      category: "WORKFLOW",
+      executionType: "HUMAN_WAIT",
+      inputSchemaJson: maxAllowedDepthSchema,
+    }),
+    null,
+  );
+
+  const deepSchema = JSON.stringify({
+    a: { b: { c: { d: { e: { f: { g: { h: { i: 1 } } } } } } } },
+  });
+  assert.equal(
+    validateRegisterCapabilityForm({
+      capabilityKey: "approval.gate",
+      version: "1.0.0",
+      displayName: "Approval Gate",
+      category: "WORKFLOW",
+      executionType: "HUMAN_WAIT",
+      inputSchemaJson: deepSchema,
+    }),
+    "Input schema exceeds maximum nesting depth of 8.",
+  );
+
+  // Valid HUMAN_WAIT capability with metadata passes
+  assert.equal(
+    validateRegisterCapabilityForm({
+      capabilityKey: "approval.gate",
+      version: "1.0.0",
+      displayName: "Approval Gate",
+      description: "Pauses workflow for human approval.",
+      category: "WORKFLOW",
+      executionType: "HUMAN_WAIT",
+      inputSchemaJson: '{"type":"object","properties":{"prompt":{"type":"string"}}}',
+      outputSchemaJson: '{"type":"object"}',
+      metadataJson: '{"owner":"platform"}',
+    }),
+    null,
+  );
 });

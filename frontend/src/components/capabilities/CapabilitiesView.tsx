@@ -13,7 +13,14 @@ import {
   X,
 } from "lucide-react";
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 
 import AppShell from "@/components/shell/AppShell";
 import { EmptyState, ErrorState } from "@/components/ui/StateViews";
@@ -24,8 +31,13 @@ import {
   getStoredAuthToken,
 } from "@/lib/auth/session";
 import {
+  CAPABILITY_EXECUTION_TYPES,
   formatCapabilityJson,
   isAdminRole,
+  MAX_CAPABILITY_DESCRIPTION_LENGTH,
+  MAX_DEPRECATION_REASON_LENGTH,
+  normalizeCategoryFilter,
+  validateDeprecateCapabilityReason,
   validateRegisterCapabilityForm,
 } from "@/lib/capabilities/helpers";
 import {
@@ -94,16 +106,29 @@ export default function CapabilitiesView() {
 
   const authProfile = useMemo(() => decodeJwtProfile(token), [token]);
   const isAdmin = useMemo(() => isAdminRole(authProfile.role), [authProfile.role]);
+  const categoryState = useMemo(
+    () => normalizeCategoryFilter(categoryFilter),
+    [categoryFilter],
+  );
+  const requestIdRef = useRef(0);
 
   const loadCapabilities = useCallback(async () => {
-    const activeToken = getStoredAuthToken();
+    const requestId = ++requestIdRef.current;
+    const activeToken = token ?? getStoredAuthToken();
 
     if (!activeToken) {
       setIsUnauthenticated(true);
       setCapabilities([]);
       setSelected(null);
+      setTotalPages(0);
+      setTotalElements(0);
       setLoading(false);
       setError("Authentication required to inspect the Capability Registry.");
+      return;
+    }
+
+    if (categoryState.error) {
+      setLoading(false);
       return;
     }
 
@@ -115,13 +140,16 @@ export default function CapabilitiesView() {
       const pageData = await getCapabilitiesPage(
         {
           status: statusFilter === "ALL" ? undefined : statusFilter,
-          category: categoryFilter.trim() || undefined,
+          category: categoryState.value,
           q: searchQuery.trim() || undefined,
           page,
           size: 20,
         },
         activeToken,
       );
+      if (requestId !== requestIdRef.current) {
+        return;
+      }
       setCapabilities(pageData.content);
       setTotalPages(pageData.totalPages ?? 0);
       setTotalElements(pageData.totalElements ?? pageData.content.length);
@@ -138,6 +166,9 @@ export default function CapabilitiesView() {
         );
       });
     } catch (err) {
+      if (requestId !== requestIdRef.current) {
+        return;
+      }
       const status = (err as { status?: number })?.status;
       if (status === 401) {
         setIsUnauthenticated(true);
@@ -146,16 +177,19 @@ export default function CapabilitiesView() {
         err instanceof Error ? err.message : "Failed to load capabilities.",
       );
     } finally {
-      setLoading(false);
+      if (requestId === requestIdRef.current) {
+        setLoading(false);
+      }
     }
-  }, [statusFilter, categoryFilter, searchQuery, page]);
+  }, [token, statusFilter, categoryState.value, categoryState.error, searchQuery, page]);
 
   useEffect(() => {
+    const delayMs = searchQuery.trim() || categoryFilter.trim() ? 180 : 0;
     const timer = window.setTimeout(() => {
       void loadCapabilities();
-    }, 0);
+    }, delayMs);
     return () => window.clearTimeout(timer);
-  }, [loadCapabilities]);
+  }, [loadCapabilities, searchQuery, categoryFilter]);
 
   const handleRegisterSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -208,11 +242,12 @@ export default function CapabilitiesView() {
     if (!deprecateTarget) return;
     setDeprecateError(null);
 
-    const reason = deprecateReason.trim();
-    if (!reason) {
-      setDeprecateError("Deprecation reason is required.");
+    const reasonError = validateDeprecateCapabilityReason(deprecateReason);
+    if (reasonError) {
+      setDeprecateError(reasonError);
       return;
     }
+    const reason = deprecateReason.trim();
 
     const activeToken = getStoredAuthToken();
     if (!activeToken) {
@@ -332,17 +367,25 @@ export default function CapabilitiesView() {
             <option value="DEPRECATED">DEPRECATED only</option>
           </select>
 
-          <input
-            type="text"
-            aria-label="Filter by category"
-            value={categoryFilter}
-            onChange={(e) => {
-              setPage(0);
-              setCategoryFilter(e.target.value);
-            }}
-            placeholder="Category (e.g. INTEGRATION)"
-            className="h-8 rounded-md border border-[#30363D] bg-[#111418] px-2.5 text-xs uppercase text-[#E6E8EB] placeholder:normal-case placeholder:text-zinc-500 focus:border-[#2F8F83] focus:outline-none"
-          />
+          <div>
+            <input
+              type="text"
+              aria-label="Filter by category"
+              aria-invalid={Boolean(categoryState.error)}
+              value={categoryFilter}
+              onChange={(e) => {
+                setPage(0);
+                setCategoryFilter(e.target.value);
+              }}
+              placeholder="Category (e.g. INTEGRATION)"
+              className="h-8 w-full rounded-md border border-[#30363D] bg-[#111418] px-2.5 text-xs uppercase text-[#E6E8EB] placeholder:normal-case placeholder:text-zinc-500 focus:border-[#2F8F83] focus:outline-none"
+            />
+            {categoryState.error && (
+              <p className="mt-1 text-[10px] text-amber-300">
+                {categoryState.error}
+              </p>
+            )}
+          </div>
         </div>
 
         {/* Error / Auth Prompt */}
@@ -397,7 +440,10 @@ export default function CapabilitiesView() {
                   size="small"
                   variant="contained"
                   startIcon={<Plus className="h-3.5 w-3.5" />}
-                  onClick={() => setRegisterOpen(true)}
+                  onClick={() => {
+                    setRegisterError(null);
+                    setRegisterOpen(true);
+                  }}
                 >
                   Register Capability
                 </Button>
@@ -544,6 +590,12 @@ export default function CapabilitiesView() {
                           Reason: {selected.deprecatedReason}
                         </p>
                       )}
+                      {selected.deprecatedAt != null && (
+                        <p className="mt-0.5 text-[10px] text-amber-300/80">
+                          Deprecated at:{" "}
+                          {new Date(selected.deprecatedAt).toLocaleString()}
+                        </p>
+                      )}
                     </div>
                   )}
 
@@ -663,6 +715,7 @@ export default function CapabilitiesView() {
             </label>
             <input
               required
+              maxLength={120}
               value={registerForm.displayName}
               onChange={(e) =>
                 setRegisterForm((f) => ({ ...f, displayName: e.target.value }))
@@ -701,11 +754,11 @@ export default function CapabilitiesView() {
                 }
                 className="h-8 w-full rounded border border-[#30363D] bg-[#111418] px-2.5 font-mono text-xs text-[#E6E8EB]"
               >
-                <option value="HTTP_CALL">HTTP_CALL</option>
-                <option value="TRANSFORM">TRANSFORM</option>
-                <option value="ECHO">ECHO</option>
-                <option value="SIMULATED">SIMULATED</option>
-                <option value="NOOP">NOOP</option>
+                {CAPABILITY_EXECUTION_TYPES.map((executionType) => (
+                  <option key={executionType} value={executionType}>
+                    {executionType}
+                  </option>
+                ))}
               </select>
             </div>
           </div>
@@ -716,6 +769,7 @@ export default function CapabilitiesView() {
             </label>
             <textarea
               rows={2}
+              maxLength={MAX_CAPABILITY_DESCRIPTION_LENGTH}
               value={registerForm.description ?? ""}
               onChange={(e) =>
                 setRegisterForm((f) => ({ ...f, description: e.target.value }))
@@ -759,6 +813,24 @@ export default function CapabilitiesView() {
                 className="w-full rounded border border-[#30363D] bg-[#111418] p-2 font-mono text-[11px] text-[#E6E8EB]"
               />
             </div>
+          </div>
+
+          <div>
+            <label className="mb-1 block text-[11px] text-[#9AA3AD]">
+              Metadata JSON (optional)
+            </label>
+            <textarea
+              rows={2}
+              value={registerForm.metadataJson ?? ""}
+              onChange={(e) =>
+                setRegisterForm((f) => ({
+                  ...f,
+                  metadataJson: e.target.value,
+                }))
+              }
+              placeholder='{"owner":"platform"}'
+              className="w-full rounded border border-[#30363D] bg-[#111418] p-2 font-mono text-[11px] text-[#E6E8EB]"
+            />
           </div>
 
           {registerError && (
@@ -812,6 +884,7 @@ export default function CapabilitiesView() {
             <textarea
               required
               rows={3}
+              maxLength={MAX_DEPRECATION_REASON_LENGTH}
               value={deprecateReason}
               onChange={(e) => setDeprecateReason(e.target.value)}
               placeholder="Superseded by newer version..."
