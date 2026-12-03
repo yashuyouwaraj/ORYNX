@@ -20,6 +20,7 @@ import type {
   TimelineQueryFilters,
 } from "@/types/timeline";
 import {
+  extractAgentHandoffSummary,
   formatEventTitle,
   formatStateTransition,
   formatTimelineTimestamp,
@@ -304,6 +305,7 @@ export default function WorkflowTimeline({
             const badge = resolveOutcomeBadge(event);
             const transition = formatStateTransition(event);
             const metadata = parseSafeMetadata(event.metadataJson);
+            const handoff = extractAgentHandoffSummary(event, metadata);
             const expanded = Boolean(expandedKeys[key]);
 
             return (
@@ -316,10 +318,27 @@ export default function WorkflowTimeline({
                     <p className="truncate text-xs font-medium text-[#E6E8EB]">
                       {formatEventTitle(event)}
                     </p>
-                    {transition && (
-                      <p className="mt-0.5 text-[11px] text-zinc-300">
-                        {transition}
-                      </p>
+                    {handoff ? (
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5 font-mono text-[11px]">
+                        <span className="rounded border border-[#2F8F83]/45 bg-[#2F8F83]/15 px-1.5 py-0.5 text-[#4FB8A9]">
+                          {handoff.fromAgentKey}
+                        </span>
+                        <span className="text-zinc-500">→</span>
+                        <span className="rounded border border-sky-500/40 bg-sky-500/12 px-1.5 py-0.5 text-sky-300">
+                          {handoff.toAgentKey}
+                        </span>
+                        {handoff.sourceTaskKey && handoff.targetTaskKey && (
+                          <span className="text-zinc-400">
+                            ({handoff.sourceTaskKey} → {handoff.targetTaskKey})
+                          </span>
+                        )}
+                      </div>
+                    ) : (
+                      transition && (
+                        <p className="mt-0.5 text-[11px] text-zinc-300">
+                          {transition}
+                        </p>
+                      )
                     )}
                     {event.message && (
                       <p className="mt-1 text-[11px] text-zinc-400">
