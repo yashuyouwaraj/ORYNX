@@ -64,12 +64,14 @@ import type { DesignerTaskType } from "@/lib/designer/types";
 import { validateDesignerDraft } from "@/lib/designer/validation";
 import {
   createWorkflow,
+  getAgentsPage,
   getCapabilitiesPage,
   getWorkflowById,
   getWorkflowVersion,
   getWorkflowVersions,
   updateWorkflow,
 } from "@/services/api";
+import type { Agent } from "@/types/agent";
 import type { Capability } from "@/types/capability";
 import type { WorkflowVersionSummary } from "@/types/workflow";
 
@@ -129,6 +131,9 @@ function WorkflowDesignerInner() {
   const [versions, setVersions] = useState<WorkflowVersionSummary[]>([]);
   const [capabilities, setCapabilities] = useState<Capability[]>([]);
   const [capabilitiesLoaded, setCapabilitiesLoaded] = useState(false);
+  const [agents, setAgents] = useState<Agent[]>([]);
+  const [agentsLoading, setAgentsLoading] = useState(false);
+  const [agentsError, setAgentsError] = useState<string | null>(null);
   const [loadingWorkflow, setLoadingWorkflow] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -201,6 +206,27 @@ function WorkflowDesignerInner() {
       })
       .catch(() => {
         // Degrade gracefully when Capability Registry is unreachable
+      });
+
+    void Promise.resolve()
+      .then(() => {
+        if (!active) return null;
+        setAgentsLoading(true);
+        setAgentsError(null);
+        return getAgentsPage({ page: 0, size: 100 }, token);
+      })
+      .then((res) => {
+        if (!active || !res) return;
+        setAgents(res.content);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setAgentsError(
+          err instanceof Error ? err.message : "Failed to load agents",
+        );
+      })
+      .finally(() => {
+        if (active) setAgentsLoading(false);
       });
     return () => {
       active = false;
@@ -477,6 +503,9 @@ function WorkflowDesignerInner() {
     selectedEdge,
     validation,
     capabilities,
+    agents,
+    agentsLoading,
+    agentsError,
     onUpdateMeta: setDraftMeta,
     onUpdateNode: updateNode,
     onDeleteNode: removeNode,

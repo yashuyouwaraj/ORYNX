@@ -13,7 +13,9 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 
+import type { Agent } from "@/types/agent";
 import type { Capability } from "@/types/capability";
+import { filterSelectableAgents } from "@/lib/agents/helpers";
 import type {
   DesignerDraft,
   DesignerEdge,
@@ -39,6 +41,9 @@ export interface NodeInspectorProps {
   selectedEdge: DesignerEdge | null;
   validation: ValidationReport;
   capabilities?: Capability[];
+  agents?: Agent[];
+  agentsLoading?: boolean;
+  agentsError?: string | null;
   onUpdateMeta: (patch: { name?: string; goal?: string }) => void;
   onUpdateNode: (
     id: string,
@@ -72,6 +77,9 @@ export default function NodeInspector({
   selectedEdge,
   validation,
   capabilities = [],
+  agents = [],
+  agentsLoading = false,
+  agentsError = null,
   onUpdateMeta,
   onUpdateNode,
   onDeleteNode,
@@ -406,6 +414,78 @@ export default function NodeInspector({
                 </select>
               </div>
             )}
+
+            {/* Agent Assignment Picker (Step 69) */}
+            <div>
+              <label
+                htmlFor="inspector-agent-key"
+                className="mb-1 block text-[11px] font-medium text-zinc-400"
+              >
+                Assigned Agent (optional)
+              </label>
+              {(() => {
+                const selectable = filterSelectableAgents(
+                  agents,
+                  selectedNode.agentKey,
+                );
+                const assignedAgent = selectedNode.agentKey
+                  ? agents.find((a) => a.agentKey === selectedNode.agentKey)
+                  : undefined;
+                const hasUnknownAssigned =
+                  Boolean(selectedNode.agentKey) && !assignedAgent;
+
+                return (
+                  <>
+                    <select
+                      id="inspector-agent-key"
+                      value={selectedNode.agentKey ?? ""}
+                      disabled={agentsLoading}
+                      onChange={(e) =>
+                        onUpdateNode(selectedNode.id, {
+                          agentKey: e.target.value || undefined,
+                        })
+                      }
+                      className={`${inputClass} font-mono`}
+                    >
+                      <option value="">
+                        {agentsLoading
+                          ? "Loading tenant agents..."
+                          : "Unassigned (no agent)"}
+                      </option>
+                      {hasUnknownAssigned && selectedNode.agentKey && (
+                        <option value={selectedNode.agentKey}>
+                          {selectedNode.agentKey} (not in current tenant registry)
+                        </option>
+                      )}
+                      {selectable.map((agent) => (
+                        <option key={agent.id} value={agent.agentKey}>
+                          {agent.displayName} ({agent.agentKey} · {agent.role})
+                          {agent.status === "DISABLED" ? " [DISABLED]" : ""}
+                        </option>
+                      ))}
+                    </select>
+                    {agentsError && (
+                      <p className="mt-1 text-[10px] text-amber-300">
+                        Could not load agents: {agentsError}
+                      </p>
+                    )}
+                    {!agentsLoading &&
+                      !agentsError &&
+                      selectable.length === 0 && (
+                        <p className="mt-1 text-[10px] text-zinc-500">
+                          No active agents registered. Create agents in{" "}
+                          <span className="font-mono text-zinc-300">/agents</span>.
+                        </p>
+                      )}
+                    {assignedAgent?.status === "DISABLED" && (
+                      <p className="mt-1 text-[10px] text-amber-300">
+                        Assigned agent is DISABLED; execution start/retry will reject it until re-enabled or reassigned.
+                      </p>
+                    )}
+                  </>
+                );
+              })()}
+            </div>
           </div>
 
           {/* Task Type Configuration */}

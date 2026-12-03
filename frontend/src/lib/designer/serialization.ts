@@ -146,6 +146,9 @@ export function definitionToDesignerDraft(
         task.when && Object.keys(task.when).length > 0
           ? JSON.stringify(task.when, null, 2)
           : "",
+      ...(typeof task.agentKey === "string" && task.agentKey.trim() !== ""
+        ? { agentKey: task.agentKey.trim() }
+        : {}),
     };
   });
 
@@ -317,6 +320,9 @@ export function exportWorkflowDraftToJson(draft: DesignerDraft): string {
       timeoutMs: node.timeoutMs,
       maxRetries: node.maxRetries,
       ...(retryPolicy ? { retryPolicy } : {}),
+      ...(node.agentKey && node.agentKey.trim() !== ""
+        ? { agentKey: node.agentKey.trim() }
+        : {}),
     };
   });
 
@@ -428,6 +434,9 @@ export function parseAndValidateWorkflowImportJson(
         !Array.isArray(t.retryPolicy)
           ? (t.retryPolicy as WorkflowVersionTaskSpec["retryPolicy"])
           : undefined,
+      ...(typeof t.agentKey === "string" && t.agentKey.trim() !== ""
+        ? { agentKey: t.agentKey.trim() }
+        : {}),
     });
   }
 

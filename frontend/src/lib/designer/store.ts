@@ -492,6 +492,9 @@ export const useDesignerStore = create<DesignerState>((set, get) => ({
         timeoutMs: node.timeoutMs,
         maxRetries: node.maxRetries,
         retryPolicy: node.retryPolicy,
+        ...(node.agentKey && node.agentKey.trim() !== ""
+          ? { agentKey: node.agentKey.trim() }
+          : {}),
       };
     });
 
