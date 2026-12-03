@@ -23,15 +23,16 @@ import java.util.regex.Pattern;
 /**
  * Enforces JWT authentication on STOMP CONNECT, workflow-ownership authorization
  * on STOMP SUBSCRIBE, and unconditional rejection of client STOMP SEND frames.
- * Global broadcast topics (/topic/workflows, /topic/tasks) are rejected so tenants
- * can only subscribe to /user/queue/* or their own /topic/workflows/{workflowId}[/tasks].
+ * Global broadcast topics (/topic/workflows, /topic/tasks, /topic/agent-messages) are rejected
+ * so tenants can only subscribe to /user/queue/* or their own
+ * /topic/workflows/{workflowId}[/tasks|/agent-messages].
  */
 @Component
 @Slf4j
 public class WebSocketAuthChannelInterceptor implements ChannelInterceptor {
 
     private static final Pattern WORKFLOW_TOPIC_PATTERN =
-            Pattern.compile("^/topic/workflows/(\\d+)(?:/tasks)?$");
+            Pattern.compile("^/topic/workflows/(\\d+)(?:/tasks|/agent-messages)?$");
 
     private final OrchestratorJwtService jwtService;
     private final WorkflowRepository workflowRepository;
@@ -124,7 +125,9 @@ public class WebSocketAuthChannelInterceptor implements ChannelInterceptor {
             throw new MessageDeliveryException("Subscription destination is required");
         }
 
-        if ("/user/queue/workflows".equals(destination) || "/user/queue/tasks".equals(destination)) {
+        if ("/user/queue/workflows".equals(destination)
+                || "/user/queue/tasks".equals(destination)
+                || "/user/queue/agent-messages".equals(destination)) {
             return;
         }
 

@@ -6,11 +6,14 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.util.List;
+import java.util.Optional;
 
 public interface AgentMessageRepository extends JpaRepository<AgentMessage, Long> {
 
     List<AgentMessage> findByExecutionIdAndWorkflowIdAndUserIdOrderByCreatedAtAscIdAsc(
             Long executionId, Long workflowId, Long userId);
+
+    Optional<AgentMessage> findByIdempotencyKey(String idempotencyKey);
 
     /**
      * Atomically and idempotently inserts a durable agent handoff message inside the caller's
