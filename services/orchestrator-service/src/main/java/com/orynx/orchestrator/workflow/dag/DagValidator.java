@@ -68,6 +68,8 @@ public class DagValidator {
     );
     private static final ObjectMapper CONFIG_SIZE_MAPPER = new ObjectMapper();
 
+    private static final Pattern AGENT_KEY_PATTERN = Pattern.compile("^[A-Za-z0-9._-]{2,64}$");
+
     public record ValidatedTaskSpec(
             String taskKey,
             String name,
@@ -80,8 +82,26 @@ public class DagValidator {
             int maxRetries,
             Map<String, Object> retryPolicy,
             int executionOrder,
-            int depth
-    ) {}
+            int depth,
+            String agentKey
+    ) {
+        public ValidatedTaskSpec(
+                String taskKey,
+                String name,
+                String taskType,
+                List<String> dependsOn,
+                Map<String, Object> config,
+                Map<String, Object> when,
+                String joinPolicy,
+                long timeoutMs,
+                int maxRetries,
+                Map<String, Object> retryPolicy,
+                int executionOrder,
+                int depth
+        ) {
+            this(taskKey, name, taskType, dependsOn, config, when, joinPolicy, timeoutMs, maxRetries, retryPolicy, executionOrder, depth, null);
+        }
+    }
 
     public record ValidatedDag(
             List<ValidatedTaskSpec> topologicalTasks,
@@ -285,6 +305,7 @@ public class DagValidator {
             }
 
             Map<String, Object> retryPolicy = validateRetryPolicy(key, req.getRetryPolicy());
+            String agentKey = normalizeOptionalAgentKey(key, req.getAgentKey());
 
             validated.add(new ValidatedTaskSpec(
                     key,
@@ -298,11 +319,24 @@ public class DagValidator {
                     maxRetries,
                     retryPolicy,
                     i + 1,
-                    depthMap.getOrDefault(key, 1)
+                    depthMap.getOrDefault(key, 1),
+                    agentKey
             ));
         }
 
         return new ValidatedDag(List.copyOf(validated), totalEdges, maxDepth);
+    }
+
+    private String normalizeOptionalAgentKey(String taskKey, String rawAgentKey) {
+        if (rawAgentKey == null || rawAgentKey.isBlank()) {
+            return null;
+        }
+        String trimmed = rawAgentKey.trim();
+        if (!AGENT_KEY_PATTERN.matcher(trimmed).matches()) {
+            throw new IllegalArgumentException(
+                    "Task '" + taskKey + "' has invalid agentKey '" + trimmed + "' (must match ^[A-Za-z0-9._-]{2,64}$)");
+        }
+        return trimmed;
     }
 
     private String normalizeTaskType(String rawType) {

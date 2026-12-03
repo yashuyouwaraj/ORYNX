@@ -41,4 +41,7 @@ public interface WorkflowTaskRepository extends JpaRepository<WorkflowTask, Long
 
     @Query("SELECT AVG(t.completedAt - t.startedAt) FROM WorkflowTask t WHERE t.workflow.userId = :userId AND t.startedAt IS NOT NULL AND t.completedAt IS NOT NULL")
     Double findAverageCompletedDurationMsByUserId(@Param("userId") Long userId);
+
+    @Query("SELECT CASE WHEN COUNT(t) > 0 THEN true ELSE false END FROM WorkflowTask t WHERE t.workflow.userId = :userId AND t.agentKey = :agentKey")
+    boolean existsByWorkflowUserIdAndAgentKey(@Param("userId") Long userId, @Param("agentKey") String agentKey);
 }

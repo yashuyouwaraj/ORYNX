@@ -43,6 +43,7 @@ public class ExecutionKafkaTopologyConfig {
     public static final String TOPIC_WORKFLOW_CANCELLED = "workflow-cancelled";
     public static final String TOPIC_WORKFLOW_PAUSED = "workflow-paused";
     public static final String TOPIC_WORKFLOW_RESUMED = "workflow-resumed";
+    public static final String TOPIC_AGENT_MESSAGES = "agent-messages";
     public static final String DLT_SUFFIX = ".DLT";
 
     public static final List<String> EXECUTION_TOPICS = List.of(
@@ -50,7 +51,8 @@ public class ExecutionKafkaTopologyConfig {
             ExecutionEventProducer.TOPIC_TASK_STARTED,
             ExecutionEventProducer.TOPIC_TASK_COMPLETED,
             ExecutionEventProducer.TOPIC_WORKFLOW_COMPLETED,
-            ExecutionEventProducer.TOPIC_WORKFLOW_EXECUTION_PAUSED
+            ExecutionEventProducer.TOPIC_WORKFLOW_EXECUTION_PAUSED,
+            TOPIC_AGENT_MESSAGES
     );
 
     public static final List<String> CONTROL_TOPICS = List.of(

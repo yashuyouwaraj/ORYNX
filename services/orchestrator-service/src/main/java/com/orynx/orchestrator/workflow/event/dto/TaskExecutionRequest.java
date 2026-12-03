@@ -34,4 +34,6 @@ public class TaskExecutionRequest {
 
     private Map<String, Object> retryPolicy;
 
+    private String agentKey;
+
 }

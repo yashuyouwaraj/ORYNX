@@ -40,6 +40,9 @@ public class WorkflowTask {
     @Builder.Default
     private String taskType = "NOOP";
 
+    @Column(name = "agent_key", length = 64)
+    private String agentKey;
+
     @Enumerated(EnumType.STRING)
     private TaskStatus status;
 

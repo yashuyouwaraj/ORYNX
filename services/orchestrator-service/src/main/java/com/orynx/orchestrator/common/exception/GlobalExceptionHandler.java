@@ -1,5 +1,8 @@
 package com.orynx.orchestrator.common.exception;
 
+import com.orynx.orchestrator.agent.AgentConflictException;
+import com.orynx.orchestrator.agent.AgentNotFoundException;
+import com.orynx.orchestrator.agent.AgentValidationException;
 import com.orynx.orchestrator.capability.CapabilityConflictException;
 import com.orynx.orchestrator.capability.CapabilityNotFoundException;
 import com.orynx.orchestrator.capability.CapabilityValidationException;
@@ -49,6 +52,48 @@ public class GlobalExceptionHandler {
                                 .requestId(request.getHeader("X-Request-ID"))
                                 .build()
                 );
+    }
+
+    @ExceptionHandler(AgentNotFoundException.class)
+    @ResponseStatus(HttpStatus.NOT_FOUND)
+    public ResponseEntity<ApiErrorResponse> handleAgentNotFound(AgentNotFoundException ex, HttpServletRequest request) {
+        return ResponseEntity.status(HttpStatus.NOT_FOUND).body(
+                ApiErrorResponse.builder()
+                        .timestamp(Instant.now().toString())
+                        .status(HttpStatus.NOT_FOUND.value())
+                        .error(ex.getMessage())
+                        .path(request.getRequestURI())
+                        .requestId(request.getHeader("X-Request-ID"))
+                        .build()
+        );
+    }
+
+    @ExceptionHandler(AgentConflictException.class)
+    @ResponseStatus(HttpStatus.CONFLICT)
+    public ResponseEntity<ApiErrorResponse> handleAgentConflict(AgentConflictException ex, HttpServletRequest request) {
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(
+                ApiErrorResponse.builder()
+                        .timestamp(Instant.now().toString())
+                        .status(HttpStatus.CONFLICT.value())
+                        .error(ex.getMessage())
+                        .path(request.getRequestURI())
+                        .requestId(request.getHeader("X-Request-ID"))
+                        .build()
+        );
+    }
+
+    @ExceptionHandler(AgentValidationException.class)
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    public ResponseEntity<ApiErrorResponse> handleAgentValidation(AgentValidationException ex, HttpServletRequest request) {
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(
+                ApiErrorResponse.builder()
+                        .timestamp(Instant.now().toString())
+                        .status(HttpStatus.BAD_REQUEST.value())
+                        .error(ex.getMessage())
+                        .path(request.getRequestURI())
+                        .requestId(request.getHeader("X-Request-ID"))
+                        .build()
+        );
     }
 
     @ExceptionHandler(WorkflowNotFoundException.class)

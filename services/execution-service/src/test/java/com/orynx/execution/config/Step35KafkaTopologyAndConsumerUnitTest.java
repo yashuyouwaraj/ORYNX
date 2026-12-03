@@ -54,7 +54,7 @@ class Step35KafkaTopologyAndConsumerUnitTest {
         List<NewTopic> declared = config.buildDeclaredTopics(props);
         assertThat(config.executionPlaneTopics(props)).isNotNull();
 
-        assertThat(declared).hasSize(16);
+        assertThat(declared).hasSize(18);
         Map<String, NewTopic> byName = declared.stream()
                 .collect(Collectors.toMap(NewTopic::name, t -> t));
 
@@ -66,7 +66,8 @@ class Step35KafkaTopologyAndConsumerUnitTest {
                 "task-started", "task-started.DLT",
                 "task-completed", "task-completed.DLT",
                 "workflow-completed", "workflow-completed.DLT",
-                "workflow-execution-paused", "workflow-execution-paused.DLT"
+                "workflow-execution-paused", "workflow-execution-paused.DLT",
+                "agent-messages", "agent-messages.DLT"
         );
         assertThat(byName.get("workflow-execution").numPartitions()).isEqualTo(6);
         assertThat(byName.get("workflow-cancelled").numPartitions()).isEqualTo(4);

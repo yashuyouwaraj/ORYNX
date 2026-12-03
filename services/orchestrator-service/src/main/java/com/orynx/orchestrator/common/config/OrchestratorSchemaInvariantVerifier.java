@@ -47,7 +47,8 @@ public class OrchestratorSchemaInvariantVerifier implements ApplicationRunner {
                 "workflow_executions", "execution_events", "user_secrets",
                 "orchestrator_outbox_events", "orchestrator_outbox_replay_audit",
                 "workflow_versions", "workflow_schedules", "schedule_executions",
-                "capabilities", "webhook_triggers", "webhook_deliveries", "human_waits")) {
+                "capabilities", "webhook_triggers", "webhook_deliveries", "human_waits",
+                "agents", "agent_messages")) {
             verifyIdentityOrDefault(table, "id", violations);
         }
 
@@ -69,6 +70,10 @@ public class OrchestratorSchemaInvariantVerifier implements ApplicationRunner {
                 List.of("trigger_key"), violations);
         verifyUniqueConstraint("webhook_deliveries", "uk_webhook_delivery_idemp",
                 List.of("trigger_id", "delivery_id"), violations);
+        verifyUniqueConstraint("agents", "uk_agents_user_key",
+                List.of("user_id", "agent_key"), violations);
+        verifyUniqueConstraint("agent_messages", "uk_agent_messages_idempotency",
+                List.of("idempotency_key"), violations);
 
         // 3. Check constraints (token-normalized via pg_get_constraintdef)
         verifyCheckConstraintExists("workflows", "chk_workflows_max_conc", violations);
@@ -109,6 +114,10 @@ public class OrchestratorSchemaInvariantVerifier implements ApplicationRunner {
                 List.of("PENDING", "APPROVED", "REJECTED", "SIGNALLED", "CANCELLED", "TIMED_OUT"), violations);
         verifyCheckConstraintTokens("human_waits", "chk_human_waits_resume_status",
                 List.of("NOT_REQUIRED", "DISPATCHED", "FAILED"), violations);
+        verifyCheckConstraintTokens("agents", "chk_agents_status",
+                List.of("ACTIVE", "DISABLED"), violations);
+        verifyCheckConstraintTokens("agent_messages", "chk_agent_messages_type",
+                List.of("HANDOFF"), violations);
 
         // 4. Foreign keys
         verifyForeignKey("workflows", "depends_on_workflow_id", "workflows", violations);
@@ -128,6 +137,8 @@ public class OrchestratorSchemaInvariantVerifier implements ApplicationRunner {
         verifyForeignKeyWithDeleteRule("webhook_deliveries", "execution_id", "workflow_executions", "n", violations);
         verifyForeignKey("human_waits", "workflow_id", "workflows", violations);
         verifyForeignKey("human_waits", "execution_id", "workflow_executions", violations);
+        verifyForeignKey("agent_messages", "workflow_id", "workflows", violations);
+        verifyForeignKey("agent_messages", "execution_id", "workflow_executions", violations);
 
         // 5. Required NOT NULL columns
         verifyNotNull("workflows", "current_version", violations);
@@ -174,6 +185,15 @@ public class OrchestratorSchemaInvariantVerifier implements ApplicationRunner {
         for (String col : List.of("user_id", "workflow_id", "execution_id", "wait_type", "prompt",
                 "status", "resume_dispatch_status", "version", "created_at", "updated_at")) {
             verifyNotNull("human_waits", col, violations);
+        }
+        for (String col : List.of("user_id", "agent_key", "display_name", "role",
+                "status", "version", "created_at", "updated_at")) {
+            verifyNotNull("agents", col, violations);
+        }
+        for (String col : List.of("user_id", "workflow_id", "execution_id", "generation",
+                "from_agent_key", "to_agent_key", "source_task_key", "target_task_key",
+                "message_type", "idempotency_key", "created_at")) {
+            verifyNotNull("agent_messages", col, violations);
         }
 
         // 6. Query-critical indexes (column-normalized via pg_index + pg_attribute)
@@ -222,6 +242,12 @@ public class OrchestratorSchemaInvariantVerifier implements ApplicationRunner {
         verifyPartialIndexColumns("human_waits", "idx_human_waits_pending_expires",
                 List.of("expires_at", "id"), violations);
         verifyPartialUniqueIndexExists("human_waits", "uk_human_waits_active_exec_task", violations);
+        verifyIndexColumns("agents", "idx_agents_user_status",
+                List.of("user_id", "status", "id"), violations);
+        verifyIndexColumns("agent_messages", "idx_agent_messages_exec_created",
+                List.of("execution_id", "created_at", "id"), violations);
+        verifyIndexColumns("agent_messages", "idx_agent_messages_wf_exec",
+                List.of("workflow_id", "execution_id"), violations);
 
         if (!violations.isEmpty()) {
             String message = "orchestrator-service PostgreSQL schema invariant verification failed: "
