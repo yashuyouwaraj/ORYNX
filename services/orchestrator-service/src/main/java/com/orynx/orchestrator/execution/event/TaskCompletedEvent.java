@@ -24,4 +24,5 @@ public class TaskCompletedEvent {
     private String eventId;
     private String outputJson;
     private String errorMessage;
+    private String agentKey;
 }

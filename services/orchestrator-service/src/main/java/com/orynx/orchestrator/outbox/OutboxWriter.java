@@ -30,6 +30,7 @@ import java.util.Map;
 public class OutboxWriter {
 
     public static final String AGGREGATE_TYPE_WORKFLOW = "WORKFLOW";
+    public static final String AGGREGATE_TYPE_AGENT_MESSAGE = "AGENT_MESSAGE";
 
     private final OrchestratorOutboxRepository outboxRepository;
     private final OutboxProperties properties;
@@ -61,11 +62,35 @@ public class OutboxWriter {
             String topic,
             Object payload
     ) {
+        String wfIdStr = workflowId != null ? String.valueOf(workflowId) : null;
+        return enqueue(eventId, workflowId, AGGREGATE_TYPE_WORKFLOW, wfIdStr, wfIdStr, eventType, topic, payload);
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public OrchestratorOutboxEvent enqueue(
+            String eventId,
+            Long workflowId,
+            String aggregateType,
+            String aggregateId,
+            String partitionKey,
+            String eventType,
+            String topic,
+            Object payload
+    ) {
         if (eventId == null || eventId.isBlank()) {
             throw new IllegalArgumentException("Outbox eventId must not be null or blank");
         }
         if (workflowId == null) {
             throw new IllegalArgumentException("Outbox workflowId must not be null");
+        }
+        if (aggregateType == null || aggregateType.isBlank()) {
+            throw new IllegalArgumentException("Outbox aggregateType must not be null or blank");
+        }
+        if (aggregateId == null || aggregateId.isBlank()) {
+            throw new IllegalArgumentException("Outbox aggregateId must not be null or blank");
+        }
+        if (partitionKey == null || partitionKey.isBlank()) {
+            throw new IllegalArgumentException("Outbox partitionKey must not be null or blank");
         }
         if (eventType == null || eventType.isBlank()) {
             throw new IllegalArgumentException("Outbox eventType must not be null or blank");
@@ -80,15 +105,14 @@ public class OutboxWriter {
         String payloadJson = serializeJson(payload, "payload");
         String headersJson = serializeHeaders(eventId, workflowId);
         Instant now = Instant.now();
-        String aggregateId = String.valueOf(workflowId);
 
         OrchestratorOutboxEvent record = OrchestratorOutboxEvent.builder()
                 .eventId(eventId)
-                .aggregateType(AGGREGATE_TYPE_WORKFLOW)
+                .aggregateType(aggregateType)
                 .aggregateId(aggregateId)
                 .eventType(eventType)
                 .topic(topic)
-                .partitionKey(aggregateId)
+                .partitionKey(partitionKey)
                 .payloadJson(payloadJson)
                 .headersJson(headersJson)
                 .status(OutboxEventStatus.PENDING)

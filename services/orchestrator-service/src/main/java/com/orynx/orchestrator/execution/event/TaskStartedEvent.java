@@ -17,4 +17,5 @@ public class TaskStartedEvent {
     private Integer executionOrder;
     private Long generation;
     private String eventId;
+    private String agentKey;
 }

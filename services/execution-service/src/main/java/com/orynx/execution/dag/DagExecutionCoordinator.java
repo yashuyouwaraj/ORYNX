@@ -532,6 +532,7 @@ public class DagExecutionCoordinator {
                     .executionOrder(node.executionOrder)
                     .generation(state.generation)
                     .eventId("wf:" + state.workflowId + ":exec:" + state.coordKey + ":gen:" + state.generation + ":task-started:" + node.taskKey)
+                    .agentKey(node.agentKey)
                     .build();
 
             boolean enqueuedTaskStartedViaOutbox = false;
@@ -927,6 +928,7 @@ public class DagExecutionCoordinator {
                     .generation(state.generation)
                     .eventId("wf:" + state.workflowId + ":exec:" + state.coordKey + ":gen:" + state.generation + ":task-completed:" + node.taskKey)
                     .outputJson(outputJson)
+                    .agentKey(node.agentKey)
                     .build();
 
             if (checkpointService != null && checkpointService.isOutboxConfigured()) {
@@ -1499,7 +1501,11 @@ public class DagExecutionCoordinator {
             RetryBackoffCalculator.RetryPolicy retryPolicy =
                     RetryBackoffCalculator.RetryPolicy.fromMap(req.getRetryPolicy(), properties);
 
-            DagNode node = new DagNode(key, req.getName(), type, order, timeoutMs, maxRetries, config, when, joinPolicy, retryPolicy);
+            String agentKey = (req.getAgentKey() != null && !req.getAgentKey().isBlank())
+                    ? req.getAgentKey().trim()
+                    : null;
+
+            DagNode node = new DagNode(key, req.getName(), type, order, timeoutMs, maxRetries, config, when, joinPolicy, retryPolicy, agentKey);
             nodes.put(key, node);
             keys.add(key);
         }
@@ -1692,10 +1698,12 @@ public class DagExecutionCoordinator {
         final AtomicReference<TaskSkipReason> skipReason = new AtomicReference<>();
         String dependsOnJson;
 
+        final String agentKey;
+
         DagNode(String taskKey, String name, String taskType, int executionOrder,
                 long timeoutMs, int maxRetries, Map<String, Object> config,
                 Map<String, Object> when, String joinPolicy,
-                RetryBackoffCalculator.RetryPolicy retryPolicy) {
+                RetryBackoffCalculator.RetryPolicy retryPolicy, String agentKey) {
             this.taskKey = taskKey;
             this.name = name;
             this.taskType = taskType;
@@ -1706,6 +1714,7 @@ public class DagExecutionCoordinator {
             this.when = when;
             this.joinPolicy = joinPolicy;
             this.retryPolicy = retryPolicy;
+            this.agentKey = agentKey;
         }
     }
 

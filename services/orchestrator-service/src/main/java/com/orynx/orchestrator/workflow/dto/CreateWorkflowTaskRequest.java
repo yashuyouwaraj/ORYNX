@@ -35,4 +35,6 @@ public class CreateWorkflowTaskRequest {
     private Map<String, Object> retryPolicy;
 
     private Integer executionOrder;
+
+    private String agentKey;
 }

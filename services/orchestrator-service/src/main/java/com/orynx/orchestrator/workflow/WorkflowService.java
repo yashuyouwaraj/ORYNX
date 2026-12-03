@@ -87,6 +87,9 @@ public class WorkflowService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.orynx.orchestrator.hitl.HumanWaitRepository humanWaitRepository;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.orynx.orchestrator.agent.AgentService agentService;
+
     @org.springframework.beans.factory.annotation.Value("${orynx.execution.default-max-concurrent-per-workflow:10}")
     private int defaultMaxConcurrentExecutions = 10;
 
@@ -122,6 +125,7 @@ public class WorkflowService {
         if (request.getTasks() != null && !request.getTasks().isEmpty()) {
             validatedDag = dagValidator.validateAndNormalize(request.getTasks());
             validateSecretOwnership(validatedDag, userId);
+            validateAgentAssignments(validatedDag, userId);
         }
 
         Workflow dependsOn = null;
@@ -254,6 +258,12 @@ public class WorkflowService {
             }
         }
 
+        com.orynx.orchestrator.workflow.version.WorkflowVersion preResolvedVersion =
+                resolveVersionForStart(workflow, versionNumber);
+        List<TaskExecutionRequest> preResolvedTaskRequests =
+                resolveTaskRequestsFromVersionOrDb(preResolvedVersion, workflow.getId());
+        validateAgentAssignmentsForTasks(preResolvedTaskRequests, workflow.getUserId());
+
         if (workflowAdmissionController != null) {
             workflowAdmissionController.tryAdmit(workflow.getId(), workflow.getUserId());
         }
@@ -269,9 +279,10 @@ public class WorkflowService {
 
             Workflow updatedWorkflow = workflowRepository.save(workflow);
 
-            com.orynx.orchestrator.workflow.version.WorkflowVersion pinnedVersion =
-                    resolveVersionForStart(updatedWorkflow, versionNumber);
-            List<TaskExecutionRequest> taskRequests = resolveTaskRequestsFromVersionOrDb(pinnedVersion, workflow.getId());
+            com.orynx.orchestrator.workflow.version.WorkflowVersion pinnedVersion = preResolvedVersion;
+            List<TaskExecutionRequest> taskRequests = preResolvedTaskRequests.isEmpty()
+                    ? resolveTaskRequestsFromVersionOrDb(pinnedVersion, workflow.getId())
+                    : preResolvedTaskRequests;
 
             if (pinnedVersion != null && versionNumber != null && !Objects.equals(versionNumber, updatedWorkflow.getCurrentVersion())) {
                 replaceWorkflowTasksFromDefinition(updatedWorkflow, taskRequests);
@@ -533,12 +544,45 @@ public class WorkflowService {
         }
     }
 
+    private void validateAgentAssignments(DagValidator.ValidatedDag validatedDag, Long userId) {
+        if (agentService == null || validatedDag == null) {
+            return;
+        }
+        for (DagValidator.ValidatedTaskSpec spec : validatedDag.topologicalTasks()) {
+            if (spec.agentKey() != null && !spec.agentKey().isBlank()) {
+                String capKey = extractCapabilityKey(spec.config());
+                agentService.validateAgentAssignment(userId, spec.agentKey(), capKey);
+            }
+        }
+    }
+
+    private void validateAgentAssignmentsForTasks(List<TaskExecutionRequest> taskRequests, Long userId) {
+        if (agentService == null || taskRequests == null || taskRequests.isEmpty()) {
+            return;
+        }
+        for (TaskExecutionRequest req : taskRequests) {
+            if (req.getAgentKey() != null && !req.getAgentKey().isBlank()) {
+                String capKey = extractCapabilityKey(req.getConfig());
+                agentService.validateAgentAssignment(userId, req.getAgentKey(), capKey);
+            }
+        }
+    }
+
+    private String extractCapabilityKey(Map<String, Object> config) {
+        if (config == null) {
+            return null;
+        }
+        Object raw = config.get("capabilityKey");
+        return (raw instanceof String s && !s.isBlank()) ? s.trim() : null;
+    }
+
     private void persistValidatedDagTasks(Workflow workflow, DagValidator.ValidatedDag validatedDag) {
         List<WorkflowTask> entities = validatedDag.topologicalTasks().stream()
                 .map(spec -> WorkflowTask.builder()
                         .taskKey(spec.taskKey())
                         .name(spec.name())
                         .taskType(spec.taskType())
+                        .agentKey(spec.agentKey())
                         .executionOrder(spec.executionOrder())
                         .dependsOnJson(toJsonSafe(spec.dependsOn()))
                         .configJson(spec.config().isEmpty() ? null : toJsonSafe(spec.config()))
@@ -585,6 +629,7 @@ public class WorkflowService {
                 .maxRetries(task.getMaxRetries())
                 .retryPolicy(task.getRetryPolicyJson() != null && !task.getRetryPolicyJson().isBlank()
                         ? fromConfigJson(task.getRetryPolicyJson()) : null)
+                .agentKey(task.getAgentKey())
                 .build();
     }
 
@@ -1154,6 +1199,19 @@ public class WorkflowService {
 
         WorkflowStateValidator.validateTransition(workflow.getStatus(), WorkflowStatus.RUNNING, "retry");
 
+        List<WorkflowTask> preCheckWorkflowTasks =
+                workflowTaskRepository.findByWorkflowIdOrderByExecutionOrder(workflowId);
+        Optional<WorkflowExecution> priorExecutionOpt =
+                workflowExecutionRepository.findFirstByWorkflowIdOrderByStartedAtDescIdDesc(workflowId)
+                        .or(() -> workflowExecutionRepository.findFirstByWorkflowIdOrderByStartedAtDesc(workflowId));
+        com.orynx.orchestrator.workflow.version.WorkflowVersion pinnedVersion = priorExecutionOpt
+                .map(prior -> resolveVersionByIdOrNumber(workflowId, prior.getVersionId(), prior.getVersionNumber()))
+                .orElseGet(() -> resolveVersionForStart(workflow, null));
+        List<TaskExecutionRequest> taskRequests = pinnedVersion != null
+                ? resolveTaskRequestsFromVersionOrDb(pinnedVersion, workflowId)
+                : preCheckWorkflowTasks.stream().map(this::toTaskExecutionRequest).toList();
+        validateAgentAssignmentsForTasks(taskRequests, workflow.getUserId());
+
         if (workflowAdmissionController != null) {
             workflowAdmissionController.tryAdmit(workflow.getId(), workflow.getUserId());
         }
@@ -1167,9 +1225,7 @@ public class WorkflowService {
             Workflow updatedWorkflow =
                     workflowRepository.save(workflow);
 
-            List<WorkflowTask> workflowTasks =
-                    workflowTaskRepository
-                            .findByWorkflowIdOrderByExecutionOrder(workflowId);
+            List<WorkflowTask> workflowTasks = preCheckWorkflowTasks;
 
             workflowTasks.forEach(task -> {
                 task.setStatus(TaskStatus.PENDING);
@@ -1182,21 +1238,10 @@ public class WorkflowService {
 
             workflowTaskRepository.saveAll(workflowTasks);
 
-            Optional<WorkflowExecution> priorExecutionOpt =
-                    workflowExecutionRepository.findFirstByWorkflowIdOrderByStartedAtDescIdDesc(workflowId)
-                            .or(() -> workflowExecutionRepository.findFirstByWorkflowIdOrderByStartedAtDesc(workflowId));
             long nextExecutionGeneration = priorExecutionOpt
                     .map(WorkflowExecution::getExecutionGeneration)
                     .filter(Objects::nonNull)
                     .orElse(1L) + 1L;
-
-            com.orynx.orchestrator.workflow.version.WorkflowVersion pinnedVersion = priorExecutionOpt
-                    .map(prior -> resolveVersionByIdOrNumber(workflowId, prior.getVersionId(), prior.getVersionNumber()))
-                    .orElseGet(() -> resolveVersionForStart(updatedWorkflow, null));
-
-            List<TaskExecutionRequest> taskRequests = pinnedVersion != null
-                    ? resolveTaskRequestsFromVersionOrDb(pinnedVersion, workflowId)
-                    : workflowTasks.stream().map(this::toTaskExecutionRequest).toList();
 
             if (pinnedVersion != null) {
                 replaceWorkflowTasksFromDefinition(updatedWorkflow, taskRequests);
@@ -1331,6 +1376,7 @@ public class WorkflowService {
 
         DagValidator.ValidatedDag validatedDag = dagValidator.validateAndNormalize(request.getTasks());
         validateSecretOwnership(validatedDag, userId);
+        validateAgentAssignments(validatedDag, userId);
 
         Workflow dependsOn = null;
         if (request.getDependsOnWorkflowId() != null) {
@@ -1354,6 +1400,7 @@ public class WorkflowService {
                         .executionOrder(spec.executionOrder())
                         .maxRetries(spec.maxRetries())
                         .retryPolicy(spec.retryPolicy())
+                        .agentKey(spec.agentKey())
                         .build())
                 .toList();
 
@@ -1523,6 +1570,7 @@ public class WorkflowService {
             WorkflowStatus previousStatus = workflow.getStatus();
 
             List<TaskExecutionRequest> taskRequests = resolveTaskRequestsFromVersionOrDb(pinnedVersion, workflow.getId());
+            validateAgentAssignmentsForTasks(taskRequests, workflow.getUserId());
             if (activeCount == 0 && pinnedVersion != null && (!wasCreated || requestedVersion != null)) {
                 replaceWorkflowTasksFromDefinition(workflow, taskRequests);
             }
@@ -1753,6 +1801,7 @@ public class WorkflowService {
                         .taskKey(req.getTaskKey())
                         .name(req.getName())
                         .taskType(req.getTaskType() != null ? req.getTaskType() : "NOOP")
+                        .agentKey(req.getAgentKey())
                         .executionOrder(req.getExecutionOrder())
                         .dependsOnJson(req.getDependsOn() != null ? toJsonSafe(req.getDependsOn()) : null)
                         .configJson(req.getConfig() != null && !req.getConfig().isEmpty() ? toJsonSafe(req.getConfig()) : null)
@@ -1969,6 +2018,7 @@ public class WorkflowService {
                         .taskKey(et.getTaskKey())
                         .name(et.getName())
                         .taskType(et.getTaskType())
+                        .agentKey(et.getAgentKey())
                         .status(et.getStatus())
                         .executionOrder(et.getExecutionOrder())
                         .dependsOnJson(et.getDependsOnJson())
@@ -2322,6 +2372,7 @@ public class WorkflowService {
                     .taskKey(key)
                     .name(req.getName())
                     .taskType(req.getTaskType() != null ? req.getTaskType() : "NOOP")
+                    .agentKey(req.getAgentKey())
                     .status(TaskStatus.PENDING)
                     .executionOrder(req.getExecutionOrder() != null ? req.getExecutionOrder() : i + 1)
                     .dependsOnJson(toExecutionTaskJson(req.getDependsOn()))

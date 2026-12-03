@@ -2,6 +2,7 @@ package com.orynx.orchestrator.outbox;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.orynx.orchestrator.agent.AgentMessageEvent;
 import com.orynx.orchestrator.common.observability.KafkaTraceContextPropagator;
 import com.orynx.orchestrator.common.observability.ObservabilitySanitizer;
 import com.orynx.orchestrator.event.dto.WorkflowCancelledEvent;
@@ -321,6 +322,7 @@ public class OrchestratorOutboxRelay {
             case "WorkflowCancelledEvent" -> WorkflowCancelledEvent.class;
             case "WorkflowPausedEvent" -> WorkflowPausedEvent.class;
             case "WorkflowResumedEvent" -> WorkflowResumedEvent.class;
+            case "AgentMessageEvent" -> AgentMessageEvent.class;
             default -> throw new IllegalArgumentException("Unsupported outbox eventType: " + eventType);
         };
     }

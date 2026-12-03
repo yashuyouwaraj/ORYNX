@@ -50,6 +50,15 @@ public class ExecutionEventConsumer {
     @Autowired(required = false)
     private com.orynx.orchestrator.hitl.HumanWaitService humanWaitService;
 
+    @Autowired(required = false)
+    private com.orynx.orchestrator.agent.AgentMessageRepository agentMessageRepository;
+
+    @Autowired(required = false)
+    private com.orynx.orchestrator.outbox.OutboxWriter outboxWriter;
+
+    private final com.fasterxml.jackson.databind.ObjectMapper handoffDepsMapper =
+            new com.fasterxml.jackson.databind.ObjectMapper();
+
     @PersistenceContext
     private EntityManager entityManager;
 
@@ -150,6 +159,7 @@ public class ExecutionEventConsumer {
                 task.setStatus(TaskStatus.RUNNING);
                 task.setStartedAt(System.currentTimeMillis());
                 workflowTaskRepository.save(task);
+                String taskAgentKey = resolveAgentKey(event.getAgentKey(), task.getAgentKey());
                 recordConsumerEvent(com.orynx.orchestrator.workflow.event.WorkflowEventRecorder.RecordRequest.builder()
                         .workflowId(event.getWorkflowId())
                         .taskId(task.getId())
@@ -160,11 +170,12 @@ public class ExecutionEventConsumer {
                         .eventType("TASK_STARTED")
                         .eventCategory("TASK")
                         .sourceService("execution-service")
-                        .actorType("WORKER")
+                        .actorType(taskAgentKey != null ? "AGENT" : "WORKER")
                         .previousState(TaskStatus.PENDING.name())
                         .newState(TaskStatus.RUNNING.name())
                         .outcome("INFO")
                         .message("Task " + task.getName() + " started")
+                        .metadata(taskAgentKey != null ? java.util.Map.of("agentKey", taskAgentKey) : null)
                         .build());
                 return;
             }
@@ -367,6 +378,18 @@ public class ExecutionEventConsumer {
                 case SKIPPED -> "INFO";
                 default -> "INFO";
             };
+            String completedAgentKey = resolveAgentKey(event.getAgentKey(), task.getAgentKey());
+            java.util.Map<String, Object> completedMeta = null;
+            if (event.getAttempts() > 1 || completedAgentKey != null) {
+                completedMeta = new java.util.LinkedHashMap<>();
+                if (event.getAttempts() > 1) {
+                    completedMeta.put("attempts", event.getAttempts());
+                    completedMeta.put("retried", true);
+                }
+                if (completedAgentKey != null) {
+                    completedMeta.put("agentKey", completedAgentKey);
+                }
+            }
             recordConsumerEvent(com.orynx.orchestrator.workflow.event.WorkflowEventRecorder.RecordRequest.builder()
                     .workflowId(event.getWorkflowId())
                     .taskId(task.getId())
@@ -377,7 +400,7 @@ public class ExecutionEventConsumer {
                     .eventType(taskEvtType)
                     .eventCategory("TASK")
                     .sourceService("execution-service")
-                    .actorType("WORKER")
+                    .actorType(completedAgentKey != null ? "AGENT" : "WORKER")
                     .previousState(TaskStatus.RUNNING.name())
                     .newState(targetStatus.name())
                     .outcome(taskOutcome)
@@ -386,9 +409,7 @@ public class ExecutionEventConsumer {
                     .message(targetStatus == TaskStatus.FAILED && task.getErrorMessage() != null
                             ? task.getErrorMessage()
                             : "Task " + task.getName() + " transitioned to " + targetStatus)
-                    .metadata(event.getAttempts() > 1
-                            ? java.util.Map.of("attempts", event.getAttempts(), "retried", true)
-                            : null)
+                    .metadata(completedMeta)
                     .build());
             if (targetStatus == TaskStatus.SKIPPED && event.getSkipReason() != null && !event.getSkipReason().isBlank()) {
                 String safeSkipReason = switch (event.getSkipReason().trim().toUpperCase(java.util.Locale.ROOT)) {
@@ -425,6 +446,9 @@ public class ExecutionEventConsumer {
                 }
             } else {
                 log.warn("Execution record not found for workflow {}", event.getWorkflowId());
+            }
+            if (targetStatus == TaskStatus.COMPLETED && execution != null) {
+                emitAgentHandoffsIfApplicable(workflowOptional.orElse(null), execution, task, event);
             }
         }
         }
@@ -798,6 +822,158 @@ public class ExecutionEventConsumer {
             execution.setExecutionGeneration(eventGeneration);
         }
         return false;
+    }
+
+    private String resolveAgentKey(String eventAgentKey, String taskAgentKey) {
+        if (eventAgentKey != null && !eventAgentKey.isBlank()) {
+            return eventAgentKey.trim();
+        }
+        if (taskAgentKey != null && !taskAgentKey.isBlank()) {
+            return taskAgentKey.trim();
+        }
+        return null;
+    }
+
+    /**
+     * Step 65: Atomically persists durable agent_messages handoff records and enqueues
+     * AgentMessageEvent records to the transactional outbox (keyed by executionId) for
+     * valid transitions from an agent-assigned completed task to agent-assigned downstream tasks.
+     */
+    private void emitAgentHandoffsIfApplicable(
+            Workflow workflow,
+            WorkflowExecution execution,
+            WorkflowTask sourceTask,
+            TaskCompletedEvent event
+    ) {
+        if (agentMessageRepository == null || workflowExecutionTaskRepository == null
+                || execution == null || execution.getId() == null) {
+            return;
+        }
+        Long userId = workflow != null ? workflow.getUserId() : null;
+        if (userId == null) {
+            return;
+        }
+        String sourceTaskKey = (event.getTaskKey() != null && !event.getTaskKey().isBlank())
+                ? event.getTaskKey().trim()
+                : sourceTask.getTaskKey();
+        if (sourceTaskKey == null || sourceTaskKey.isBlank()) {
+            return;
+        }
+
+        java.util.List<WorkflowExecutionTask> execTasks =
+                workflowExecutionTaskRepository.findByExecutionIdOrderByExecutionOrderAscIdAsc(execution.getId());
+        if (execTasks == null || execTasks.isEmpty()) {
+            return;
+        }
+
+        String sourceAgentKey = resolveAgentKey(event.getAgentKey(), sourceTask.getAgentKey());
+        if (sourceAgentKey == null) {
+            for (WorkflowExecutionTask et : execTasks) {
+                if (sourceTaskKey.equals(et.getTaskKey()) && et.getAgentKey() != null && !et.getAgentKey().isBlank()) {
+                    sourceAgentKey = et.getAgentKey().trim();
+                    break;
+                }
+            }
+        }
+        if (sourceAgentKey == null) {
+            return;
+        }
+
+        long generation = event.getGeneration() != null
+                ? event.getGeneration()
+                : (execution.getExecutionGeneration() != null ? execution.getExecutionGeneration() : 1L);
+        String sanitizedPayload = null;
+        if (event.getOutputJson() != null && !event.getOutputJson().isBlank()) {
+            String redacted = com.orynx.orchestrator.common.observability.ObservabilitySanitizer
+                    .redactSensitiveText(event.getOutputJson());
+            sanitizedPayload = redacted.length() > 16_384 ? redacted.substring(0, 16_384) : redacted;
+        }
+        String rawCorr = org.slf4j.MDC.get(com.orynx.orchestrator.common.observability.KafkaTraceContextPropagator.MDC_CORRELATION_ID);
+        String correlationId = (rawCorr != null && !rawCorr.isBlank())
+                ? (rawCorr.length() > 128 ? rawCorr.substring(0, 128) : rawCorr)
+                : null;
+        long now = System.currentTimeMillis();
+
+        for (WorkflowExecutionTask candidate : execTasks) {
+            if (candidate.getAgentKey() == null || candidate.getAgentKey().isBlank()) {
+                continue;
+            }
+            if (sourceTaskKey.equals(candidate.getTaskKey())) {
+                continue;
+            }
+            java.util.List<String> deps = parseDependsOnJson(candidate.getDependsOnJson());
+            if (!deps.contains(sourceTaskKey)) {
+                continue;
+            }
+
+            String targetAgentKey = candidate.getAgentKey().trim();
+            String idempotencyKey = "exec:" + execution.getId()
+                    + ":gen:" + generation
+                    + ":from:" + sourceTaskKey
+                    + ":to:" + candidate.getTaskKey();
+
+            int inserted = agentMessageRepository.insertIfAbsent(
+                    userId,
+                    event.getWorkflowId(),
+                    execution.getId(),
+                    generation,
+                    sourceAgentKey,
+                    targetAgentKey,
+                    sourceTaskKey,
+                    candidate.getTaskKey(),
+                    com.orynx.orchestrator.agent.AgentMessage.TYPE_HANDOFF,
+                    sanitizedPayload,
+                    correlationId,
+                    idempotencyKey,
+                    now
+            );
+
+            if (inserted > 0 && outboxWriter != null && outboxWriter.isWriteEnabled()) {
+                com.orynx.orchestrator.agent.AgentMessageEvent handoffEvent =
+                        com.orynx.orchestrator.agent.AgentMessageEvent.builder()
+                                .eventId("agent-msg:" + idempotencyKey)
+                                .userId(userId)
+                                .workflowId(event.getWorkflowId())
+                                .executionId(execution.getId())
+                                .generation(generation)
+                                .fromAgentKey(sourceAgentKey)
+                                .toAgentKey(targetAgentKey)
+                                .sourceTaskKey(sourceTaskKey)
+                                .targetTaskKey(candidate.getTaskKey())
+                                .messageType(com.orynx.orchestrator.agent.AgentMessage.TYPE_HANDOFF)
+                                .payloadJson(sanitizedPayload)
+                                .correlationId(correlationId)
+                                .idempotencyKey(idempotencyKey)
+                                .timestamp(now)
+                                .build();
+                outboxWriter.enqueue(
+                        handoffEvent.getEventId(),
+                        event.getWorkflowId(),
+                        com.orynx.orchestrator.outbox.OutboxWriter.AGGREGATE_TYPE_AGENT_MESSAGE,
+                        "agent-exec:" + execution.getId(),
+                        String.valueOf(execution.getId()),
+                        com.orynx.orchestrator.agent.AgentMessageEvent.EVENT_TYPE,
+                        com.orynx.orchestrator.agent.AgentMessageEvent.TOPIC,
+                        handoffEvent
+                );
+                log.info("Recorded durable agent handoff: executionId={}, {}({}) -> {}({})",
+                        execution.getId(), sourceAgentKey, sourceTaskKey, targetAgentKey, candidate.getTaskKey());
+            }
+        }
+    }
+
+    private java.util.List<String> parseDependsOnJson(String dependsOnJson) {
+        if (dependsOnJson == null || dependsOnJson.isBlank()) {
+            return java.util.List.of();
+        }
+        try {
+            return handoffDepsMapper.readValue(
+                    dependsOnJson,
+                    new com.fasterxml.jackson.core.type.TypeReference<java.util.List<String>>() {}
+            );
+        } catch (Exception ex) {
+            return java.util.List.of();
+        }
     }
 
     private void recordConsumerEvent(com.orynx.orchestrator.workflow.event.WorkflowEventRecorder.RecordRequest req) {
