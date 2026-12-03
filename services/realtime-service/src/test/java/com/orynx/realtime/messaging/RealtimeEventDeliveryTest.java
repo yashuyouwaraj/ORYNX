@@ -1,0 +1,174 @@
+package com.orynx.realtime.messaging;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.orynx.realtime.event.AgentMessageEvent;
+import com.orynx.realtime.event.AgentMessagePayload;
+import com.orynx.realtime.event.TaskExecutionEvent;
+import com.orynx.realtime.event.WorkflowRealtimeEvent;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.messaging.simp.SimpMessagingTemplate;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.*;
+
+class RealtimeEventDeliveryTest {
+
+    private SimpMessagingTemplate messagingTemplate;
+    private ObjectMapper objectMapper;
+
+    @BeforeEach
+    void setUp() {
+        messagingTemplate = mock(SimpMessagingTemplate.class);
+        objectMapper = new ObjectMapper();
+    }
+
+    @Test
+    void workflowTaskAndAgentEventsDeliverToTenantScopedStompDestinationsWithoutLeakingUserId() throws Exception {
+        RealtimeFanoutService fanoutService = new RealtimeFanoutService(
+                messagingTemplate, null, objectMapper, null, false, "orynx:realtime:fanout"
+        );
+        RealtimeKafkaConsumer consumer = new RealtimeKafkaConsumer(fanoutService);
+
+        // 1. Workflow event
+        WorkflowRealtimeEvent wfEvent = WorkflowRealtimeEvent.builder()
+                .workflowId(55L)
+                .executionId(12L)
+                .workflowName("Daily Sync")
+                .status("RUNNING")
+                .userId(99L)
+                .build();
+        consumer.consumeWorkflowEvent(wfEvent);
+
+        ArgumentCaptor<Object> wfCaptor = ArgumentCaptor.forClass(Object.class);
+        verify(messagingTemplate).convertAndSend(eq("/topic/workflows/55"), wfCaptor.capture());
+        verify(messagingTemplate).convertAndSendToUser(eq("99"), eq("/queue/workflows"), eq(wfEvent));
+        assertFalse(objectMapper.writeValueAsString(wfCaptor.getValue()).contains("userId"));
+
+        // 2. Task execution event
+        TaskExecutionEvent taskEvent = TaskExecutionEvent.builder()
+                .workflowId(55L)
+                .executionId(12L)
+                .taskId(300L)
+                .taskName("fetch_orders")
+                .status("COMPLETED")
+                .userId(99L)
+                .build();
+        consumer.consumeTaskEvent(taskEvent);
+
+        verify(messagingTemplate).convertAndSend(eq("/topic/workflows/55/tasks"), eq(taskEvent));
+        verify(messagingTemplate).convertAndSendToUser(eq("99"), eq("/queue/tasks"), eq(taskEvent));
+        assertFalse(objectMapper.writeValueAsString(taskEvent).contains("userId"));
+
+        // 3. Agent message handoff event (sanitized, userId omitted)
+        AgentMessageEvent agentEvent = AgentMessageEvent.builder()
+                .workflowId(55L)
+                .executionId(12L)
+                .userId(99L)
+                .generation(2L)
+                .fromAgentKey("planner\r\n")
+                .toAgentKey("reviewer\t")
+                .sourceTaskKey("plan")
+                .targetTaskKey("review")
+                .messageType("HANDOFF")
+                .payloadJson("{\"summary\":\"ok\"}")
+                .idempotencyKey("idem-1")
+                .timestamp(1700000000000L)
+                .build();
+        consumer.consumeAgentMessage(agentEvent);
+
+        ArgumentCaptor<Object> agentCaptor = ArgumentCaptor.forClass(Object.class);
+        verify(messagingTemplate).convertAndSend(eq("/topic/workflows/55/agent-messages"), agentCaptor.capture());
+        verify(messagingTemplate).convertAndSendToUser(eq("99"), eq("/queue/agent-messages"), any(AgentMessagePayload.class));
+
+        AgentMessagePayload delivered = assertInstanceOf(AgentMessagePayload.class, agentCaptor.getValue());
+        assertEquals("planner", delivered.getFromAgentKey());
+        assertEquals("reviewer", delivered.getToAgentKey());
+        assertFalse(objectMapper.writeValueAsString(delivered).contains("userId"));
+    }
+
+    @Test
+    void redisPubSubFanoutPublishesAndDeliversAcrossReplicasWithLocalFallbackOnRedisFailure() {
+        StringRedisTemplate redisTemplate = mock(StringRedisTemplate.class);
+        RealtimeFanoutService fanoutService = new RealtimeFanoutService(
+                messagingTemplate, redisTemplate, objectMapper, null, true, "orynx:realtime:fanout"
+        );
+        RealtimeKafkaConsumer consumer = new RealtimeKafkaConsumer(fanoutService);
+
+        WorkflowRealtimeEvent event = WorkflowRealtimeEvent.builder()
+                .workflowId(77L)
+                .workflowName("Multi-Replica Test")
+                .status("COMPLETED")
+                .userId(8L)
+                .build();
+
+        consumer.consumeWorkflowEvent(event);
+
+        ArgumentCaptor<String> redisPayloadCaptor = ArgumentCaptor.forClass(String.class);
+        verify(redisTemplate).convertAndSend(eq("orynx:realtime:fanout"), redisPayloadCaptor.capture());
+        verifyNoInteractions(messagingTemplate);
+
+        // Simulate replica receiving the Redis Pub/Sub message
+        fanoutService.handleFanoutMessage(redisPayloadCaptor.getValue());
+        verify(messagingTemplate).convertAndSend(eq("/topic/workflows/77"), any(Object.class));
+        verify(messagingTemplate).convertAndSendToUser(eq("8"), eq("/queue/workflows"), any(Object.class));
+
+        // Simulate Redis outage -> falls back to local STOMP delivery
+        doThrow(new RuntimeException("Redis down")).when(redisTemplate).convertAndSend(anyString(), anyString());
+        consumer.consumeWorkflowEvent(event);
+        verify(messagingTemplate, times(2)).convertAndSend(eq("/topic/workflows/77"), any(Object.class));
+    }
+
+    @Test
+    void malformedEventsAreSafelyIgnored() {
+        RealtimeFanoutService fanoutService = new RealtimeFanoutService(
+                messagingTemplate, null, objectMapper, null, false, "orynx:realtime:fanout"
+        );
+        RealtimeKafkaConsumer consumer = new RealtimeKafkaConsumer(fanoutService);
+
+        consumer.consumeWorkflowEvent(null);
+        consumer.consumeWorkflowEvent(new WorkflowRealtimeEvent());
+        consumer.consumeTaskEvent(null);
+        consumer.consumeTaskEvent(TaskExecutionEvent.builder().workflowId(1L).build());
+        consumer.consumeAgentMessage(null);
+        consumer.consumeAgentMessage(AgentMessageEvent.builder().workflowId(1L).build());
+        fanoutService.handleFanoutMessage("not-valid-json");
+
+        // Unauthorized destination injection via Redis Pub/Sub is rejected
+        fanoutService.handleFanoutMessage(
+                "{\"topicDestination\":\"/topic/workflows\",\"userId\":1,\"userQueueDestination\":\"/queue/admin\",\"payload\":{\"status\":\"OK\"}}"
+        );
+
+        verifyNoInteractions(messagingTemplate);
+    }
+
+    @Test
+    void agentMessagePayloadRedactsSecretsAndDropsOversizedPayloadJson() {
+        AgentMessageEvent withSecrets = AgentMessageEvent.builder()
+                .workflowId(10L)
+                .executionId(20L)
+                .fromAgentKey("a1")
+                .toAgentKey("a2")
+                .payloadJson("{\"token\":\"Bearer eyJhbGciOiJSUzI1NiJ9.abc.def\",\"ref\":\"{{secret:API_KEY}}\"}")
+                .build();
+
+        AgentMessagePayload sanitized = AgentMessagePayload.fromEvent(withSecrets);
+        assertNotNull(sanitized.getPayloadJson());
+        assertFalse(sanitized.getPayloadJson().contains("eyJhbGciOiJSUzI1NiJ9"));
+        assertFalse(sanitized.getPayloadJson().contains("{{secret:API_KEY}}"));
+        assertTrue(sanitized.getPayloadJson().contains("Bearer [REDACTED]"));
+        assertTrue(sanitized.getPayloadJson().contains("[REDACTED_SECRET]"));
+
+        AgentMessageEvent oversized = AgentMessageEvent.builder()
+                .workflowId(10L)
+                .executionId(20L)
+                .fromAgentKey("a1")
+                .toAgentKey("a2")
+                .payloadJson("{\"data\":\"" + "x".repeat(AgentMessagePayload.MAX_PAYLOAD_BYTES + 100) + "\"}")
+                .build();
+        assertNull(AgentMessagePayload.fromEvent(oversized).getPayloadJson());
+    }
+}
