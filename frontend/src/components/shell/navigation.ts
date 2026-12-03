@@ -78,6 +78,20 @@ export const PRIMARY_NAV_ITEMS: NavItem[] = [
     description: "Registered platform capabilities, schemas, and versions",
   },
   {
+    id: "agents",
+    label: "Agents",
+    href: "/agents",
+    shortcut: "G E",
+    description: "Tenant-scoped agent identities, roles, and capability allowlists",
+  },
+  {
+    id: "memory",
+    label: "Memory",
+    href: "/memory",
+    shortcut: "G M",
+    description: "Shared organizational memory explorer across ORG, WORKFLOW, AGENT, and EXECUTION scopes",
+  },
+  {
     id: "observability",
     label: "Observability",
     href: "/observability",
@@ -127,6 +141,18 @@ export function resolveRouteContext(pathname: string): {
     return {
       title: "Capability Registry",
       section: "Registry",
+    };
+  }
+  if (pathname === "/agents" || pathname.startsWith("/agents/")) {
+    return {
+      title: "Agent Registry",
+      section: "Multi-Agent",
+    };
+  }
+  if (pathname === "/memory" || pathname.startsWith("/memory/")) {
+    return {
+      title: "Memory Explorer",
+      section: "Multi-Agent",
     };
   }
   if (pathname === "/approvals" || pathname.startsWith("/approvals/")) {
