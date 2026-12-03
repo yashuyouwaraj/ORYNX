@@ -1,5 +1,6 @@
 package com.orynx.orchestrator.workflow;
 
+import com.orynx.orchestrator.agent.dto.AgentMessageResponse;
 import com.orynx.orchestrator.workflow.event.WorkflowExecutionEvent;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
@@ -62,6 +63,49 @@ public class WorkflowEventPublisher {
 
         // Step 33A: Defer ephemeral STOMP notifications until after DB commit so clients
         // never observe rolled-back workflow states.
+        if (TransactionSynchronizationManager.isSynchronizationActive()
+                && TransactionSynchronizationManager.isActualTransactionActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    sendTask.run();
+                }
+            });
+        } else {
+            sendTask.run();
+        }
+    }
+
+    /**
+     * Step 67: Streams a sanitized {@link AgentMessageResponse} handoff over STOMP to
+     * tenant-authorized workflow and user destinations, deferred until after DB commit
+     * so rolled-back handoffs are never emitted.
+     */
+    public void publishAgentMessage(Long ownerUserId, AgentMessageResponse message) {
+        if (message == null || message.getWorkflowId() == null) {
+            return;
+        }
+        Long resolvedOwner = ownerUserId;
+        if (resolvedOwner == null && workflowRepository != null) {
+            resolvedOwner = workflowRepository.findById(message.getWorkflowId())
+                    .map(Workflow::getUserId)
+                    .orElse(null);
+        }
+        final Long finalOwnerUserId = resolvedOwner;
+        Runnable sendTask = () -> {
+            messagingTemplate.convertAndSend(
+                    "/topic/workflows/" + message.getWorkflowId() + "/agent-messages",
+                    message
+            );
+            if (finalOwnerUserId != null) {
+                messagingTemplate.convertAndSendToUser(
+                        String.valueOf(finalOwnerUserId),
+                        "/queue/agent-messages",
+                        message
+                );
+            }
+        };
+
         if (TransactionSynchronizationManager.isSynchronizationActive()
                 && TransactionSynchronizationManager.isActualTransactionActive()) {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {

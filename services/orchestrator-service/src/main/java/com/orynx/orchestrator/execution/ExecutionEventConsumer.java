@@ -928,34 +928,58 @@ public class ExecutionEventConsumer {
                     now
             );
 
-            if (inserted > 0 && outboxWriter != null && outboxWriter.isWriteEnabled()) {
-                com.orynx.orchestrator.agent.AgentMessageEvent handoffEvent =
-                        com.orynx.orchestrator.agent.AgentMessageEvent.builder()
-                                .eventId("agent-msg:" + idempotencyKey)
-                                .userId(userId)
-                                .workflowId(event.getWorkflowId())
-                                .executionId(execution.getId())
-                                .generation(generation)
-                                .fromAgentKey(sourceAgentKey)
-                                .toAgentKey(targetAgentKey)
-                                .sourceTaskKey(sourceTaskKey)
-                                .targetTaskKey(candidate.getTaskKey())
-                                .messageType(com.orynx.orchestrator.agent.AgentMessage.TYPE_HANDOFF)
-                                .payloadJson(sanitizedPayload)
-                                .correlationId(correlationId)
-                                .idempotencyKey(idempotencyKey)
-                                .timestamp(now)
-                                .build();
-                outboxWriter.enqueue(
-                        handoffEvent.getEventId(),
-                        event.getWorkflowId(),
-                        com.orynx.orchestrator.outbox.OutboxWriter.AGGREGATE_TYPE_AGENT_MESSAGE,
-                        "agent-exec:" + execution.getId(),
-                        String.valueOf(execution.getId()),
-                        com.orynx.orchestrator.agent.AgentMessageEvent.EVENT_TYPE,
-                        com.orynx.orchestrator.agent.AgentMessageEvent.TOPIC,
-                        handoffEvent
-                );
+            if (inserted > 0) {
+                if (outboxWriter != null && outboxWriter.isWriteEnabled()) {
+                    com.orynx.orchestrator.agent.AgentMessageEvent handoffEvent =
+                            com.orynx.orchestrator.agent.AgentMessageEvent.builder()
+                                    .eventId("agent-msg:" + idempotencyKey)
+                                    .userId(userId)
+                                    .workflowId(event.getWorkflowId())
+                                    .executionId(execution.getId())
+                                    .generation(generation)
+                                    .fromAgentKey(sourceAgentKey)
+                                    .toAgentKey(targetAgentKey)
+                                    .sourceTaskKey(sourceTaskKey)
+                                    .targetTaskKey(candidate.getTaskKey())
+                                    .messageType(com.orynx.orchestrator.agent.AgentMessage.TYPE_HANDOFF)
+                                    .payloadJson(sanitizedPayload)
+                                    .correlationId(correlationId)
+                                    .idempotencyKey(idempotencyKey)
+                                    .timestamp(now)
+                                    .build();
+                    outboxWriter.enqueue(
+                            handoffEvent.getEventId(),
+                            event.getWorkflowId(),
+                            com.orynx.orchestrator.outbox.OutboxWriter.AGGREGATE_TYPE_AGENT_MESSAGE,
+                            "agent-exec:" + execution.getId(),
+                            String.valueOf(execution.getId()),
+                            com.orynx.orchestrator.agent.AgentMessageEvent.EVENT_TYPE,
+                            com.orynx.orchestrator.agent.AgentMessageEvent.TOPIC,
+                            handoffEvent
+                    );
+                }
+                if (workflowEventPublisher != null) {
+                    final String resolvedSourceAgentKey = sourceAgentKey;
+                    final String resolvedSanitizedPayload = sanitizedPayload;
+                    com.orynx.orchestrator.agent.dto.AgentMessageResponse streamResponse =
+                            agentMessageRepository.findByIdempotencyKey(idempotencyKey)
+                                    .map(com.orynx.orchestrator.agent.dto.AgentMessageResponse::fromEntity)
+                                    .orElseGet(() -> com.orynx.orchestrator.agent.dto.AgentMessageResponse.builder()
+                                            .workflowId(event.getWorkflowId())
+                                            .executionId(execution.getId())
+                                            .generation(generation)
+                                            .fromAgentKey(resolvedSourceAgentKey)
+                                            .toAgentKey(targetAgentKey)
+                                            .sourceTaskKey(sourceTaskKey)
+                                            .targetTaskKey(candidate.getTaskKey())
+                                            .messageType(com.orynx.orchestrator.agent.AgentMessage.TYPE_HANDOFF)
+                                            .payloadJson(resolvedSanitizedPayload)
+                                            .correlationId(correlationId)
+                                            .idempotencyKey(idempotencyKey)
+                                            .createdAt(now)
+                                            .build());
+                    workflowEventPublisher.publishAgentMessage(userId, streamResponse);
+                }
                 log.info("Recorded durable agent handoff: executionId={}, {}({}) -> {}({})",
                         execution.getId(), sourceAgentKey, sourceTaskKey, targetAgentKey, candidate.getTaskKey());
             }
