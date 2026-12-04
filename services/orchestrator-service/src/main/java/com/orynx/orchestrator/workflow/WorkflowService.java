@@ -1902,11 +1902,15 @@ public class WorkflowService {
                 .build());
     }
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.orynx.orchestrator.memory.MemoryServiceClient memoryServiceClient;
+
     private void dispatchExecutionRequest(WorkflowExecutionRequestEvent event) {
         if (event.getGeneration() == null || event.getGeneration() <= 0L) {
             throw new IllegalStateException("WorkflowExecutionRequestEvent must carry positive generation");
         }
-        if (organizationalMemoryService != null
+        boolean useRemoteMemoryService = memoryServiceClient != null && memoryServiceClient.isEnabled();
+        if ((useRemoteMemoryService || organizationalMemoryService != null)
                 && event.getUserId() != null
                 && event.getWorkflowId() != null
                 && (event.getMemory() == null || event.getAgentMemories() == null)) {
@@ -1918,9 +1922,13 @@ public class WorkflowService {
                             .toList()
                     : java.util.List.of();
             com.orynx.orchestrator.memory.OrganizationalMemoryService.ExecutionMemoryBundle bundle =
-                    organizationalMemoryService.buildExecutionMemoryBundle(
-                            event.getUserId(), event.getWorkflowId(), event.getExecutionId(), assignedAgentKeys
-                    );
+                    useRemoteMemoryService
+                            ? memoryServiceClient.fetchExecutionMemoryBundle(
+                                    event.getUserId(), event.getWorkflowId(), event.getExecutionId(), assignedAgentKeys
+                            )
+                            : organizationalMemoryService.buildExecutionMemoryBundle(
+                                    event.getUserId(), event.getWorkflowId(), event.getExecutionId(), assignedAgentKeys
+                            );
             if (event.getMemory() == null) {
                 event.setMemory(bundle.memory());
             }

@@ -1,0 +1,177 @@
+package com.orynx.orchestrator.memory;
+
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.orynx.orchestrator.common.security.UserContext;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Service;
+
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
+import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+/**
+ * HTTP client for {@code memory-service}'s {@code POST /api/v1/memory/internal/snapshots}
+ * endpoint. Enabled via {@code orynx.memory.service.enabled=true} and fail-closed by default
+ * ({@code orynx.memory.service.fail-open=false}) so workflow dispatch never silently proceeds
+ * with missing memory when memory-service is unreachable or returns an error.
+ */
+@Service
+@Slf4j
+public class MemoryServiceClient {
+
+    public static final String SERVICE_AUTH_HEADER = "X-Service-Auth";
+    public static final String SNAPSHOT_PATH = "/api/v1/memory/internal/snapshots";
+
+    private final boolean enabled;
+    private final boolean failOpen;
+    private final String baseUrl;
+    private final Duration timeout;
+    private final String serviceAuthToken;
+    private final HttpClient httpClient;
+    private final ObjectMapper objectMapper = new ObjectMapper();
+
+    @Autowired
+    public MemoryServiceClient(
+            @Value("${orynx.memory.service.enabled:false}") boolean enabled,
+            @Value("${orynx.memory.service.fail-open:false}") boolean failOpen,
+            @Value("${orynx.memory.service.base-url:http://localhost:8086}") String baseUrl,
+            @Value("${orynx.memory.service.timeout-ms:2000}") long timeoutMs,
+            @Value("${orynx.internal.service-auth-token:}") String serviceAuthToken
+    ) {
+        String trimmed = baseUrl != null ? baseUrl.trim() : "http://localhost:8086";
+        String normalized = trimmed.endsWith("/") ? trimmed.substring(0, trimmed.length() - 1) : trimmed;
+        URI uri = URI.create(normalized);
+        String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase(Locale.ROOT) : "";
+        if ((!"http".equals(scheme) && !"https".equals(scheme)) || uri.getHost() == null || uri.getHost().isBlank()) {
+            throw new IllegalArgumentException("orynx.memory.service.base-url must be a valid http/https URL");
+        }
+        this.enabled = enabled;
+        this.failOpen = failOpen;
+        this.baseUrl = normalized;
+        long boundedTimeout = Math.max(200L, Math.min(10_000L, timeoutMs));
+        this.timeout = Duration.ofMillis(boundedTimeout);
+        this.serviceAuthToken = serviceAuthToken != null ? serviceAuthToken.trim() : "";
+        this.httpClient = HttpClient.newBuilder()
+                .connectTimeout(this.timeout)
+                .followRedirects(HttpClient.Redirect.NEVER)
+                .build();
+    }
+
+    public boolean isEnabled() {
+        return enabled;
+    }
+
+    public OrganizationalMemoryService.ExecutionMemoryBundle fetchExecutionMemoryBundle(
+            Long userId,
+            Long workflowId,
+            Long executionId,
+            Collection<String> agentKeys
+    ) {
+        if (userId == null || workflowId == null) {
+            return new OrganizationalMemoryService.ExecutionMemoryBundle(null, null);
+        }
+        if (serviceAuthToken.isEmpty()) {
+            return handleFailure("orynx.internal.service-auth-token is not configured for memory-service snapshot call", null);
+        }
+
+        try {
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("userId", userId);
+            payload.put("workflowId", workflowId);
+            if (executionId != null && executionId > 0) {
+                payload.put("executionId", executionId);
+            }
+            if (agentKeys != null && !agentKeys.isEmpty()) {
+                payload.put("agentKeys", List.copyOf(agentKeys));
+            }
+            String body = objectMapper.writeValueAsString(payload);
+
+            HttpRequest.Builder reqBuilder = HttpRequest.newBuilder(URI.create(baseUrl + SNAPSHOT_PATH))
+                    .POST(HttpRequest.BodyPublishers.ofString(body))
+                    .timeout(timeout)
+                    .header("Content-Type", "application/json")
+                    .header("Accept", "application/json")
+                    .header(SERVICE_AUTH_HEADER, serviceAuthToken);
+
+            // Forward user Bearer token when invoked within an authenticated user request;
+            // background executions (schedules, webhooks, retries, resumes) omit it and rely on X-Service-Auth.
+            String userToken = UserContext.getBearerToken();
+            if (userToken != null && !userToken.isBlank()) {
+                reqBuilder.header("Authorization", "Bearer " + userToken.trim());
+            }
+
+            HttpResponse<String> response = httpClient.send(reqBuilder.build(), HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() != 200) {
+                return handleFailure(
+                        "memory-service snapshot call returned HTTP " + response.statusCode()
+                                + " for workflowId=" + workflowId + ", executionId=" + executionId,
+                        null
+                );
+            }
+            String respBody = response.body();
+            if (respBody == null || respBody.isBlank()) {
+                return handleFailure("memory-service returned empty snapshot response body", null);
+            }
+            JsonNode root = objectMapper.readTree(respBody);
+            if (!root.isObject()) {
+                return handleFailure("memory-service returned non-object snapshot payload", null);
+            }
+
+            Map<String, Object> memory = null;
+            JsonNode memNode = root.get("memory");
+            if (memNode != null && !memNode.isNull()) {
+                if (!memNode.isObject()) {
+                    return handleFailure("memory-service returned malformed 'memory' field", null);
+                }
+                Map<String, Object> parsedMem = objectMapper.convertValue(memNode, new TypeReference<>() {});
+                if (!parsedMem.isEmpty()) {
+                    memory = parsedMem;
+                }
+            }
+
+            Map<String, Map<String, Object>> agentMemories = null;
+            JsonNode agentNode = root.get("agentMemories");
+            if (agentNode != null && !agentNode.isNull()) {
+                if (!agentNode.isObject()) {
+                    return handleFailure("memory-service returned malformed 'agentMemories' field", null);
+                }
+                Map<String, Map<String, Object>> parsedAgents = objectMapper.convertValue(agentNode, new TypeReference<>() {});
+                if (!parsedAgents.isEmpty()) {
+                    agentMemories = parsedAgents;
+                }
+            }
+
+            return new OrganizationalMemoryService.ExecutionMemoryBundle(memory, agentMemories);
+        } catch (MemoryServiceUnavailableException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            return handleFailure(
+                    "memory-service snapshot request failed for workflowId=" + workflowId
+                            + ", executionId=" + executionId + ": " + ex.getMessage(),
+                    ex
+            );
+        }
+    }
+
+    private OrganizationalMemoryService.ExecutionMemoryBundle handleFailure(String message, Throwable cause) {
+        if (failOpen) {
+            log.warn("MemoryServiceClient fail-open enabled; continuing without snapshot: {}", message);
+            return new OrganizationalMemoryService.ExecutionMemoryBundle(null, null);
+        }
+        log.error("MemoryServiceClient fail-closed error: {}", message);
+        throw cause != null
+                ? new MemoryServiceUnavailableException(message, cause)
+                : new MemoryServiceUnavailableException(message);
+    }
+}
