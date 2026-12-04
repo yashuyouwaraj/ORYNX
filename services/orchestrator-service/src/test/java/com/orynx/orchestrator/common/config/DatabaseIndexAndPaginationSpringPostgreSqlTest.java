@@ -75,7 +75,10 @@ class DatabaseIndexAndPaginationSpringPostgreSqlTest {
 
     private String generateToken(long userId) {
         return Jwts.builder()
+                .setId(java.util.UUID.randomUUID().toString())
                 .setSubject("audit-user-" + userId + "@orynx.test")
+                .setIssuer("orynx-auth")
+                .setAudience("orynx-platform")
                 .claim("userId", userId)
                 .setIssuedAt(new Date())
                 .setExpiration(new Date(System.currentTimeMillis() + 3600000L))

@@ -55,7 +55,10 @@ class OrchestratorActuatorOverrideSecurityTest {
     private String generateValidToken() {
         Key key = Keys.hmacShaKeyFor(jwtSecret.getBytes(StandardCharsets.UTF_8));
         return Jwts.builder()
+                .setId(java.util.UUID.randomUUID().toString())
                 .setSubject("user@orynx.io")
+                .setIssuer("orynx-auth")
+                .setAudience("orynx-platform")
                 .claim("userId", 1L)
                 .setIssuedAt(new Date())
                 .setExpiration(new Date(System.currentTimeMillis() + 3600000L))

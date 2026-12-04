@@ -64,7 +64,10 @@ class WebSocketStompIntegrationTest {
 
     private String generateTokenWithTtl(long userId, long ttlMs) {
         return Jwts.builder()
+                .setId(java.util.UUID.randomUUID().toString())
                 .setSubject("ws-user-" + userId + "@orynx.test")
+                .setIssuer("orynx-auth")
+                .setAudience("orynx-platform")
                 .claim("userId", userId)
                 .setIssuedAt(new Date())
                 .setExpiration(new Date(System.currentTimeMillis() + ttlMs))
