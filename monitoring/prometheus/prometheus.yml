@@ -29,6 +29,7 @@ scrape_configs:
           - "orchestrator-service:9100"
           - "planning-service:9100"
           - "execution-service:9100"
+          - "memory-service:9100"
 
   - job_name: otel-collector
     static_configs:
