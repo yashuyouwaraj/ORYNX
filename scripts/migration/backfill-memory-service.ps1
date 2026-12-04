@@ -35,8 +35,17 @@ Write-Output "Source total=$($audit[0]), valid=$($audit[1]), invalid_skipped=$($
 Write-Output "Target existing rows=$existingTgt"
 
 if (-not $Apply) {
-    $pending = Invoke-Psql "SELECT COUNT(*) FROM organizational_memory_entries s LEFT JOIN memory_service_entries t ON t.user_id = s.user_id AND t.scope = s.scope AND t.scope_key = s.scope_key AND t.memory_key = s.memory_key WHERE ($ValidPredicate) AND t.id IS NULL;"
-    Write-Output "Dry-run complete. Pending rows to backfill: $pending. No rows written."
+    $dryReconSql = @"
+SELECT
+  (SELECT COUNT(*) FROM organizational_memory_entries s LEFT JOIN memory_service_entries t ON t.user_id = s.user_id AND t.scope = s.scope AND t.scope_key = s.scope_key AND t.memory_key = s.memory_key WHERE ($ValidPredicate) AND t.id IS NULL),
+  (SELECT COUNT(*) FROM organizational_memory_entries s JOIN memory_service_entries t ON t.user_id = s.user_id AND t.scope = s.scope AND t.scope_key = s.scope_key AND t.memory_key = s.memory_key WHERE ($ValidPredicate) AND (t.value_json IS DISTINCT FROM s.value_json OR t.tags_json IS DISTINCT FROM s.tags_json OR t.source_agent_key IS DISTINCT FROM s.source_agent_key OR t.source_execution_id IS DISTINCT FROM s.source_execution_id OR t.expires_at IS DISTINCT FROM s.expires_at OR t.version IS DISTINCT FROM s.version)),
+  (SELECT COUNT(*) FROM organizational_memory_entries s JOIN memory_service_entries t ON t.id = s.id WHERE ($ValidPredicate) AND (t.user_id IS DISTINCT FROM s.user_id OR t.scope IS DISTINCT FROM s.scope OR t.scope_key IS DISTINCT FROM s.scope_key OR t.memory_key IS DISTINCT FROM s.memory_key));
+"@
+    $dryRecon = (Invoke-Psql $dryReconSql).Split("|")
+    $pending = $dryRecon[0]
+    $dryMismatched = $dryRecon[1]
+    $dryIdConflicts = $dryRecon[2]
+    Write-Output "Dry-run complete. Pending rows to backfill: $pending, mismatched_rows=$dryMismatched, id_conflicts=$dryIdConflicts. No rows written."
     exit 0
 }
 
