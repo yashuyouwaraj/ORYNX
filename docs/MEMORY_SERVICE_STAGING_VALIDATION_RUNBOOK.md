@@ -1,6 +1,6 @@
 # OrynX Memory Service — Staging Validation Runbook & Owner Checklist
 
-- **Repository baseline:** `main` / `origin/main` at `81c09e64ddfa96e1fcd8700162c677bd8c69d7c5` (clean working tree).
+- **Repository baseline:** `main` / `origin/main` at the approved staging-release SHA (clean working tree; incorporates baseline `81c09e64ddfa96e1fcd8700162c677bd8c69d7c5` and this runbook/dry-run update).
 - **Status:** Operational runbook for review. Local rehearsal results (`step67` local E2E and `57/57` local orchestrator test runs) do **not** establish staging readiness.
 - **Excluded (separately approved future actions — no commands included here):** staging/production Kubernetes deployment (`kubectl apply`), migration `--apply` / `-Apply`, enabling `ORYNX_MEMORY_SERVICE_ENABLED=true`, switching gateway `MEMORY_SERVICE_URL` to `memory-service:8086`, and production cutover.
 
@@ -20,12 +20,12 @@ git fetch origin
 git rev-parse --abbrev-ref HEAD main origin/main
 git status --short
 
-# 2. Confirm staging Kubernetes context & read-only RBAC
+# 2. Confirm staging Kubernetes context & read-only RBAC (covers all Gate 2 resources)
 kubectl config get-contexts
-kubectl --context=<STAGING_CONTEXT> auth can-i get pods -n <STAGING_NAMESPACE>
-kubectl --context=<STAGING_CONTEXT> auth can-i get networkpolicies -n <STAGING_NAMESPACE>
-kubectl --context=<STAGING_CONTEXT> auth can-i get configmaps -n <STAGING_NAMESPACE>
-kubectl --context=<STAGING_CONTEXT> auth can-i get secrets -n <STAGING_NAMESPACE>
+for res in deployments pods services endpoints horizontalpodautoscalers ingresses networkpolicies configmaps secrets; do
+  printf "%s: " "$res"
+  kubectl --context=<STAGING_CONTEXT> auth can-i get "$res" -n <STAGING_NAMESPACE>
+done
 
 # 3. Confirm non-production staging DB identity (no credentials printed)
 psql -h <STAGING_PG_HOST> -p <STAGING_PG_PORT> -U <STAGING_PG_USER> -d <STAGING_PG_DB> \
@@ -34,8 +34,8 @@ psql -h <STAGING_PG_HOST> -p <STAGING_PG_PORT> -U <STAGING_PG_USER> -d <STAGING_
 - Plus provider read-only backup status command (**provider-specific command: to confirm**).
 
 **Expected results:**
-- `main` and `origin/main` match `81c09e64ddfa96e1fcd8700162c677bd8c69d7c5`; `git status --short` is empty.
-- All four `kubectl auth can-i` checks return `yes` against the confirmed non-production `<STAGING_CONTEXT>` / `<STAGING_NAMESPACE>`.
+- `main` and `origin/main` match the approved staging-release SHA; `git status --short` is empty.
+- All `kubectl auth can-i` checks return `yes` against the confirmed non-production `<STAGING_CONTEXT>` / `<STAGING_NAMESPACE>`.
 - PostgreSQL returns PostgreSQL 17 and the positively identified non-production `<STAGING_PG_DB>`.
 - Staging backup/snapshot status is `available`/`completed` with a confirmed restore path (**to confirm**).
 
@@ -259,7 +259,7 @@ ORYNX_E2E_GATEWAY_URL="<STAGING_GATEWAY_URL>" \
 
 | # | Owner Group & Item | Exact Question / Evidence Request | Owner Response | Status | Runbook Gate | Blocks |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | **Kubernetes / Platform** — Staging context & namespace | Provide non-production `<STAGING_CONTEXT>` and `<STAGING_NAMESPACE>`, confirm production isolation, and confirm out-of-band read-only `kubectl` access (`get` on `pods`, `networkpolicies`, `configmaps`, `secrets`). | | `Unconfirmed` | Gate 1, Gate 2, Gate 5A | Read-only validation |
+| 1 | **Kubernetes / Platform** — Staging context & namespace | Provide non-production `<STAGING_CONTEXT>` and `<STAGING_NAMESPACE>`, confirm production isolation, and confirm out-of-band read-only `kubectl` access (`get` on `deployments`, `pods`, `services`, `endpoints`, `horizontalpodautoscalers`, `ingresses`, `networkpolicies`, `configmaps`, `secrets`). | | `Unconfirmed` | Gate 1, Gate 2, Gate 5A | Read-only validation |
 | 2 | **Kubernetes / Platform** — Deployment status (Path A vs Path B) | Confirm whether `memory-service` is already deployed in `<STAGING_NAMESPACE>` (Path A) or requires a separately approved staging deploy (Path B); if `<STAGING_NAMESPACE>` ≠ `orynx`, confirm expected `orchestrator-service` DNS name. | | `Unconfirmed` | Gate 2 | Read-only validation (stops at Gate 2 if Path B) |
 | 3 | **Kubernetes / Platform** — Staging Gateway endpoint | Provide reachable isolated `<STAGING_GATEWAY_URL>` for read-only edge probes (and later Step 67 E2E if approved). | | `Unconfirmed` | Gate 4, Gate 5B | Read-only validation |
 | 4 | **Kubernetes / Platform** — Optional `pods/exec` RBAC | Confirm whether `create pods/exec` is granted for direct in-pod readiness checks, or if Gate 5A will rely solely on read-only `kubectl get/describe pods`. | | `Unconfirmed` | Gate 5A | Optional (does not block read-only validation) |
