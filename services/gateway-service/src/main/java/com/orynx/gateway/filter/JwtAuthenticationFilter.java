@@ -108,6 +108,12 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
                     httpHeaders.remove(HEADER_SERVICE_AUTH);
                 });
 
+        // Never expose internal service-to-service endpoints through the public gateway
+        if (isInternalServicePath(request)) {
+            exchange.getResponse().setStatusCode(org.springframework.http.HttpStatus.NOT_FOUND);
+            return exchange.getResponse().setComplete();
+        }
+
         // Whitelist public endpoints and CORS preflight OPTIONS requests
         if (org.springframework.http.HttpMethod.OPTIONS.equals(request.getMethod()) || isPublicRequest(request)) {
             return chain.filter(exchange.mutate().request(mutatedRequestBuilder.build()).build());
@@ -213,6 +219,46 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
         }
         if (rawPath.startsWith("/ws/")) {
             return true;
+        }
+        return false;
+    }
+
+    static boolean isInternalServicePath(ServerHttpRequest request) {
+        if (request == null) {
+            return false;
+        }
+        String rawPath = GatewayJwtSupport.extractRawPath(request);
+        String decodedPath = request.getPath().pathWithinApplication().value();
+        return matchesInternalPrefix(rawPath) || matchesInternalPrefix(decodedPath);
+    }
+
+    private static boolean matchesInternalPrefix(String path) {
+        if (path == null) {
+            return false;
+        }
+        String candidate = path;
+        for (int pass = 0; pass < 3; pass++) {
+            String normalized = candidate.toLowerCase(java.util.Locale.ROOT);
+            if (normalized.startsWith("/api/v1/internal/")
+                    || "/api/v1/internal".equals(normalized)
+                    || normalized.startsWith("/api/v1/memory/internal/")
+                    || "/api/v1/memory/internal".equals(normalized)
+                    || normalized.contains("/api/v1/internal/")
+                    || normalized.contains("/api/v1/memory/internal/")) {
+                return true;
+            }
+            if (candidate.indexOf('%') < 0) {
+                break;
+            }
+            try {
+                String decoded = java.net.URLDecoder.decode(candidate, java.nio.charset.StandardCharsets.UTF_8);
+                if (decoded.equals(candidate)) {
+                    break;
+                }
+                candidate = decoded;
+            } catch (IllegalArgumentException ex) {
+                break;
+            }
         }
         return false;
     }
