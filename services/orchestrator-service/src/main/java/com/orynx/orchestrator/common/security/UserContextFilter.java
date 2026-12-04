@@ -7,8 +7,9 @@ import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.MediaType;
@@ -17,18 +18,20 @@ import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE)
-@RequiredArgsConstructor
 @Slf4j
 public class UserContextFilter extends OncePerRequestFilter {
 
     public static final String HEADER_USER_ID = "X-User-Id";
     public static final String HEADER_USER_EMAIL = "X-User-Email";
+    public static final String HEADER_SERVICE_AUTH = "X-Service-Auth";
+    private static final String INTERNAL_API_PREFIX = "/api/v1/internal/";
 
     private static final List<String> PUBLIC_PATH_PREFIXES = List.of(
             "/api/v1/platform",
@@ -43,6 +46,20 @@ public class UserContextFilter extends OncePerRequestFilter {
     );
 
     private final OrchestratorJwtService orchestratorJwtService;
+    private final String internalServiceAuthToken;
+
+    public UserContextFilter(OrchestratorJwtService orchestratorJwtService) {
+        this(orchestratorJwtService, "");
+    }
+
+    @Autowired
+    public UserContextFilter(
+            OrchestratorJwtService orchestratorJwtService,
+            @Value("${orynx.internal.service-auth-token:}") String internalServiceAuthToken
+    ) {
+        this.orchestratorJwtService = orchestratorJwtService;
+        this.internalServiceAuthToken = internalServiceAuthToken != null ? internalServiceAuthToken.trim() : "";
+    }
 
     @Override
     protected void doFilterInternal(
@@ -55,6 +72,11 @@ public class UserContextFilter extends OncePerRequestFilter {
 
         if (isPublicPath(request)) {
             filterChain.doFilter(request, response);
+            return;
+        }
+
+        if (path != null && path.startsWith(INTERNAL_API_PREFIX)) {
+            handleInternalServiceRequest(request, response, filterChain, path);
             return;
         }
 
@@ -144,6 +166,55 @@ public class UserContextFilter extends OncePerRequestFilter {
         } finally {
             UserContext.clear();
         }
+    }
+
+    private void handleInternalServiceRequest(
+            HttpServletRequest request,
+            HttpServletResponse response,
+            FilterChain filterChain,
+            String path
+    ) throws ServletException, IOException {
+        String providedToken = request.getHeader(HEADER_SERVICE_AUTH);
+        if (!isValidInternalServiceToken(providedToken)) {
+            log.warn("Rejected unauthorized internal service request on {}", path);
+            writeUnauthorized(response, "Unauthorized internal service request");
+            return;
+        }
+
+        String rawUserId = request.getHeader(HEADER_USER_ID);
+        if (rawUserId == null || rawUserId.isBlank()) {
+            writeUnauthorized(response, "Missing required X-User-Id tenant context");
+            return;
+        }
+
+        long tenantUserId;
+        try {
+            tenantUserId = Long.parseLong(rawUserId.trim());
+            if (tenantUserId <= 0) {
+                writeUnauthorized(response, "Invalid X-User-Id tenant context");
+                return;
+            }
+        } catch (NumberFormatException ex) {
+            writeUnauthorized(response, "Malformed X-User-Id tenant context");
+            return;
+        }
+
+        try {
+            UserContext.set(tenantUserId, "internal-service", null);
+            filterChain.doFilter(request, response);
+        } finally {
+            UserContext.clear();
+        }
+    }
+
+    private boolean isValidInternalServiceToken(String provided) {
+        if (internalServiceAuthToken.isEmpty() || provided == null || provided.isBlank()) {
+            return false;
+        }
+        return MessageDigest.isEqual(
+                internalServiceAuthToken.getBytes(StandardCharsets.UTF_8),
+                provided.trim().getBytes(StandardCharsets.UTF_8)
+        );
     }
 
     private boolean isPublicPath(HttpServletRequest request) {

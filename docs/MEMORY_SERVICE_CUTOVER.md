@@ -23,11 +23,11 @@
 ## 2. Contract & Cutover Prerequisites (Before Migrating Traffic)
 `gateway-service` route `orchestrator-memory` (`/api/v1/memory/**`) still targets `orchestrator-service:8082`. Complete these steps before cutover:
 
-1. **Missing orchestrator ownership endpoints (`agentKey`, `executionId`, and background callers):**
-   - `OrchestratorScopeOwnershipClient.ownsWorkflow` calls `GET /api/v1/workflows/{workflowId}`, which already exists in `orchestrator-service`.
-   - `OrchestratorScopeOwnershipClient.ownsAgent` currently calls `GET /api/v1/agents/{agentKey}`, but `orchestrator-service` (`AgentController`) only exposes `GET /api/v1/agents/{agentId}` with a **numeric `Long` ID** (plus paginated `GET /api/v1/agents`). Passing a string `agentKey` returns `400 Bad Request` and fails closed. Adding a tenant-scoped agent-by-key lookup endpoint in `orchestrator-service` is a required cutover prerequisite.
-   - For `EXECUTION` scope upserts or `sourceExecutionId` provenance (where `workflowId` is not supplied in `UpsertMemoryRequest`), `OrchestratorScopeOwnershipClient` calls `GET /api/v1/executions/{executionId}` and fails closed if absent. Adding a tenant-scoped execution-by-ID lookup endpoint in `orchestrator-service` is required before enabling live `EXECUTION` writes through `memory-service`.
-   - For `POST /api/v1/memory/internal/snapshots`, background callers (schedules, webhook triggers, HITL resumes, retries) authenticate with `X-Service-Auth` and do not have a user Bearer JWT; `OrchestratorScopeOwnershipClient` currently fails closed without a Bearer token, omitting `EXECUTION` and `AGENT` scopes. Before cutover, add an internal `X-Service-Auth` ownership-verification endpoint on `orchestrator-service` (or formalize an explicit `X-Service-Auth` trust contract for internal snapshot callers).
+1. **Orchestrator ownership contracts (Completed on `feat/memory-ownership`):**
+   - `GET /api/v1/agents/by-key/{agentKey}` — tenant-scoped agent lookup by key (preserving numeric `GET /api/v1/agents/{agentId}`).
+   - `GET /api/v1/executions/{executionId}` — tenant-scoped minimal execution ownership lookup (`executionId`, `workflowId`, `status`).
+   - `GET /api/v1/internal/ownership/{workflows,executions,agents}/...` — internal service-to-service ownership verification protected by constant-time `X-Service-Auth` + `X-User-Id` in `UserContextFilter` (strictly scoped to `/api/v1/internal/**`, failing closed when unconfigured or invalid).
+   - `OrchestratorScopeOwnershipClient` in `memory-service` aligned to use `/api/v1/agents/by-key/{agentKey}`, `/api/v1/executions/{executionId}`, and `/api/v1/internal/ownership/**` for background snapshot callers without a user Bearer JWT.
 2. **Data migration from `organizational_memory_entries`:**
    - Backfill active rows from `organizational_memory_entries` into `memory_service_entries` (preserving `user_id`, `scope`, `scope_key`, `memory_key`, `value_json`, `tags_json`, provenance, `expires_at`, `version`, `created_at`, `updated_at`) during a brief write-freeze or dual-write window, then verify row counts and checksums.
 3. **Orchestrator execution dispatch integration:**
