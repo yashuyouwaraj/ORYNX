@@ -185,6 +185,9 @@ spec:
         - podSelector:
             matchLabels:
               app.kubernetes.io/name: execution-service
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: memory-service
       ports:
         - protocol: TCP
           port: 8081

@@ -5,6 +5,7 @@ import com.orynx.orchestrator.agent.AgentNotFoundException;
 import com.orynx.orchestrator.agent.AgentValidationException;
 import com.orynx.orchestrator.memory.MemoryConflictException;
 import com.orynx.orchestrator.memory.MemoryNotFoundException;
+import com.orynx.orchestrator.memory.MemoryServiceUnavailableException;
 import com.orynx.orchestrator.memory.MemoryValidationException;
 import com.orynx.orchestrator.capability.CapabilityConflictException;
 import com.orynx.orchestrator.capability.CapabilityNotFoundException;
@@ -135,6 +136,23 @@ public class GlobalExceptionHandler {
                         .timestamp(Instant.now().toString())
                         .status(HttpStatus.BAD_REQUEST.value())
                         .error(ex.getMessage())
+                        .path(request.getRequestURI())
+                        .requestId(request.getHeader("X-Request-ID"))
+                        .build()
+        );
+    }
+
+    @ExceptionHandler(MemoryServiceUnavailableException.class)
+    @ResponseStatus(HttpStatus.SERVICE_UNAVAILABLE)
+    public ResponseEntity<ApiErrorResponse> handleMemoryServiceUnavailable(
+            MemoryServiceUnavailableException ex,
+            HttpServletRequest request
+    ) {
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(
+                ApiErrorResponse.builder()
+                        .timestamp(Instant.now().toString())
+                        .status(HttpStatus.SERVICE_UNAVAILABLE.value())
+                        .error("Memory service is temporarily unavailable")
                         .path(request.getRequestURI())
                         .requestId(request.getHeader("X-Request-ID"))
                         .build()

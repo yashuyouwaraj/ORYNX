@@ -238,11 +238,11 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
         }
         String candidate = path;
         for (int pass = 0; pass < 3; pass++) {
-            String normalized = candidate.toLowerCase(java.util.Locale.ROOT);
-            if (normalized.startsWith("/api/v1/internal/")
-                    || "/api/v1/internal".equals(normalized)
-                    || normalized.startsWith("/api/v1/memory/internal/")
+            String normalized = normalizePathForInternalCheck(candidate);
+            if ("/api/v1/internal".equals(normalized)
+                    || normalized.startsWith("/api/v1/internal/")
                     || "/api/v1/memory/internal".equals(normalized)
+                    || normalized.startsWith("/api/v1/memory/internal/")
                     || normalized.contains("/api/v1/internal/")
                     || normalized.contains("/api/v1/memory/internal/")) {
                 return true;
@@ -261,6 +261,26 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
             }
         }
         return false;
+    }
+
+    private static String normalizePathForInternalCheck(String path) {
+        String unified = path.replace('\\', '/');
+        java.util.Deque<String> segments = new java.util.ArrayDeque<>();
+        for (String rawSegment : unified.split("/")) {
+            int semi = rawSegment.indexOf(';');
+            String segment = semi >= 0 ? rawSegment.substring(0, semi) : rawSegment;
+            if (segment.isEmpty() || ".".equals(segment)) {
+                continue;
+            }
+            if ("..".equals(segment)) {
+                if (!segments.isEmpty()) {
+                    segments.removeLast();
+                }
+                continue;
+            }
+            segments.addLast(segment);
+        }
+        return ("/" + String.join("/", segments)).toLowerCase(java.util.Locale.ROOT);
     }
 
     @Override

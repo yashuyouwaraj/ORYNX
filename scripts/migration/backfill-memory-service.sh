@@ -22,6 +22,10 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     --batch-size)
+      if [[ $# -lt 2 ]]; then
+        echo "ERROR: --batch-size requires an argument" >&2
+        exit 1
+      fi
       BATCH_SIZE="$2"
       shift 2
       ;;
@@ -45,12 +49,14 @@ run_psql() {
 echo "=== Memory Service Backfill ($MODE) ==="
 echo "Target DB: ${PG_HOST}:${PG_PORT}/${PG_DB} (user=${PG_USER}, batch_size=${BATCH_SIZE})"
 
+VALID_PREDICATE="s.user_id IS NOT NULL AND s.scope IN ('ORG','WORKFLOW','AGENT','EXECUTION') AND s.scope_key IS NOT NULL AND s.scope_key <> '' AND s.memory_key IS NOT NULL AND s.memory_key <> '' AND s.value_json IS NOT NULL AND s.version IS NOT NULL AND s.created_at IS NOT NULL AND s.updated_at IS NOT NULL"
+
 AUDIT_ROW=$(run_psql "
 SELECT
   COUNT(*),
-  COUNT(*) FILTER (WHERE scope IN ('ORG','WORKFLOW','AGENT','EXECUTION') AND scope_key <> '' AND memory_key <> '' AND value_json IS NOT NULL),
-  COUNT(*) FILTER (WHERE NOT (scope IN ('ORG','WORKFLOW','AGENT','EXECUTION') AND scope_key <> '' AND memory_key <> '' AND value_json IS NOT NULL))
-FROM organizational_memory_entries;
+  COUNT(*) FILTER (WHERE ${VALID_PREDICATE}),
+  COUNT(*) FILTER (WHERE (${VALID_PREDICATE}) IS NOT TRUE)
+FROM organizational_memory_entries s;
 ")
 IFS='|' read -r TOTAL_SRC VALID_SRC INVALID_SRC <<< "$AUDIT_ROW"
 EXISTING_TGT=$(run_psql "SELECT COUNT(*) FROM memory_service_entries;")
@@ -64,8 +70,7 @@ if [[ "$MODE" == "dry-run" ]]; then
     FROM organizational_memory_entries s
     LEFT JOIN memory_service_entries t
       ON t.user_id = s.user_id AND t.scope = s.scope AND t.scope_key = s.scope_key AND t.memory_key = s.memory_key
-    WHERE s.scope IN ('ORG','WORKFLOW','AGENT','EXECUTION')
-      AND s.scope_key <> '' AND s.memory_key <> '' AND s.value_json IS NOT NULL
+    WHERE (${VALID_PREDICATE})
       AND t.id IS NULL;
   ")
   echo "Dry-run complete. Pending rows to backfill: ${PENDING}. No rows written."
@@ -81,8 +86,7 @@ while true; do
              s.source_agent_key, s.source_execution_id, s.expires_at, s.version, s.created_at, s.updated_at
       FROM organizational_memory_entries s
       WHERE s.id > ${LAST_ID}
-        AND s.scope IN ('ORG','WORKFLOW','AGENT','EXECUTION')
-        AND s.scope_key <> '' AND s.memory_key <> '' AND s.value_json IS NOT NULL
+        AND (${VALID_PREDICATE})
       ORDER BY s.id ASC
       LIMIT ${BATCH_SIZE}
     ),
@@ -116,18 +120,42 @@ SELECT setval(
 " >/dev/null
 
 FINAL_TGT=$(run_psql "SELECT COUNT(*) FROM memory_service_entries;")
-MISSING=$(run_psql "
-  SELECT COUNT(*)
-  FROM organizational_memory_entries s
-  LEFT JOIN memory_service_entries t
-    ON t.user_id = s.user_id AND t.scope = s.scope AND t.scope_key = s.scope_key AND t.memory_key = s.memory_key
-  WHERE s.scope IN ('ORG','WORKFLOW','AGENT','EXECUTION')
-    AND s.scope_key <> '' AND s.memory_key <> '' AND s.value_json IS NOT NULL
-    AND t.id IS NULL;
+RECON_ROW=$(run_psql "
+  SELECT
+    (SELECT COUNT(*)
+     FROM organizational_memory_entries s
+     LEFT JOIN memory_service_entries t
+       ON t.user_id = s.user_id AND t.scope = s.scope AND t.scope_key = s.scope_key AND t.memory_key = s.memory_key
+     WHERE s.user_id IS NOT NULL AND s.scope IN ('ORG','WORKFLOW','AGENT','EXECUTION')
+       AND s.scope_key IS NOT NULL AND s.scope_key <> '' AND s.memory_key IS NOT NULL AND s.memory_key <> ''
+       AND s.value_json IS NOT NULL AND s.version IS NOT NULL AND s.created_at IS NOT NULL AND s.updated_at IS NOT NULL
+       AND t.id IS NULL),
+    (SELECT COUNT(*)
+     FROM organizational_memory_entries s
+     JOIN memory_service_entries t
+       ON t.user_id = s.user_id AND t.scope = s.scope AND t.scope_key = s.scope_key AND t.memory_key = s.memory_key
+     WHERE s.user_id IS NOT NULL AND s.scope IN ('ORG','WORKFLOW','AGENT','EXECUTION')
+       AND s.scope_key IS NOT NULL AND s.scope_key <> '' AND s.memory_key IS NOT NULL AND s.memory_key <> ''
+       AND s.value_json IS NOT NULL AND s.version IS NOT NULL AND s.created_at IS NOT NULL AND s.updated_at IS NOT NULL
+       AND (t.value_json IS DISTINCT FROM s.value_json
+            OR t.tags_json IS DISTINCT FROM s.tags_json
+            OR t.source_agent_key IS DISTINCT FROM s.source_agent_key
+            OR t.source_execution_id IS DISTINCT FROM s.source_execution_id
+            OR t.expires_at IS DISTINCT FROM s.expires_at
+            OR t.version IS DISTINCT FROM s.version)),
+    (SELECT COUNT(*)
+     FROM organizational_memory_entries s
+     JOIN memory_service_entries t ON t.id = s.id
+     WHERE s.user_id IS NOT NULL AND s.scope IN ('ORG','WORKFLOW','AGENT','EXECUTION')
+       AND s.scope_key IS NOT NULL AND s.scope_key <> '' AND s.memory_key IS NOT NULL AND s.memory_key <> ''
+       AND s.value_json IS NOT NULL AND s.version IS NOT NULL AND s.created_at IS NOT NULL AND s.updated_at IS NOT NULL
+       AND (t.user_id IS DISTINCT FROM s.user_id OR t.scope IS DISTINCT FROM s.scope
+            OR t.scope_key IS DISTINCT FROM s.scope_key OR t.memory_key IS DISTINCT FROM s.memory_key));
 ")
+IFS='|' read -r MISSING MISMATCHED ID_CONFLICTS <<< "$RECON_ROW"
 
-echo "Backfill complete. Target total=${FINAL_TGT}, missing_valid_rows=${MISSING}"
-if [[ "$MISSING" != "0" ]]; then
-  echo "ERROR: Reconciliation found ${MISSING} missing valid rows" >&2
+echo "Backfill complete. Target total=${FINAL_TGT}, missing_valid_rows=${MISSING}, mismatched_rows=${MISMATCHED}, id_conflicts=${ID_CONFLICTS}"
+if [[ "$MISSING" != "0" || "$MISMATCHED" != "0" ]]; then
+  echo "ERROR: Reconciliation failed (missing=${MISSING}, mismatched=${MISMATCHED}, id_conflicts=${ID_CONFLICTS})" >&2
   exit 2
 fi

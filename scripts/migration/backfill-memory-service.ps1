@@ -26,14 +26,16 @@ function Invoke-Psql([string]$Sql) {
 Write-Output "=== Memory Service Backfill ($Mode) ==="
 Write-Output "Target DB: ${PgHost}:${PgPort}/${PgDb} (user=${PgUser}, batch_size=${BatchSize})"
 
-$audit = (Invoke-Psql "SELECT COUNT(*), COUNT(*) FILTER (WHERE scope IN ('ORG','WORKFLOW','AGENT','EXECUTION') AND scope_key <> '' AND memory_key <> '' AND value_json IS NOT NULL), COUNT(*) FILTER (WHERE NOT (scope IN ('ORG','WORKFLOW','AGENT','EXECUTION') AND scope_key <> '' AND memory_key <> '' AND value_json IS NOT NULL)) FROM organizational_memory_entries;").Split("|")
+$ValidPredicate = "s.user_id IS NOT NULL AND s.scope IN ('ORG','WORKFLOW','AGENT','EXECUTION') AND s.scope_key IS NOT NULL AND s.scope_key <> '' AND s.memory_key IS NOT NULL AND s.memory_key <> '' AND s.value_json IS NOT NULL AND s.version IS NOT NULL AND s.created_at IS NOT NULL AND s.updated_at IS NOT NULL"
+
+$audit = (Invoke-Psql "SELECT COUNT(*), COUNT(*) FILTER (WHERE $ValidPredicate), COUNT(*) FILTER (WHERE ($ValidPredicate) IS NOT TRUE) FROM organizational_memory_entries s;").Split("|")
 $existingTgt = Invoke-Psql "SELECT COUNT(*) FROM memory_service_entries;"
 
 Write-Output "Source total=$($audit[0]), valid=$($audit[1]), invalid_skipped=$($audit[2])"
 Write-Output "Target existing rows=$existingTgt"
 
 if (-not $Apply) {
-    $pending = Invoke-Psql "SELECT COUNT(*) FROM organizational_memory_entries s LEFT JOIN memory_service_entries t ON t.user_id = s.user_id AND t.scope = s.scope AND t.scope_key = s.scope_key AND t.memory_key = s.memory_key WHERE s.scope IN ('ORG','WORKFLOW','AGENT','EXECUTION') AND s.scope_key <> '' AND s.memory_key <> '' AND s.value_json IS NOT NULL AND t.id IS NULL;"
+    $pending = Invoke-Psql "SELECT COUNT(*) FROM organizational_memory_entries s LEFT JOIN memory_service_entries t ON t.user_id = s.user_id AND t.scope = s.scope AND t.scope_key = s.scope_key AND t.memory_key = s.memory_key WHERE ($ValidPredicate) AND t.id IS NULL;"
     Write-Output "Dry-run complete. Pending rows to backfill: $pending. No rows written."
     exit 0
 }
@@ -47,8 +49,7 @@ WITH batch AS (
          s.source_agent_key, s.source_execution_id, s.expires_at, s.version, s.created_at, s.updated_at
   FROM organizational_memory_entries s
   WHERE s.id > $lastId
-    AND s.scope IN ('ORG','WORKFLOW','AGENT','EXECUTION')
-    AND s.scope_key <> '' AND s.memory_key <> '' AND s.value_json IS NOT NULL
+    AND ($ValidPredicate)
   ORDER BY s.id ASC
   LIMIT $BatchSize
 ),
@@ -76,9 +77,18 @@ SELECT COALESCE(MAX(id), 0) FROM batch;
 Invoke-Psql "SELECT setval(pg_get_serial_sequence('memory_service_entries', 'id'), COALESCE((SELECT MAX(id) FROM memory_service_entries), 1), (SELECT EXISTS (SELECT 1 FROM memory_service_entries)));" | Out-Null
 
 $finalTgt = Invoke-Psql "SELECT COUNT(*) FROM memory_service_entries;"
-$missing = Invoke-Psql "SELECT COUNT(*) FROM organizational_memory_entries s LEFT JOIN memory_service_entries t ON t.user_id = s.user_id AND t.scope = s.scope AND t.scope_key = s.scope_key AND t.memory_key = s.memory_key WHERE s.scope IN ('ORG','WORKFLOW','AGENT','EXECUTION') AND s.scope_key <> '' AND s.memory_key <> '' AND s.value_json IS NOT NULL AND t.id IS NULL;"
+$reconSql = @"
+SELECT
+  (SELECT COUNT(*) FROM organizational_memory_entries s LEFT JOIN memory_service_entries t ON t.user_id = s.user_id AND t.scope = s.scope AND t.scope_key = s.scope_key AND t.memory_key = s.memory_key WHERE s.user_id IS NOT NULL AND s.scope IN ('ORG','WORKFLOW','AGENT','EXECUTION') AND s.scope_key IS NOT NULL AND s.scope_key <> '' AND s.memory_key IS NOT NULL AND s.memory_key <> '' AND s.value_json IS NOT NULL AND s.version IS NOT NULL AND s.created_at IS NOT NULL AND s.updated_at IS NOT NULL AND t.id IS NULL),
+  (SELECT COUNT(*) FROM organizational_memory_entries s JOIN memory_service_entries t ON t.user_id = s.user_id AND t.scope = s.scope AND t.scope_key = s.scope_key AND t.memory_key = s.memory_key WHERE s.user_id IS NOT NULL AND s.scope IN ('ORG','WORKFLOW','AGENT','EXECUTION') AND s.scope_key IS NOT NULL AND s.scope_key <> '' AND s.memory_key IS NOT NULL AND s.memory_key <> '' AND s.value_json IS NOT NULL AND s.version IS NOT NULL AND s.created_at IS NOT NULL AND s.updated_at IS NOT NULL AND (t.value_json IS DISTINCT FROM s.value_json OR t.tags_json IS DISTINCT FROM s.tags_json OR t.source_agent_key IS DISTINCT FROM s.source_agent_key OR t.source_execution_id IS DISTINCT FROM s.source_execution_id OR t.expires_at IS DISTINCT FROM s.expires_at OR t.version IS DISTINCT FROM s.version)),
+  (SELECT COUNT(*) FROM organizational_memory_entries s JOIN memory_service_entries t ON t.id = s.id WHERE s.user_id IS NOT NULL AND s.scope IN ('ORG','WORKFLOW','AGENT','EXECUTION') AND s.scope_key IS NOT NULL AND s.scope_key <> '' AND s.memory_key IS NOT NULL AND s.memory_key <> '' AND s.value_json IS NOT NULL AND s.version IS NOT NULL AND s.created_at IS NOT NULL AND s.updated_at IS NOT NULL AND (t.user_id IS DISTINCT FROM s.user_id OR t.scope IS DISTINCT FROM s.scope OR t.scope_key IS DISTINCT FROM s.scope_key OR t.memory_key IS DISTINCT FROM s.memory_key));
+"@
+$recon = (Invoke-Psql $reconSql).Split("|")
+$missing = $recon[0]
+$mismatched = $recon[1]
+$idConflicts = $recon[2]
 
-Write-Output "Backfill complete. Target total=$finalTgt, missing_valid_rows=$missing"
-if ($missing -ne "0") {
-    throw "Reconciliation found $missing missing valid rows"
+Write-Output "Backfill complete. Target total=$finalTgt, missing_valid_rows=$missing, mismatched_rows=$mismatched, id_conflicts=$idConflicts"
+if ($missing -ne "0" -or $mismatched -ne "0") {
+    throw "Reconciliation failed (missing=$missing, mismatched=$mismatched, id_conflicts=$idConflicts)"
 }
