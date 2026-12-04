@@ -65,15 +65,34 @@ echo "Source total=${TOTAL_SRC}, valid=${VALID_SRC}, invalid_skipped=${INVALID_S
 echo "Target existing rows=${EXISTING_TGT}"
 
 if [[ "$MODE" == "dry-run" ]]; then
-  PENDING=$(run_psql "
-    SELECT COUNT(*)
-    FROM organizational_memory_entries s
-    LEFT JOIN memory_service_entries t
-      ON t.user_id = s.user_id AND t.scope = s.scope AND t.scope_key = s.scope_key AND t.memory_key = s.memory_key
-    WHERE (${VALID_PREDICATE})
-      AND t.id IS NULL;
+  DRY_RECON=$(run_psql "
+    SELECT
+      (SELECT COUNT(*)
+       FROM organizational_memory_entries s
+       LEFT JOIN memory_service_entries t
+         ON t.user_id = s.user_id AND t.scope = s.scope AND t.scope_key = s.scope_key AND t.memory_key = s.memory_key
+       WHERE (${VALID_PREDICATE})
+         AND t.id IS NULL),
+      (SELECT COUNT(*)
+       FROM organizational_memory_entries s
+       JOIN memory_service_entries t
+         ON t.user_id = s.user_id AND t.scope = s.scope AND t.scope_key = s.scope_key AND t.memory_key = s.memory_key
+       WHERE (${VALID_PREDICATE})
+         AND (t.value_json IS DISTINCT FROM s.value_json
+              OR t.tags_json IS DISTINCT FROM s.tags_json
+              OR t.source_agent_key IS DISTINCT FROM s.source_agent_key
+              OR t.source_execution_id IS DISTINCT FROM s.source_execution_id
+              OR t.expires_at IS DISTINCT FROM s.expires_at
+              OR t.version IS DISTINCT FROM s.version)),
+      (SELECT COUNT(*)
+       FROM organizational_memory_entries s
+       JOIN memory_service_entries t ON t.id = s.id
+       WHERE (${VALID_PREDICATE})
+         AND (t.user_id IS DISTINCT FROM s.user_id OR t.scope IS DISTINCT FROM s.scope
+              OR t.scope_key IS DISTINCT FROM s.scope_key OR t.memory_key IS DISTINCT FROM s.memory_key));
   ")
-  echo "Dry-run complete. Pending rows to backfill: ${PENDING}. No rows written."
+  IFS='|' read -r PENDING DRY_MISMATCHED DRY_ID_CONFLICTS <<< "$DRY_RECON"
+  echo "Dry-run complete. Pending rows to backfill: ${PENDING}, mismatched_rows=${DRY_MISMATCHED}, id_conflicts=${DRY_ID_CONFLICTS}. No rows written."
   exit 0
 fi
 
