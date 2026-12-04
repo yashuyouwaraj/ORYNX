@@ -105,30 +105,53 @@ class MemorySecurityTest {
         server.createContext("/api/v1/workflows/10", ex -> { ex.sendResponseHeaders(200, -1); ex.close(); });
         server.createContext("/api/v1/workflows/99", ex -> { ex.sendResponseHeaders(404, -1); ex.close(); });
         server.createContext("/api/v1/workflows/10/executions/500", ex -> { ex.sendResponseHeaders(200, -1); ex.close(); });
-        server.createContext("/api/v1/agents/planner", ex -> {
+        server.createContext("/api/v1/executions/500", ex -> { ex.sendResponseHeaders(200, -1); ex.close(); });
+        server.createContext("/api/v1/agents/by-key/planner", ex -> {
             byte[] b = "{\"agentKey\":\"planner\",\"status\":\"ACTIVE\"}".getBytes(StandardCharsets.UTF_8);
             ex.sendResponseHeaders(200, b.length);
             ex.getResponseBody().write(b);
             ex.close();
         });
-        server.createContext("/api/v1/agents/retired", ex -> {
+        server.createContext("/api/v1/agents/by-key/retired", ex -> {
             byte[] b = "{\"agentKey\":\"retired\",\"status\":\"DISABLED\"}".getBytes(StandardCharsets.UTF_8);
             ex.sendResponseHeaders(200, b.length);
             ex.getResponseBody().write(b);
+            ex.close();
+        });
+        server.createContext("/api/v1/internal/ownership/executions/500", ex -> {
+            boolean ok = "svc-secret".equals(ex.getRequestHeaders().getFirst("X-Service-Auth"))
+                    && "1".equals(ex.getRequestHeaders().getFirst("X-User-Id"));
+            ex.sendResponseHeaders(ok ? 200 : 401, -1);
+            ex.close();
+        });
+        server.createContext("/api/v1/internal/ownership/agents/planner", ex -> {
+            boolean ok = "svc-secret".equals(ex.getRequestHeaders().getFirst("X-Service-Auth"))
+                    && "1".equals(ex.getRequestHeaders().getFirst("X-User-Id"));
+            ex.sendResponseHeaders(ok ? 200 : 401, -1);
             ex.close();
         });
         server.start();
 
         try {
             String baseUrl = "http://127.0.0.1:" + server.getAddress().getPort();
-            OrchestratorScopeOwnershipClient client = new OrchestratorScopeOwnershipClient(baseUrl, 1500);
+            OrchestratorScopeOwnershipClient client = new OrchestratorScopeOwnershipClient(baseUrl, 1500, "svc-secret");
 
             assertTrue(client.ownsWorkflow(1L, 10L, "tok"));
             assertFalse(client.ownsWorkflow(1L, 99L, "tok"));
             assertTrue(client.ownsExecution(1L, 500L, 10L, "tok"));
+            assertTrue(client.ownsExecution(1L, 500L, null, "tok"));
             assertTrue(client.ownsAgent(1L, "planner", true, "tok"));
             assertTrue(client.ownsAgent(1L, "retired", false, "tok"));
             assertFalse(client.ownsAgent(1L, "retired", true, "tok"));
+
+            // Background caller without user Bearer JWT uses X-Service-Auth + X-User-Id
+            assertTrue(client.ownsExecution(1L, 500L, 10L, null));
+            assertTrue(client.ownsAgent(1L, "planner", true, null));
+
+            // Without bearer token OR service auth token, client fails closed
+            OrchestratorScopeOwnershipClient noSvcAuth = new OrchestratorScopeOwnershipClient(baseUrl, 1500, "");
+            assertFalse(noSvcAuth.ownsExecution(1L, 500L, 10L, null));
+            assertFalse(noSvcAuth.ownsAgent(1L, "planner", true, null));
         } finally {
             server.stop(0);
         }

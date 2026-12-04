@@ -39,6 +39,11 @@ public class AgentController {
         return ResponseEntity.ok(agentService.getAgent(agentId));
     }
 
+    @GetMapping("/api/v1/agents/by-key/{agentKey}")
+    public ResponseEntity<AgentResponse> getAgentByKey(@PathVariable String agentKey) {
+        return ResponseEntity.ok(agentService.getAgentByKey(agentKey));
+    }
+
     @PatchMapping("/api/v1/agents/{agentId}")
     public ResponseEntity<AgentResponse> updateAgent(
             @PathVariable Long agentId,

@@ -138,6 +138,15 @@ public class AgentService {
         return AgentResponse.fromEntity(agent);
     }
 
+    @Transactional(readOnly = true)
+    public AgentResponse getAgentByKey(String rawAgentKey) {
+        Long userId = requireCurrentUserId();
+        String agentKey = validateAgentKey(rawAgentKey);
+        Agent agent = agentRepository.findByUserIdAndAgentKey(userId, agentKey)
+                .orElseThrow(() -> new AgentNotFoundException("Agent not found: " + agentKey));
+        return AgentResponse.fromEntity(agent);
+    }
+
     @Transactional
     public AgentResponse updateAgent(Long agentId, UpdateAgentRequest request) {
         Long userId = requireCurrentUserId();

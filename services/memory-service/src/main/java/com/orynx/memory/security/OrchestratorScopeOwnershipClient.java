@@ -3,6 +3,7 @@ package com.orynx.memory.security;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -17,7 +18,10 @@ import java.util.Locale;
 
 /**
  * Delegates WORKFLOW, EXECUTION, and AGENT ownership verification to {@code orchestrator-service}.
- * Fails closed on non-200 responses, timeouts, or network errors.
+ * Uses the caller's Bearer JWT against user-facing endpoints when present, or falls back to
+ * {@code X-Service-Auth} + {@code X-User-Id} against {@code /api/v1/internal/ownership/**}
+ * for background internal snapshot callers. Fails closed on missing credentials, non-200
+ * responses, timeouts, or network errors.
  */
 @Service
 @Slf4j
@@ -25,12 +29,19 @@ public class OrchestratorScopeOwnershipClient implements ScopeOwnershipVerifier 
 
     private final String orchestratorBaseUrl;
     private final Duration requestTimeout;
+    private final String internalServiceAuthToken;
     private final HttpClient httpClient;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
+    public OrchestratorScopeOwnershipClient(String orchestratorBaseUrl, long timeoutMs) {
+        this(orchestratorBaseUrl, timeoutMs, "");
+    }
+
+    @Autowired
     public OrchestratorScopeOwnershipClient(
             @Value("${orynx.orchestrator.base-url:http://localhost:8082}") String orchestratorBaseUrl,
-            @Value("${orynx.orchestrator.ownership-timeout-ms:2000}") long timeoutMs
+            @Value("${orynx.orchestrator.ownership-timeout-ms:2000}") long timeoutMs,
+            @Value("${orynx.internal.service-auth-token:}") String internalServiceAuthToken
     ) {
         String trimmed = orchestratorBaseUrl != null ? orchestratorBaseUrl.trim() : "http://localhost:8082";
         String normalized = trimmed.endsWith("/") ? trimmed.substring(0, trimmed.length() - 1) : trimmed;
@@ -42,6 +53,7 @@ public class OrchestratorScopeOwnershipClient implements ScopeOwnershipVerifier 
         this.orchestratorBaseUrl = normalized;
         long boundedTimeout = Math.max(200L, Math.min(10_000L, timeoutMs));
         this.requestTimeout = Duration.ofMillis(boundedTimeout);
+        this.internalServiceAuthToken = internalServiceAuthToken != null ? internalServiceAuthToken.trim() : "";
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(this.requestTimeout)
                 .followRedirects(HttpClient.Redirect.NEVER)
@@ -50,35 +62,60 @@ public class OrchestratorScopeOwnershipClient implements ScopeOwnershipVerifier 
 
     @Override
     public boolean ownsWorkflow(Long userId, Long workflowId, String bearerToken) {
-        if (userId == null || workflowId == null || workflowId <= 0 || bearerToken == null || bearerToken.isBlank()) {
+        if (userId == null || userId <= 0 || workflowId == null || workflowId <= 0) {
             return false;
         }
-        return checkStatus200(orchestratorBaseUrl + "/api/v1/workflows/" + workflowId, bearerToken);
+        if (hasText(bearerToken)) {
+            return checkStatus200WithBearer(orchestratorBaseUrl + "/api/v1/workflows/" + workflowId, bearerToken);
+        }
+        if (hasText(internalServiceAuthToken)) {
+            return checkStatus200WithServiceAuth(
+                    orchestratorBaseUrl + "/api/v1/internal/ownership/workflows/" + workflowId, userId);
+        }
+        return false;
     }
 
     @Override
     public boolean ownsExecution(Long userId, Long executionId, Long workflowId, String bearerToken) {
-        if (userId == null || executionId == null || executionId <= 0 || bearerToken == null || bearerToken.isBlank()) {
+        if (userId == null || userId <= 0 || executionId == null || executionId <= 0) {
             return false;
         }
-        if (workflowId != null && workflowId > 0) {
-            return checkStatus200(
-                    orchestratorBaseUrl + "/api/v1/workflows/" + workflowId + "/executions/" + executionId,
-                    bearerToken
-            );
+        if (hasText(bearerToken)) {
+            String url = (workflowId != null && workflowId > 0)
+                    ? orchestratorBaseUrl + "/api/v1/workflows/" + workflowId + "/executions/" + executionId
+                    : orchestratorBaseUrl + "/api/v1/executions/" + executionId;
+            return checkStatus200WithBearer(url, bearerToken);
         }
-        return checkStatus200(orchestratorBaseUrl + "/api/v1/executions/" + executionId, bearerToken);
+        if (hasText(internalServiceAuthToken)) {
+            String url = orchestratorBaseUrl + "/api/v1/internal/ownership/executions/" + executionId
+                    + (workflowId != null && workflowId > 0 ? "?workflowId=" + workflowId : "");
+            return checkStatus200WithServiceAuth(url, userId);
+        }
+        return false;
     }
 
     @Override
     public boolean ownsAgent(Long userId, String agentKey, boolean requireActive, String bearerToken) {
-        if (userId == null || agentKey == null || agentKey.isBlank() || bearerToken == null || bearerToken.isBlank()) {
+        if (userId == null || userId <= 0 || !hasText(agentKey)) {
             return false;
         }
+        String encodedKey = URLEncoder.encode(agentKey.trim(), StandardCharsets.UTF_8);
+        if (hasText(bearerToken)) {
+            return checkAgentWithBearer(
+                    orchestratorBaseUrl + "/api/v1/agents/by-key/" + encodedKey, requireActive, bearerToken, userId, agentKey);
+        }
+        if (hasText(internalServiceAuthToken)) {
+            return checkStatus200WithServiceAuth(
+                    orchestratorBaseUrl + "/api/v1/internal/ownership/agents/" + encodedKey + "?requireActive=" + requireActive,
+                    userId
+            );
+        }
+        return false;
+    }
+
+    private boolean checkAgentWithBearer(String url, boolean requireActive, String bearerToken, Long userId, String agentKey) {
         try {
-            String encodedKey = URLEncoder.encode(agentKey.trim(), StandardCharsets.UTF_8);
-            URI uri = URI.create(orchestratorBaseUrl + "/api/v1/agents/" + encodedKey);
-            HttpRequest request = HttpRequest.newBuilder(uri)
+            HttpRequest request = HttpRequest.newBuilder(URI.create(url))
                     .GET()
                     .timeout(requestTimeout)
                     .header("Authorization", "Bearer " + bearerToken.trim())
@@ -103,7 +140,7 @@ public class OrchestratorScopeOwnershipClient implements ScopeOwnershipVerifier 
         }
     }
 
-    private boolean checkStatus200(String url, String bearerToken) {
+    private boolean checkStatus200WithBearer(String url, String bearerToken) {
         try {
             HttpRequest request = HttpRequest.newBuilder(URI.create(url))
                     .GET()
@@ -117,5 +154,26 @@ public class OrchestratorScopeOwnershipClient implements ScopeOwnershipVerifier 
             log.warn("Orchestrator ownership verification failed (fail-closed) for url={}: {}", url, ex.getMessage());
             return false;
         }
+    }
+
+    private boolean checkStatus200WithServiceAuth(String url, Long userId) {
+        try {
+            HttpRequest request = HttpRequest.newBuilder(URI.create(url))
+                    .GET()
+                    .timeout(requestTimeout)
+                    .header(MemoryAuthFilter.SERVICE_AUTH_HEADER, internalServiceAuthToken)
+                    .header("X-User-Id", String.valueOf(userId))
+                    .header("Accept", "application/json")
+                    .build();
+            HttpResponse<Void> response = httpClient.send(request, HttpResponse.BodyHandlers.discarding());
+            return response.statusCode() == 200;
+        } catch (Exception ex) {
+            log.warn("Internal orchestrator ownership verification failed (fail-closed) for url={}: {}", url, ex.getMessage());
+            return false;
+        }
+    }
+
+    private static boolean hasText(String value) {
+        return value != null && !value.isBlank();
     }
 }
