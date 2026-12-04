@@ -99,4 +99,99 @@ class MemoryServiceClientTest {
         assertThrows(MemoryServiceUnavailableException.class,
                 () -> deadClient.fetchExecutionMemoryBundle(10L, 20L, 30L, List.of()));
     }
+
+    @Test
+    void handlesTimeoutsFailOpenMismatchedUserContextAndSanitizedAgentKeys() throws Exception {
+        AtomicReference<String> seenAuth = new AtomicReference<>();
+        AtomicReference<String> seenBody = new AtomicReference<>();
+
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/api/v1/memory/internal/snapshots", exchange -> {
+            String token = exchange.getRequestHeaders().getFirst("X-Service-Auth");
+            seenAuth.set(exchange.getRequestHeaders().getFirst("Authorization"));
+            seenBody.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            if ("slow-token".equals(token)) {
+                try {
+                    Thread.sleep(600);
+                } catch (InterruptedException ignored) {
+                }
+                exchange.sendResponseHeaders(200, -1);
+                exchange.close();
+                return;
+            }
+            if ("bad-memory-shape".equals(token)) {
+                byte[] resp = "{\"memory\":\"not-an-object\"}".getBytes(StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(200, resp.length);
+                exchange.getResponseBody().write(resp);
+                exchange.close();
+                return;
+            }
+            if ("bad-agent-shape".equals(token)) {
+                byte[] resp = "{\"memory\":{},\"agentMemories\":[]}".getBytes(StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(200, resp.length);
+                exchange.getResponseBody().write(resp);
+                exchange.close();
+                return;
+            }
+            if ("forbidden-token".equals(token)) {
+                exchange.sendResponseHeaders(403, -1);
+                exchange.close();
+                return;
+            }
+            byte[] resp = "{\"memory\":{},\"agentMemories\":{}}".getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, resp.length);
+            exchange.getResponseBody().write(resp);
+            exchange.close();
+        });
+        server.start();
+
+        try {
+            String baseUrl = "http://127.0.0.1:" + server.getAddress().getPort();
+
+            // Timeout fails closed when failOpen=false, and returns empty bundle when failOpen=true
+            MemoryServiceClient slowFailClosed = new MemoryServiceClient(true, false, baseUrl, 200, "slow-token");
+            assertThrows(MemoryServiceUnavailableException.class,
+                    () -> slowFailClosed.fetchExecutionMemoryBundle(10L, 20L, 30L, List.of("planner")));
+
+            MemoryServiceClient slowFailOpen = new MemoryServiceClient(true, true, baseUrl, 200, "slow-token");
+            OrganizationalMemoryService.ExecutionMemoryBundle openBundle =
+                    slowFailOpen.fetchExecutionMemoryBundle(10L, 20L, 30L, List.of("planner"));
+            assertNull(openBundle.memory());
+            assertNull(openBundle.agentMemories());
+
+            // 403 and malformed 'memory' / 'agentMemories' shapes fail closed
+            MemoryServiceClient forbiddenClient = new MemoryServiceClient(true, false, baseUrl, 1000, "forbidden-token");
+            assertThrows(MemoryServiceUnavailableException.class,
+                    () -> forbiddenClient.fetchExecutionMemoryBundle(10L, 20L, 30L, List.of()));
+
+            MemoryServiceClient badMemClient = new MemoryServiceClient(true, false, baseUrl, 1000, "bad-memory-shape");
+            assertThrows(MemoryServiceUnavailableException.class,
+                    () -> badMemClient.fetchExecutionMemoryBundle(10L, 20L, 30L, List.of()));
+
+            MemoryServiceClient badAgentClient = new MemoryServiceClient(true, false, baseUrl, 1000, "bad-agent-shape");
+            assertThrows(MemoryServiceUnavailableException.class,
+                    () -> badAgentClient.fetchExecutionMemoryBundle(10L, 20L, 30L, List.of()));
+
+            // Mismatched UserContext (user 999 != 10) must NOT forward user 999's Bearer token;
+            // null/blank/duplicate agentKeys are sanitized cleanly
+            UserContext.set(999L, "other@orynx.test", "other-user-jwt");
+            MemoryServiceClient okClient = new MemoryServiceClient(true, false, baseUrl, 1000, "ok-token");
+            okClient.fetchExecutionMemoryBundle(10L, 20L, null, java.util.Arrays.asList(" planner ", null, "", "planner", "reviewer"));
+            assertNull(seenAuth.get());
+            assertTrue(seenBody.get().contains("[\"planner\",\"reviewer\"]"));
+            assertFalse(seenBody.get().contains("executionId"));
+
+            // Disabled flag & null userId/workflowId guards
+            MemoryServiceClient disabled = new MemoryServiceClient(false, false, baseUrl, 1000, "ok-token");
+            assertFalse(disabled.isEnabled());
+            assertTrue(okClient.isEnabled());
+            OrganizationalMemoryService.ExecutionMemoryBundle missingIds =
+                    okClient.fetchExecutionMemoryBundle(null, 20L, 30L, List.of());
+            assertNull(missingIds.memory());
+            assertNull(missingIds.agentMemories());
+        } finally {
+            server.stop(0);
+        }
+    }
 }

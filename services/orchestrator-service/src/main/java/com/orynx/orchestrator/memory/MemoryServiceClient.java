@@ -93,7 +93,14 @@ public class MemoryServiceClient {
                 payload.put("executionId", executionId);
             }
             if (agentKeys != null && !agentKeys.isEmpty()) {
-                payload.put("agentKeys", List.copyOf(agentKeys));
+                List<String> sanitizedAgentKeys = agentKeys.stream()
+                        .filter(k -> k != null && !k.isBlank())
+                        .map(String::trim)
+                        .distinct()
+                        .toList();
+                if (!sanitizedAgentKeys.isEmpty()) {
+                    payload.put("agentKeys", sanitizedAgentKeys);
+                }
             }
             String body = objectMapper.writeValueAsString(payload);
 
@@ -104,10 +111,11 @@ public class MemoryServiceClient {
                     .header("Accept", "application/json")
                     .header(SERVICE_AUTH_HEADER, serviceAuthToken);
 
-            // Forward user Bearer token when invoked within an authenticated user request;
-            // background executions (schedules, webhooks, retries, resumes) omit it and rely on X-Service-Auth.
+            // Forward user Bearer token only when invoked within a matching authenticated user request;
+            // background executions (schedules, webhooks, retries, resumes) or mismatched contexts omit it.
+            Long contextUserId = UserContext.getUserId();
             String userToken = UserContext.getBearerToken();
-            if (userToken != null && !userToken.isBlank()) {
+            if (contextUserId != null && contextUserId.equals(userId) && userToken != null && !userToken.isBlank()) {
                 reqBuilder.header("Authorization", "Bearer " + userToken.trim());
             }
 
@@ -155,6 +163,13 @@ public class MemoryServiceClient {
             return new OrganizationalMemoryService.ExecutionMemoryBundle(memory, agentMemories);
         } catch (MemoryServiceUnavailableException ex) {
             throw ex;
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            return handleFailure(
+                    "memory-service snapshot request interrupted for workflowId=" + workflowId
+                            + ", executionId=" + executionId + ": " + ex.getMessage(),
+                    ex
+            );
         } catch (Exception ex) {
             return handleFailure(
                     "memory-service snapshot request failed for workflowId=" + workflowId

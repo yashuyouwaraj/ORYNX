@@ -196,7 +196,9 @@ data:
   ORCHESTRATOR_SERVICE_URL: "http://orchestrator-service.orynx.svc.cluster.local:8082"
   PLANNING_SERVICE_URL: "http://planning-service.orynx.svc.cluster.local:8083"
   EXECUTION_SERVICE_URL: "http://execution-service.orynx.svc.cluster.local:8084"
-  MEMORY_SERVICE_URL: "http://memory-service.orynx.svc.cluster.local:8086"
+  # Pre-cutover default targets orchestrator-service to match ORYNX_MEMORY_SERVICE_ENABLED=false;
+  # switch to http://memory-service.orynx.svc.cluster.local:8086 alongside ORYNX_MEMORY_SERVICE_ENABLED=true at cutover.
+  MEMORY_SERVICE_URL: "http://orchestrator-service.orynx.svc.cluster.local:8082"
   OTEL_INSTRUMENTATION_LOGBACK_APPENDER_EXPERIMENTAL_CAPTURE_MDC_ATTRIBUTES: "correlationId,requestId"
   JAVA_OPTS: "-XX:+UseContainerSupport -XX:MaxRAMPercentage=75.0"
 ---

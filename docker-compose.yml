@@ -550,7 +550,7 @@ services:
       ORCHESTRATOR_SERVICE_URL: http://orchestrator-service:8082
       PLANNING_SERVICE_URL: http://planning-service:8083
       EXECUTION_SERVICE_URL: http://execution-service:8084
-      MEMORY_SERVICE_URL: http://memory-service:8086
+      MEMORY_SERVICE_URL: ${MEMORY_SERVICE_URL:-http://orchestrator-service:8082}
       SPRING_DATA_REDIS_HOST: redis
       SPRING_DATA_REDIS_PORT: "6379"
       JWT_SECRET: ${JWT_SECRET:-}

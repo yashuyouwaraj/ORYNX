@@ -18,27 +18,23 @@
 - **Deployment & CI readiness:**
   - `services/memory-service/Dockerfile`, `docker-compose.yml` (`memory-service` + `ORYNX_MEMORY_SERVICE_ENABLED=false` flag on orchestrator), Kubernetes manifests (`infra/kubernetes/30-services/memory-service.yaml`, `10-configmaps.yaml`, `15-secrets.template.yaml`, `50-hpa.yaml`, `60-network-policies.yaml`), and `.github/workflows/ci.yml` (`backend-memory` + `container-builds`).
 - **Gateway routing & edge protection (`gateway-service`):**
-  - Routes `/api/v1/memory/**` to `${MEMORY_SERVICE_URL:http://localhost:8086}` (`routes[21]`).
-  - `JwtAuthenticationFilter` blocks `/api/v1/internal/**` and `/api/v1/memory/internal/**` (raw and decoded paths) with `404 Not Found` at the gateway edge.
-- **Live Redis revocation integration test:**
+  - Routes `/api/v1/memory/**` via `routes[21]` (`id=memory-service`) to `${MEMORY_SERVICE_URL:${ORCHESTRATOR_SERVICE_URL:http://localhost:8082}}` (and pre-cutover Compose/Kubernetes defaults also point to `orchestrator-service` until cutover flips both `MEMORY_SERVICE_URL` to `memory-service:8086` and `ORYNX_MEMORY_SERVICE_ENABLED=true`, preventing split-brain reads/writes).
+  - `JwtAuthenticationFilter` normalizes and blocks `/api/v1/internal/**` and `/api/v1/memory/internal/**` (including multi-pass percent-encoded, dot-segment, duplicate-slash, backslash, and matrix-parameter variants) with `404 Not Found` at the gateway edge.
+- **Live Redis revocation & backfill migration integration tests:**
   - `MemoryRedisRevocationIntegrationTest` verifies JTI revocation, `user:{id}:valid_after` cutoff, and fail-closed `INFRA_UNAVAILABLE` against live `redis:7-alpine` Testcontainers.
+  - `MemoryBackfillMigrationIntegrationTest` verifies dry-run audit counts, batched cursor backfill, idempotency, sequence sync, and reconciliation drift/ID-conflict detection against live `postgres:17-alpine` Testcontainers.
 
 ### Required Environment Variables
 - **Shared / Auth / DB:** `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, `SPRING_DATASOURCE_PASSWORD`, `SPRING_DATA_REDIS_HOST`, `SPRING_DATA_REDIS_PORT`, `ORYNX_JWT_JWKS_URI`, `ORYNX_JWT_JWKS_ALLOWED_HOSTS`, `ORYNX_INTERNAL_SERVICE_AUTH_TOKEN`
-- **Orchestrator cutover flags:** `MEMORY_SERVICE_URL` (default `http://localhost:8086`), `ORYNX_MEMORY_SERVICE_ENABLED` (default `false`), `ORYNX_MEMORY_SERVICE_FAIL_OPEN` (default `false`), `ORYNX_MEMORY_SERVICE_TIMEOUT_MS` (default `2000`)
+- **Orchestrator cutover flags:** `MEMORY_SERVICE_URL` (orchestrator client default `http://localhost:8086`; gateway route pre-cutover default falls back to `orchestrator-service:8082` until cutover), `ORYNX_MEMORY_SERVICE_ENABLED` (default `false`), `ORYNX_MEMORY_SERVICE_FAIL_OPEN` (default `false`), `ORYNX_MEMORY_SERVICE_TIMEOUT_MS` (default `2000`)
 - **Memory-service ownership delegation:** `ORCHESTRATOR_SERVICE_URL` (default `http://localhost:8082`), `ORYNX_MEMORY_OWNERSHIP_TIMEOUT_MS` (default `2000`)
 
 ---
 
-## 2. Remaining Pre-Cutover & Operational Steps (Not Yet Executed)
-Code integration is complete, but the following operational steps **must** be executed and approved before enabling live cutover in staging/production:
-
-1. **Comprehensive cross-service E2E & regression testing:**
-   - Run full repository test suites, Docker Compose multi-container smoke/E2E (`scripts/e2e/step67-phase2-agents-memory.e2e.test.mjs`), and Kubernetes manifest validation against a cluster/validator.
-2. **Database backfill execution & verification:**
-   - Run `scripts/migration/backfill-memory-service.ps1` (or `.sh`) in dry-run mode first, then `--apply` / `-Apply` during a controlled write-freeze or maintenance window, confirming `missing_valid_rows = 0`.
-3. **Controlled cutover & rollback:**
-   - Enable `ORYNX_MEMORY_SERVICE_ENABLED=true` on `orchestrator-service` and deploy updated `gateway-service` (`MEMORY_SERVICE_URL=http://memory-service:8086`).
-   - To roll back without data loss, set `ORYNX_MEMORY_SERVICE_ENABLED=false` and point `MEMORY_SERVICE_URL` back to `http://orchestrator-service:8082` while legacy `organizational_memory_entries` remains intact.
-4. **Future deferred work:**
-   - Redis short-term working memory (`STM`), Qdrant vector/semantic recall, Neo4j knowledge graph, and retiring `orchestrator-service`'s legacy memory controller/table after cutover soak.
+## 2. Verification Status & Remaining Operational Steps
+- **Implemented & locally verified:** Unit and Testcontainers integration tests (`memory-service`, `gateway-service`, and `orchestrator-service` CI-equivalent suites), `docker compose config -q`, `memory-service` Docker image build, and Kubernetes YAML/cross-reference validation.
+- **Not yet operationally verified (must be executed before live cutover):**
+  1. **Multi-container staging/E2E verification:** Run full multi-container Docker Compose E2E (`scripts/e2e/step67-phase2-agents-memory.e2e.test.mjs`) and apply/verify Kubernetes manifests in a staging cluster.
+  2. **Database backfill execution & reconciliation:** Run `scripts/migration/backfill-memory-service.ps1` (or `.sh`) in dry-run mode first, then `--apply` / `-Apply` during a controlled write-freeze or maintenance window, confirming `missing_valid_rows = 0`, `mismatched_rows = 0`, and `id_conflicts = 0`.
+  3. **Controlled cutover & rollback:** Simultaneously set `ORYNX_MEMORY_SERVICE_ENABLED=true` on `orchestrator-service` and `MEMORY_SERVICE_URL=http://memory-service:8086` (or `http://memory-service.orynx.svc.cluster.local:8086`) on `gateway-service`. To roll back without data loss, set `ORYNX_MEMORY_SERVICE_ENABLED=false` and point `MEMORY_SERVICE_URL` back to `orchestrator-service:8082` while legacy `organizational_memory_entries` remains intact.
+  4. **Future deferred work:** Redis short-term working memory (`STM`), Qdrant vector/semantic recall, Neo4j knowledge graph, and retiring `orchestrator-service`'s legacy memory controller/table after cutover soak.
