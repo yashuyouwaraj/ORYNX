@@ -205,4 +205,37 @@ class RealtimeEventDeliveryTest {
         assertTrue(payload.getPayloadJson().contains("\"fromRole\":\"PLANNER\""));
         assertTrue(payload.getPayloadJson().contains("\"selfHandoff\":false"));
     }
+
+    @Test
+    void kafkaWorkflowAndTaskContractsRouteByUserIdWithoutExposingUserIdInStompPayloads() throws Exception {
+        RealtimeFanoutService fanoutService = new RealtimeFanoutService(
+                messagingTemplate, null, objectMapper, null, false, "orynx:realtime:fanout"
+        );
+        RealtimeKafkaConsumer consumer = new RealtimeKafkaConsumer(fanoutService);
+
+        // Simulate orchestrator Kafka JSON payloads carrying userId
+        String wfKafkaJson = "{\"workflowId\":70,\"executionId\":700,\"workflowName\":\"Sync\",\"status\":\"COMPLETED\",\"generation\":2,\"timestamp\":1700000000000,\"eventId\":\"evt-wf-70\",\"userId\":333}";
+        WorkflowRealtimeEvent wfEvent = objectMapper.readValue(wfKafkaJson, WorkflowRealtimeEvent.class);
+        assertEquals(333L, wfEvent.getUserId());
+        consumer.consumeWorkflowEvent(wfEvent);
+
+        ArgumentCaptor<Object> wfCaptor = ArgumentCaptor.forClass(Object.class);
+        verify(messagingTemplate).convertAndSend(eq("/topic/workflows/70"), wfCaptor.capture());
+        verify(messagingTemplate).convertAndSendToUser(eq("333"), eq("/queue/workflows"), any());
+        String wfStompJson = objectMapper.writeValueAsString(wfCaptor.getValue());
+        assertFalse(wfStompJson.contains("userId"));
+        assertTrue(wfStompJson.contains("\"executionId\":700"));
+
+        String taskKafkaJson = "{\"workflowId\":70,\"executionId\":700,\"taskId\":12,\"taskName\":\"fetch\",\"status\":\"COMPLETED\",\"generation\":2,\"eventId\":\"evt-task-12\",\"timestamp\":1700000000100,\"userId\":333}";
+        TaskExecutionEvent taskEvent = objectMapper.readValue(taskKafkaJson, TaskExecutionEvent.class);
+        assertEquals(333L, taskEvent.getUserId());
+        consumer.consumeTaskEvent(taskEvent);
+
+        ArgumentCaptor<Object> taskCaptor = ArgumentCaptor.forClass(Object.class);
+        verify(messagingTemplate).convertAndSend(eq("/topic/workflows/70/tasks"), taskCaptor.capture());
+        verify(messagingTemplate).convertAndSendToUser(eq("333"), eq("/queue/tasks"), any());
+        String taskStompJson = objectMapper.writeValueAsString(taskCaptor.getValue());
+        assertFalse(taskStompJson.contains("userId"));
+        assertTrue(taskStompJson.contains("\"executionId\":700"));
+    }
 }

@@ -97,6 +97,11 @@ public class RealtimeKafkaConsumer {
             return;
         }
 
+        if ((event.getCorrelationId() == null || event.getCorrelationId().isBlank())
+                && org.slf4j.MDC.get("correlationId") != null) {
+            event.setCorrelationId(org.slf4j.MDC.get("correlationId"));
+        }
+
         AgentMessagePayload sanitizedPayload = AgentMessagePayload.fromEvent(event);
 
         fanoutService.dispatch(RealtimeDispatchEnvelope.builder()
