@@ -3,6 +3,7 @@ package com.orynx.orchestrator.memory;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.orynx.orchestrator.common.observability.ObservabilitySanitizer;
 import com.orynx.orchestrator.execution.WorkflowExecution;
 import com.orynx.orchestrator.execution.WorkflowExecutionTask;
 import com.orynx.orchestrator.execution.WorkflowExecutionTaskRepository;
@@ -329,6 +330,7 @@ public class TaskMemoryWriteBackService {
         if (msg == null || msg.isBlank()) {
             return "unknown error";
         }
-        return msg.length() > 200 ? msg.substring(0, 200) : msg;
+        String redacted = ObservabilitySanitizer.redactSensitiveText(msg);
+        return redacted.length() > 200 ? redacted.substring(0, 200) : redacted;
     }
 }
