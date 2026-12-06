@@ -1,10 +1,12 @@
 package com.orynx.orchestrator.workflow.event;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.orynx.orchestrator.workflow.event.dto.TaskExecutionRequest;
 import lombok.*;
 
 import java.util.List;
 
+@JsonIgnoreProperties(ignoreUnknown = true)
 @Getter
 @Setter
 @NoArgsConstructor
@@ -69,5 +71,11 @@ public class WorkflowExecutionRequestEvent {
      * overlaid on top of workflow/org memory only for tasks assigned to that agentKey.
      */
     private java.util.Map<String, java.util.Map<String, Object>> agentMemories;
+
+    /**
+     * Slice 3A: Optional bounded tenant-scoped agent profile metadata keyed by agentKey
+     * for {{agent.*}} template resolution (only safe fields: agentKey, displayName, role, metadata).
+     */
+    private java.util.Map<String, java.util.Map<String, Object>> agents;
 
 }

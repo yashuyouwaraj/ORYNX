@@ -807,4 +807,84 @@ class Step65AgentRegistryAndHandoffPostgreSqlTest {
                 .findByExecutionIdAndWorkflowIdAndUserIdOrderByCreatedAtAscIdAsc(exec.getId(), wf.getId(), ownerId))
                 .isEmpty();
     }
+
+    @Test
+    void handoffEnvelopeIncludesRolesSelfHandoffAndEnforcesUtf8ByteLimit() throws Exception {
+        long ownerId = 6508L;
+        String ownerJwt = mintJwt(ownerId);
+
+        mockMvc.perform(post("/api/v1/agents")
+                        .header("Authorization", ownerJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "agentKey", "solo-worker",
+                                "displayName", "Solo Worker",
+                                "role", "ANALYST"
+                        ))))
+                .andExpect(status().isCreated());
+
+        CreateWorkflowTaskRequest t1 = new CreateWorkflowTaskRequest();
+        t1.setTaskKey("step1");
+        t1.setName("Step 1");
+        t1.setTaskType("ECHO");
+        t1.setAgentKey("solo-worker");
+
+        CreateWorkflowTaskRequest t2 = new CreateWorkflowTaskRequest();
+        t2.setTaskKey("step2");
+        t2.setName("Step 2");
+        t2.setTaskType("NOOP");
+        t2.setDependsOn(List.of("step1"));
+        t2.setAgentKey("solo-worker");
+
+        CreateWorkflowRequest req = new CreateWorkflowRequest();
+        req.setName("Self Handoff UTF8 WF");
+        req.setGoal("Verify structured envelope and 16384 UTF-8 byte limit");
+        req.setTasks(List.of(t1, t2));
+
+        Workflow wf = workflowService.createWorkflow(req, ownerId);
+        WorkflowExecutionResponse exec = workflowService.startExecution(wf.getId(), null, ownerId);
+
+        // 4-byte UTF-8 emoji repeated 6,000 times = 24,000 UTF-8 bytes (> 16,384 bytes)
+        String multiByteOutput = "{\"summary\":\"" + "\uD83D\uDE80".repeat(6000) + "\"}";
+        executionEventConsumer.consumeTaskCompleted(TaskCompletedEvent.builder()
+                .workflowId(wf.getId())
+                .executionId(exec.getId())
+                .workflowName(wf.getName())
+                .taskKey("step1")
+                .taskName("Step 1")
+                .executionOrder(1)
+                .success(true)
+                .attempts(1)
+                .generation(exec.getExecutionGeneration())
+                .eventId("evt-utf8-self-handoff")
+                .agentKey("solo-worker")
+                .outputJson(multiByteOutput)
+                .build());
+
+        List<AgentMessage> messages = agentMessageRepository
+                .findByExecutionIdAndWorkflowIdAndUserIdOrderByCreatedAtAscIdAsc(exec.getId(), wf.getId(), ownerId);
+        assertThat(messages).hasSize(1);
+        AgentMessage msg = messages.get(0);
+        assertThat(msg.getPayloadJson()).isNotNull();
+        assertThat(msg.getPayloadJson().getBytes(java.nio.charset.StandardCharsets.UTF_8).length)
+                .isLessThanOrEqualTo(16_384);
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> envelope = objectMapper.readValue(msg.getPayloadJson(), Map.class);
+        assertThat(envelope.get("schemaVersion")).isEqualTo(1);
+        assertThat(envelope.get("fromAgentKey")).isEqualTo("solo-worker");
+        assertThat(envelope.get("fromRole")).isEqualTo("ANALYST");
+        assertThat(envelope.get("toAgentKey")).isEqualTo("solo-worker");
+        assertThat(envelope.get("toRole")).isEqualTo("ANALYST");
+        assertThat(envelope.get("sourceTaskKey")).isEqualTo("step1");
+        assertThat(envelope.get("sourceTaskType")).isEqualTo("ECHO");
+        assertThat(envelope.get("targetTaskKey")).isEqualTo("step2");
+        assertThat(envelope.get("targetTaskType")).isEqualTo("NOOP");
+        assertThat(envelope.get("selfHandoff")).isEqualTo(true);
+        assertThat(envelope.get("output")).isInstanceOf(Map.class);
+
+        outboxRepository.deleteAll(outboxRepository.findAll().stream()
+                .filter(e -> String.valueOf(exec.getId()).equals(e.getPartitionKey()))
+                .toList());
+    }
 }

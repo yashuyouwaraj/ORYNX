@@ -1,10 +1,12 @@
 package com.orynx.execution.workflow.event;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.orynx.execution.workflow.event.dto.TaskExecutionRequest;
 import lombok.*;
 
 import java.util.List;
 
+@JsonIgnoreProperties(ignoreUnknown = true)
 @Getter
 @Setter
 @NoArgsConstructor
@@ -59,5 +61,7 @@ public class WorkflowExecutionRequestEvent {
     private java.util.Map<String, Object> memory;
 
     private java.util.Map<String, java.util.Map<String, Object>> agentMemories;
+
+    private java.util.Map<String, java.util.Map<String, Object>> agents;
 
 }

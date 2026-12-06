@@ -40,6 +40,14 @@ public class TaskHandlerContext {
     @Builder.Default
     private final Map<String, Object> executionMemory = Collections.emptyMap();
 
+    private final String agentKey;
+
+    @Builder.Default
+    private final Map<String, Object> agentProfile = Collections.emptyMap();
+
+    @Builder.Default
+    private final Map<String, Object> agentMemory = Collections.emptyMap();
+
     @Builder.Default
     private final Set<String> ancestorKeys = Collections.emptySet();
 

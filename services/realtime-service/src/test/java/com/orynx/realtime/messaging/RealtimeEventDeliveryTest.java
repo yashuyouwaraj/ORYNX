@@ -171,4 +171,38 @@ class RealtimeEventDeliveryTest {
                 .build();
         assertNull(AgentMessagePayload.fromEvent(oversized).getPayloadJson());
     }
+
+    @Test
+    void structuredHandoffEnvelopePreservesMetadataAndRedactsSensitiveOutput() throws Exception {
+        String envelopeJson = objectMapper.writeValueAsString(java.util.Map.ofEntries(
+                java.util.Map.entry("schemaVersion", 1),
+                java.util.Map.entry("fromAgentKey", "planner"),
+                java.util.Map.entry("fromRole", "PLANNER"),
+                java.util.Map.entry("toAgentKey", "reviewer"),
+                java.util.Map.entry("toRole", "REVIEWER"),
+                java.util.Map.entry("sourceTaskKey", "plan"),
+                java.util.Map.entry("sourceTaskType", "ECHO"),
+                java.util.Map.entry("targetTaskKey", "review"),
+                java.util.Map.entry("targetTaskType", "HTTP_CALL"),
+                java.util.Map.entry("selfHandoff", false),
+                java.util.Map.entry("output", java.util.Map.of("summary", "ok", "auth", "Bearer secret-jwt-token"))
+        ));
+        AgentMessageEvent event = AgentMessageEvent.builder()
+                .workflowId(10L)
+                .executionId(20L)
+                .fromAgentKey("planner")
+                .toAgentKey("reviewer")
+                .sourceTaskKey("plan")
+                .targetTaskKey("review")
+                .messageType("HANDOFF")
+                .payloadJson(envelopeJson)
+                .build();
+
+        AgentMessagePayload payload = AgentMessagePayload.fromEvent(event);
+        assertNotNull(payload.getPayloadJson());
+        assertFalse(payload.getPayloadJson().contains("secret-jwt-token"));
+        assertTrue(payload.getPayloadJson().contains("\"schemaVersion\":1"));
+        assertTrue(payload.getPayloadJson().contains("\"fromRole\":\"PLANNER\""));
+        assertTrue(payload.getPayloadJson().contains("\"selfHandoff\":false"));
+    }
 }
