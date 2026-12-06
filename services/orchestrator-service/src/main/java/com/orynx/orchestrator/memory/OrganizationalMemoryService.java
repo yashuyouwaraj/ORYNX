@@ -22,6 +22,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.nio.charset.StandardCharsets;
@@ -85,11 +86,15 @@ public class OrganizationalMemoryService {
 
     @Transactional
     public UpsertMemoryResult upsert(UpsertMemoryRequest request) {
-        return upsertForUser(requireCurrentUserId(), request);
+        return doUpsert(requireCurrentUserId(), request);
     }
 
-    @Transactional
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public UpsertMemoryResult upsertForUser(Long userId, UpsertMemoryRequest request) {
+        return doUpsert(userId, request);
+    }
+
+    private UpsertMemoryResult doUpsert(Long userId, UpsertMemoryRequest request) {
         if (userId == null || userId <= 0) {
             throw new UnauthorizedException("Valid userId is required for organizational memory access");
         }
