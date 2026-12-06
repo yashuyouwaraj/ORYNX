@@ -541,6 +541,61 @@ class MemoryServicePostgreSqlTest {
         assertThat(response.getStatusCode().value()).isEqualTo(409);
     }
 
+    @Test
+    void internalUpsertEndpointPersistsRejectsSecretsAndFeedsExecutionSnapshot() throws Exception {
+        when(ownershipVerifier.ownsExecution(eq(202L), eq(900L), isNull(), isNull())).thenReturn(true);
+        when(ownershipVerifier.ownsExecution(eq(202L), eq(900L), eq(50L), isNull())).thenReturn(true);
+        when(ownershipVerifier.ownsAgent(eq(202L), eq("researcher"), eq(false), isNull())).thenReturn(true);
+
+        // Missing X-Service-Auth -> 401
+        mockMvc.perform(put("/api/v1/memory/internal/entries")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "userId", 202L, "scope", "EXECUTION", "scopeKey", "900",
+                                "memoryKey", "summary", "value", "ok"))))
+                .andExpect(status().isUnauthorized());
+
+        // Secret-bearing value -> 400
+        mockMvc.perform(put("/api/v1/memory/internal/entries")
+                        .header("X-Service-Auth", "test-internal-service-secret-32chars")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "userId", 202L, "scope", "EXECUTION", "scopeKey", "900",
+                                "memoryKey", "bad_secret", "value", "{{secret:API_KEY}}"))))
+                .andExpect(status().isBadRequest());
+
+        // Valid internal upsert -> 201, then idempotent update -> 200
+        mockMvc.perform(put("/api/v1/memory/internal/entries")
+                        .header("X-Service-Auth", "test-internal-service-secret-32chars")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "userId", 202L, "scope", "EXECUTION", "scopeKey", "900",
+                                "memoryKey", "handoff_note", "value", "step1-done",
+                                "sourceAgentKey", "researcher", "sourceExecutionId", 900L))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.memoryKey").value("handoff_note"))
+                .andExpect(jsonPath("$.sourceAgentKey").value("researcher"));
+
+        mockMvc.perform(put("/api/v1/memory/internal/entries")
+                        .header("X-Service-Auth", "test-internal-service-secret-32chars")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "userId", 202L, "scope", "EXECUTION", "scopeKey", "900",
+                                "memoryKey", "handoff_note", "value", "step1-updated",
+                                "sourceAgentKey", "researcher", "sourceExecutionId", 900L))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.value").value("step1-updated"));
+
+        // Snapshot reflects internal write-back
+        mockMvc.perform(post("/api/v1/memory/internal/snapshots")
+                        .header("X-Service-Auth", "test-internal-service-secret-32chars")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "userId", 202L, "workflowId", 50L, "executionId", 900L))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.memory.handoff_note").value("step1-updated"));
+    }
+
     private MemoryEntry entry(Long userId, MemoryScope scope, String scopeKey, String key, String valueJson, long ts) {
         return MemoryEntry.builder()
                 .userId(userId)

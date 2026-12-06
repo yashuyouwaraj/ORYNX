@@ -1,6 +1,7 @@
 package com.orynx.orchestrator.memory;
 
 import com.orynx.orchestrator.common.security.UserContext;
+import com.orynx.orchestrator.memory.dto.UpsertMemoryRequest;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -144,6 +145,36 @@ class MemoryServiceClientTest {
             exchange.getResponseBody().write(resp);
             exchange.close();
         });
+        server.createContext("/api/v1/memory/internal/entries", exchange -> {
+            String token = exchange.getRequestHeaders().getFirst("X-Service-Auth");
+            String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            seenBody.set(body);
+            if (!"PUT".equalsIgnoreCase(exchange.getRequestMethod())) {
+                exchange.sendResponseHeaders(405, -1);
+                exchange.close();
+                return;
+            }
+            if ("bad-val-token".equals(token)) {
+                exchange.sendResponseHeaders(400, -1);
+                exchange.close();
+                return;
+            }
+            if ("conflict-token".equals(token)) {
+                exchange.sendResponseHeaders(409, -1);
+                exchange.close();
+                return;
+            }
+            if (!"ok-token".equals(token)) {
+                exchange.sendResponseHeaders(500, -1);
+                exchange.close();
+                return;
+            }
+            byte[] resp = "{\"id\":10}".getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+            exchange.sendResponseHeaders(201, resp.length);
+            exchange.getResponseBody().write(resp);
+            exchange.close();
+        });
         server.start();
 
         try {
@@ -190,6 +221,28 @@ class MemoryServiceClientTest {
                     okClient.fetchExecutionMemoryBundle(null, 20L, 30L, List.of());
             assertNull(missingIds.memory());
             assertNull(missingIds.agentMemories());
+
+            // Internal upsert tests (201 success, 400 -> MemoryValidationException, 409 -> MemoryConflictException, 500 -> MemoryServiceUnavailableException)
+            UpsertMemoryRequest upsertReq = UpsertMemoryRequest.builder()
+                    .scope(MemoryScope.EXECUTION)
+                    .scopeKey("30")
+                    .memoryKey("summary")
+                    .value("done")
+                    .sourceAgentKey("planner")
+                    .sourceExecutionId(30L)
+                    .build();
+            okClient.upsertInternal(10L, upsertReq);
+            assertTrue(seenBody.get().contains("\"userId\":10"));
+            assertTrue(seenBody.get().contains("\"memoryKey\":\"summary\""));
+
+            MemoryServiceClient badValClient = new MemoryServiceClient(true, false, baseUrl, 1000, "bad-val-token");
+            assertThrows(MemoryValidationException.class, () -> badValClient.upsertInternal(10L, upsertReq));
+
+            MemoryServiceClient conflictClient = new MemoryServiceClient(true, false, baseUrl, 1000, "conflict-token");
+            assertThrows(MemoryConflictException.class, () -> conflictClient.upsertInternal(10L, upsertReq));
+
+            MemoryServiceClient errClient = new MemoryServiceClient(true, false, baseUrl, 1000, "err-token");
+            assertThrows(MemoryServiceUnavailableException.class, () -> errClient.upsertInternal(10L, upsertReq));
         } finally {
             server.stop(0);
         }

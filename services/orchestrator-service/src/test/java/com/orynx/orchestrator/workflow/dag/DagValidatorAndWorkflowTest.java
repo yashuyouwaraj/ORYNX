@@ -188,4 +188,62 @@ class DagValidatorAndWorkflowTest {
         assertThat(task.getStatus()).isEqualTo(TaskStatus.SKIPPED);
         assertThat(task.getErrorMessage()).doesNotContain("secret123").contains("[REDACTED]");
     }
+
+    @Test
+    void dagValidatorValidatesMemoryWritesBoundsAndRejectsOrgOrMissingAgentKey() {
+        DagValidator validator = new DagValidator();
+
+        List<CreateWorkflowTaskRequest> valid = List.of(
+                CreateWorkflowTaskRequest.builder()
+                        .taskKey("research")
+                        .name("Research")
+                        .taskType("ECHO")
+                        .agentKey("researcher")
+                        .config(Map.of(
+                                "message", "ok",
+                                "memoryWrites", List.of(
+                                        Map.of("scope", "EXECUTION", "memoryKey", "summary", "sourcePath", "output.summary", "ttlSeconds", 3600, "tags", List.of("phase2")),
+                                        Map.of("scope", "AGENT", "memoryKey", "last_result", "sourcePath", "output")
+                                )
+                        ))
+                        .build()
+        );
+        assertThat(validator.validateAndNormalize(valid).topologicalTasks()).hasSize(1);
+
+        // ORG scope rejected
+        List<CreateWorkflowTaskRequest> orgScope = List.of(
+                CreateWorkflowTaskRequest.builder()
+                        .taskKey("t1").name("T1").taskType("ECHO")
+                        .config(Map.of("memoryWrites", List.of(
+                                Map.of("scope", "ORG", "memoryKey", "k", "sourcePath", "output"))))
+                        .build()
+        );
+        assertThatThrownBy(() -> validator.validateAndNormalize(orgScope))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("ORG");
+
+        // AGENT scope without agentKey rejected
+        List<CreateWorkflowTaskRequest> missingAgent = List.of(
+                CreateWorkflowTaskRequest.builder()
+                        .taskKey("t1").name("T1").taskType("ECHO")
+                        .config(Map.of("memoryWrites", List.of(
+                                Map.of("scope", "AGENT", "memoryKey", "k", "sourcePath", "output"))))
+                        .build()
+        );
+        assertThatThrownBy(() -> validator.validateAndNormalize(missingAgent))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("agentKey");
+
+        // Invalid sourcePath rejected
+        List<CreateWorkflowTaskRequest> badPath = List.of(
+                CreateWorkflowTaskRequest.builder()
+                        .taskKey("t1").name("T1").taskType("ECHO")
+                        .config(Map.of("memoryWrites", List.of(
+                                Map.of("scope", "WORKFLOW", "memoryKey", "k", "sourcePath", "input.secret"))))
+                        .build()
+        );
+        assertThatThrownBy(() -> validator.validateAndNormalize(badPath))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("sourcePath");
+    }
 }
