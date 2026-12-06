@@ -107,7 +107,7 @@ public class ResilienceMetrics {
     }
 
     private Timer recoveryTimer(String scenario) {
-        return Timer.builder("orynx.resilience.recovery.duration.seconds")
+        return Timer.builder("orynx.resilience.recovery.duration")
                 .tag("scenario", scenario)
                 .description("Time taken for component to recover from injected failure")
                 .register(registry);

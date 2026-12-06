@@ -172,7 +172,15 @@ class Step41DistributedObservabilityTest {
         ObservabilityOverviewResponse overview = service.getOverview();
         assertThat(overview.getTotalWorkflows()).isEqualTo(3L);
         assertThat(overview.getTracedEvents()).isEqualTo(8L);
-        assertThat(overview.getServices()).hasSize(5);
+        assertThat(overview.getServices()).hasSize(6);
+        assertThat(overview.getServices())
+                .extracting(ObservabilityOverviewResponse.ServiceObservabilityStatus::getName)
+                .contains("memory-service");
+        assertThat(overview.getServices())
+                .allSatisfy(s -> {
+                    assertThat(s.getStatusSource()).isEqualTo("STATIC_INVENTORY");
+                    assertThat(s.isLiveHealthChecked()).isFalse();
+                });
 
         ExecutionEvent e1 = ExecutionEvent.builder()
                 .id(1L).workflowId(7L).executionId(100L).sourceService("orchestrator-service")
