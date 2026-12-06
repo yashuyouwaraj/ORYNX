@@ -42,8 +42,16 @@ public class DagValidator {
     public static final Set<String> ALLOWED_TASK_TYPES = Set.of("NOOP", "ECHO", "TRANSFORM", "SIMULATED", "HTTP_CALL", "HUMAN_WAIT");
     public static final Set<String> ALLOWED_HUMAN_WAIT_TYPES = Set.of("APPROVAL", "SIGNAL");
     public static final Set<String> ALLOWED_HUMAN_WAIT_CONFIG_KEYS = Set.of(
-            "waitType", "prompt", "expectedSignalName", "timeoutSeconds", "capabilityKey", "capabilityVersion"
+            "waitType", "prompt", "expectedSignalName", "timeoutSeconds", "capabilityKey", "capabilityVersion", "memoryWrites"
     );
+    public static final int MAX_MEMORY_WRITES_PER_TASK = 8;
+    public static final Set<String> ALLOWED_MEMORY_WRITE_SCOPES = Set.of("EXECUTION", "WORKFLOW", "AGENT");
+    public static final Set<String> ALLOWED_MEMORY_WRITE_KEYS = Set.of(
+            "scope", "memoryKey", "sourcePath", "ttlSeconds", "tags"
+    );
+    private static final Pattern MEMORY_WRITE_KEY_PATTERN = Pattern.compile("^[A-Za-z0-9._-]{1,128}$");
+    private static final Pattern MEMORY_WRITE_TAG_PATTERN = Pattern.compile("^[A-Za-z0-9._-]{1,64}$");
+    private static final Pattern MEMORY_WRITE_SOURCE_PATH_PATTERN = Pattern.compile("^output(\\.[A-Za-z0-9_-]{1,64}){0,8}$");
     private static final Pattern HUMAN_WAIT_SIGNAL_PATTERN = Pattern.compile("^[A-Za-z0-9._-]{2,64}$");
     private static final long MIN_HUMAN_WAIT_TIMEOUT_SECONDS = 10L;
     private static final long MAX_HUMAN_WAIT_TIMEOUT_SECONDS = 30L * 24L * 3600L;
@@ -174,6 +182,7 @@ public class DagValidator {
                     validateHumanWaitConfig(key, req.getConfig());
                 }
             }
+            validateMemoryWritesConfig(key, req.getAgentKey(), req.getConfig());
             totalConfigBytes += validateConfigPayload(key, req.getConfig());
             if (totalConfigBytes > MAX_TOTAL_WORKFLOW_CONFIG_BYTES) {
                 throw new IllegalArgumentException(
@@ -912,6 +921,113 @@ public class DagValidator {
             }
         }
         return false;
+    }
+
+    private void validateMemoryWritesConfig(String taskKey, String agentKey, Map<String, Object> config) {
+        if (config == null || !config.containsKey("memoryWrites")) {
+            return;
+        }
+        Object rawWrites = config.get("memoryWrites");
+        if (rawWrites == null) {
+            return;
+        }
+        if (!(rawWrites instanceof List<?> writes)) {
+            throw new IllegalArgumentException("Task '" + taskKey + "' 'memoryWrites' must be an array");
+        }
+        if (writes.size() > MAX_MEMORY_WRITES_PER_TASK) {
+            throw new IllegalArgumentException(
+                    "Task '" + taskKey + "' 'memoryWrites' exceeds maximum limit of " + MAX_MEMORY_WRITES_PER_TASK
+            );
+        }
+        for (int i = 0; i < writes.size(); i++) {
+            Object item = writes.get(i);
+            if (!(item instanceof Map<?, ?> spec)) {
+                throw new IllegalArgumentException(
+                        "Task '" + taskKey + "' memoryWrites[" + i + "] must be an object"
+                );
+            }
+            for (Object k : spec.keySet()) {
+                String keyName = k != null ? k.toString() : "";
+                if (!ALLOWED_MEMORY_WRITE_KEYS.contains(keyName)) {
+                    throw new IllegalArgumentException(
+                            "Task '" + taskKey + "' memoryWrites[" + i + "] contains unsupported key '" + keyName + "'"
+                    );
+                }
+            }
+
+            Object rawScope = spec.get("scope");
+            if (!(rawScope instanceof String scopeStr) || scopeStr.isBlank()) {
+                throw new IllegalArgumentException(
+                        "Task '" + taskKey + "' memoryWrites[" + i + "].scope is required"
+                );
+            }
+            String normalizedScope = scopeStr.trim().toUpperCase(Locale.ROOT);
+            if ("ORG".equals(normalizedScope)) {
+                throw new IllegalArgumentException(
+                        "Task '" + taskKey + "' memoryWrites[" + i + "].scope cannot be 'ORG'; only EXECUTION, WORKFLOW, or AGENT are allowed"
+                );
+            }
+            if (!ALLOWED_MEMORY_WRITE_SCOPES.contains(normalizedScope)) {
+                throw new IllegalArgumentException(
+                        "Task '" + taskKey + "' memoryWrites[" + i + "].scope '" + scopeStr + "' must be one of EXECUTION, WORKFLOW, AGENT"
+                );
+            }
+            if ("AGENT".equals(normalizedScope) && (agentKey == null || agentKey.isBlank())) {
+                throw new IllegalArgumentException(
+                        "Task '" + taskKey + "' memoryWrites[" + i + "] uses AGENT scope but task has no agentKey"
+                );
+            }
+
+            Object rawMemKey = spec.get("memoryKey");
+            if (!(rawMemKey instanceof String memKey) || !MEMORY_WRITE_KEY_PATTERN.matcher(memKey.trim()).matches()) {
+                throw new IllegalArgumentException(
+                        "Task '" + taskKey + "' memoryWrites[" + i + "].memoryKey must match ^[A-Za-z0-9._-]{1,128}$"
+                );
+            }
+
+            Object rawSourcePath = spec.get("sourcePath");
+            if (!(rawSourcePath instanceof String sourcePath) || !MEMORY_WRITE_SOURCE_PATH_PATTERN.matcher(sourcePath.trim()).matches()) {
+                throw new IllegalArgumentException(
+                        "Task '" + taskKey + "' memoryWrites[" + i + "].sourcePath must match ^output(\\.[A-Za-z0-9_-]{1,64}){0,8}$"
+                );
+            }
+
+            Object rawTtl = spec.get("ttlSeconds");
+            if (rawTtl != null) {
+                if (!(rawTtl instanceof Number ttlNum) || ttlNum instanceof Double || ttlNum instanceof Float) {
+                    throw new IllegalArgumentException(
+                            "Task '" + taskKey + "' memoryWrites[" + i + "].ttlSeconds must be an integer"
+                    );
+                }
+                long ttl = ttlNum.longValue();
+                if (ttl < 1L || ttl > 31_536_000L) {
+                    throw new IllegalArgumentException(
+                            "Task '" + taskKey + "' memoryWrites[" + i + "].ttlSeconds must be between 1 and 31536000"
+                    );
+                }
+            }
+
+            Object rawTags = spec.get("tags");
+            if (rawTags != null) {
+                if (!(rawTags instanceof List<?> tagList)) {
+                    throw new IllegalArgumentException(
+                            "Task '" + taskKey + "' memoryWrites[" + i + "].tags must be an array"
+                    );
+                }
+                if (tagList.size() > 16) {
+                    throw new IllegalArgumentException(
+                            "Task '" + taskKey + "' memoryWrites[" + i + "].tags exceeds maximum of 16 tags"
+                    );
+                }
+                for (Object t : tagList) {
+                    if (!(t instanceof String tagStr) || !MEMORY_WRITE_TAG_PATTERN.matcher(tagStr.trim()).matches()) {
+                        throw new IllegalArgumentException(
+                                "Task '" + taskKey + "' memoryWrites[" + i + "].tags entries must match ^[A-Za-z0-9._-]{1,64}$"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     public static Set<String> extractSecretReferences(Map<String, Object> config) {

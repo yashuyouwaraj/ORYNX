@@ -3,6 +3,7 @@ package com.orynx.memory.controller;
 import com.orynx.memory.domain.MemoryScope;
 import com.orynx.memory.dto.ExecutionMemoryBundleResponse;
 import com.orynx.memory.dto.ExecutionSnapshotRequest;
+import com.orynx.memory.dto.InternalUpsertMemoryRequest;
 import com.orynx.memory.dto.MemoryEntryResponse;
 import com.orynx.memory.dto.UpsertMemoryRequest;
 import com.orynx.memory.dto.UpsertMemoryResult;
@@ -68,13 +69,26 @@ public class MemoryController {
             @RequestBody ExecutionSnapshotRequest request,
             @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorizationHeader
     ) {
-        String forwardedBearer = null;
+        return ResponseEntity.ok(memoryService.buildExecutionMemoryBundle(request, extractBearer(authorizationHeader)));
+    }
+
+    @PutMapping("/internal/entries")
+    public ResponseEntity<MemoryEntryResponse> upsertInternal(
+            @RequestBody InternalUpsertMemoryRequest request,
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorizationHeader
+    ) {
+        UpsertMemoryResult result = memoryService.upsertInternal(request, extractBearer(authorizationHeader));
+        HttpStatus status = result.created() ? HttpStatus.CREATED : HttpStatus.OK;
+        return ResponseEntity.status(status).body(result.entry());
+    }
+
+    private static String extractBearer(String authorizationHeader) {
         if (authorizationHeader != null && authorizationHeader.startsWith("Bearer ")) {
             String trimmed = authorizationHeader.substring(7).trim();
             if (!trimmed.isEmpty()) {
-                forwardedBearer = trimmed;
+                return trimmed;
             }
         }
-        return ResponseEntity.ok(memoryService.buildExecutionMemoryBundle(request, forwardedBearer));
+        return null;
     }
 }
