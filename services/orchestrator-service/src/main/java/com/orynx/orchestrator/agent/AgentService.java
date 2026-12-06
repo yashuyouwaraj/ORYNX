@@ -26,6 +26,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -359,5 +360,109 @@ public class AgentService {
         } else if (value instanceof String str && SECRET_REF_PATTERN.matcher(str).find()) {
             throw new AgentValidationException("metadata must not contain secret placeholders");
         }
+    }
+
+    /**
+     * Loads tenant-scoped, non-sensitive agent profiles for execution-time {{agent.*}} template resolution.
+     * Never returns credentials, secret placeholders, or unrelated tenant agents.
+     */
+    @Transactional(readOnly = true)
+    public Map<String, Map<String, Object>> buildSafeAgentProfiles(Long userId, java.util.Collection<String> agentKeys) {
+        if (userId == null || userId <= 0 || agentKeys == null || agentKeys.isEmpty()) {
+            return null;
+        }
+        java.util.List<String> normalized = agentKeys.stream()
+                .filter(k -> k != null && !k.isBlank())
+                .map(String::trim)
+                .distinct()
+                .toList();
+        if (normalized.isEmpty()) {
+            return null;
+        }
+        java.util.List<Agent> found = agentRepository.findByUserIdAndAgentKeyIn(userId, normalized);
+        if (found == null || found.isEmpty()) {
+            return null;
+        }
+        Map<String, Map<String, Object>> profiles = new LinkedHashMap<>();
+        for (Agent agent : found) {
+            if (agent == null || agent.getAgentKey() == null || !userId.equals(agent.getUserId())) {
+                continue;
+            }
+            Map<String, Object> profile = new LinkedHashMap<>();
+            profile.put("agentKey", agent.getAgentKey());
+            if (agent.getDisplayName() != null) {
+                profile.put("displayName", agent.getDisplayName());
+            }
+            if (agent.getRole() != null) {
+                profile.put("role", agent.getRole());
+            }
+            Map<String, Object> safeMeta = parseSafeMetadata(agent.getMetadataJson());
+            if (!safeMeta.isEmpty()) {
+                profile.put("metadata", safeMeta);
+            }
+            profiles.put(agent.getAgentKey(), java.util.Collections.unmodifiableMap(profile));
+        }
+        return profiles.isEmpty() ? null : java.util.Collections.unmodifiableMap(profiles);
+    }
+
+    private Map<String, Object> parseSafeMetadata(String metadataJson) {
+        if (metadataJson == null || metadataJson.isBlank()) {
+            return java.util.Collections.emptyMap();
+        }
+        try {
+            Map<String, Object> raw = objectMapper.readValue(metadataJson, new TypeReference<>() {});
+            return sanitizeMetadataMap(raw, 0);
+        } catch (Exception ex) {
+            log.warn("Skipping unreadable agent metadata JSON during profile assembly: {}", ex.getMessage());
+            return java.util.Collections.emptyMap();
+        }
+    }
+
+    private Map<String, Object> sanitizeMetadataMap(Map<?, ?> raw, int depth) {
+        if (raw == null || raw.isEmpty() || depth > 4) {
+            return java.util.Collections.emptyMap();
+        }
+        Map<String, Object> clean = new LinkedHashMap<>();
+        for (Map.Entry<?, ?> entry : raw.entrySet()) {
+            if (entry.getKey() == null) {
+                continue;
+            }
+            String key = entry.getKey().toString().trim();
+            if (key.isEmpty() || FORBIDDEN_METADATA_KEYS.contains(key.toLowerCase(Locale.ROOT))) {
+                continue;
+            }
+            Object safeVal = sanitizeMetadataValue(entry.getValue(), depth + 1);
+            if (safeVal != null) {
+                clean.put(key, safeVal);
+            }
+        }
+        return clean;
+    }
+
+    private Object sanitizeMetadataValue(Object value, int depth) {
+        if (value == null || depth > 4) {
+            return null;
+        }
+        if (value instanceof Map<?, ?> nested) {
+            Map<String, Object> cleanNested = sanitizeMetadataMap(nested, depth);
+            return cleanNested.isEmpty() ? null : cleanNested;
+        }
+        if (value instanceof Iterable<?> iterable) {
+            List<Object> items = new ArrayList<>();
+            for (Object item : iterable) {
+                Object cleanItem = sanitizeMetadataValue(item, depth + 1);
+                if (cleanItem != null) {
+                    items.add(cleanItem);
+                }
+            }
+            return items;
+        }
+        if (value instanceof String str) {
+            if (SECRET_REF_PATTERN.matcher(str).find()) {
+                return null;
+            }
+            return com.orynx.orchestrator.common.observability.ObservabilitySanitizer.redactSensitiveText(str);
+        }
+        return value;
     }
 }

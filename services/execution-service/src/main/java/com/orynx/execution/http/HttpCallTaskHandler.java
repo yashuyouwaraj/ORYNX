@@ -162,15 +162,23 @@ public class HttpCallTaskHandler implements TaskHandler {
                 ? context.getExecutionMemory()
                 : Map.of();
 
+        Map<String, Object> agentProfile = context.getAgentProfile() != null
+                ? context.getAgentProfile()
+                : Map.of();
+
+        Map<String, Object> agentMemory = context.getAgentMemory() != null
+                ? context.getAgentMemory()
+                : Map.of();
+
         try {
             // Single-pass resolution for URL (dataflow only; secrets forbidden in URLs; control chars rejected)
-            String resolvedUrl = resolveUrl(rawUrl, allowedAncestors, upstreamOutputs, executionInput, executionMemory);
+            String resolvedUrl = resolveUrl(rawUrl, allowedAncestors, upstreamOutputs, executionInput, executionMemory, agentProfile, agentMemory);
             Map<String, String> headers = resolveHeaders(
                     cfg.get("headers"), context.getUserId(), allowedAncestors, upstreamOutputs, executionInput, executionMemory,
-                    resolvedSecrets, secretBearingHeaders);
+                    agentProfile, agentMemory, resolvedSecrets, secretBearingHeaders);
             String body = resolveBody(
                     cfg.get("body"), context.getUserId(), allowedAncestors, upstreamOutputs, executionInput, executionMemory,
-                    resolvedSecrets, bodyContainsSecret);
+                    agentProfile, agentMemory, resolvedSecrets, bodyContainsSecret);
 
             // Deterministic Idempotency-Key for at-least-once safety unless caller provided one
             boolean hasIdempotencyKey = headers.keySet().stream()
@@ -841,10 +849,12 @@ public class HttpCallTaskHandler implements TaskHandler {
             Set<String> allowedAncestors,
             Map<String, Map<String, Object>> upstreamOutputs,
             Map<String, Object> executionInput,
-            Map<String, Object> executionMemory
+            Map<String, Object> executionMemory,
+            Map<String, Object> agentProfile,
+            Map<String, Object> agentMemory
     ) {
         // Secrets are strictly forbidden in URLs; only dataflow placeholders are resolved
-        String resolved = DagDataflowResolver.resolveTemplateString(rawUrl, allowedAncestors, upstreamOutputs, executionInput, executionMemory, null);
+        String resolved = DagDataflowResolver.resolveTemplateString(rawUrl, allowedAncestors, upstreamOutputs, executionInput, executionMemory, agentProfile, agentMemory, null);
         if (resolved == null || resolved.isBlank()) {
             throw new IllegalArgumentException("HTTP_CALL resolved URL must not be blank");
         }
@@ -861,6 +871,8 @@ public class HttpCallTaskHandler implements TaskHandler {
             Map<String, Map<String, Object>> upstreamOutputs,
             Map<String, Object> executionInput,
             Map<String, Object> executionMemory,
+            Map<String, Object> agentProfile,
+            Map<String, Object> agentMemory,
             List<String> resolvedSecrets,
             Set<String> secretBearingHeaders
     ) {
@@ -875,6 +887,8 @@ public class HttpCallTaskHandler implements TaskHandler {
                         upstreamOutputs,
                         executionInput,
                         executionMemory,
+                        agentProfile,
+                        agentMemory,
                         secretKey -> {
                             secretBearingHeaders.add(key.toLowerCase(Locale.ROOT));
                             return lookupSecret(secretKey, userId, resolvedSecrets);
@@ -893,6 +907,8 @@ public class HttpCallTaskHandler implements TaskHandler {
             Map<String, Map<String, Object>> upstreamOutputs,
             Map<String, Object> executionInput,
             Map<String, Object> executionMemory,
+            Map<String, Object> agentProfile,
+            Map<String, Object> agentMemory,
             List<String> resolvedSecrets,
             AtomicBoolean bodyContainsSecret
     ) {
@@ -906,6 +922,8 @@ public class HttpCallTaskHandler implements TaskHandler {
                 upstreamOutputs,
                 executionInput,
                 executionMemory,
+                agentProfile,
+                agentMemory,
                 secretKey -> {
                     bodyContainsSecret.set(true);
                     return lookupSecret(secretKey, userId, resolvedSecrets);

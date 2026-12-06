@@ -4,6 +4,8 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 
 public interface AgentRepository extends JpaRepository<Agent, Long> {
@@ -17,4 +19,6 @@ public interface AgentRepository extends JpaRepository<Agent, Long> {
     Page<Agent> findByUserId(Long userId, Pageable pageable);
 
     Page<Agent> findByUserIdAndStatus(Long userId, AgentStatus status, Pageable pageable);
+
+    List<Agent> findByUserIdAndAgentKeyIn(Long userId, Collection<String> agentKeys);
 }

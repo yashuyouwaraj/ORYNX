@@ -36,6 +36,12 @@ public final class DagDataflowResolver {
     private static final Pattern MEMORY_EXPR_PATTERN = Pattern.compile(
             "^\\{\\{memory((?:\\.[A-Za-z0-9_-]{1,64}|\\[(?:0|[1-9][0-9]{0,3})\\])+)\\}\\}$"
     );
+    private static final Pattern AGENT_EXPR_PATTERN = Pattern.compile(
+            "^\\{\\{agent((?:\\.[A-Za-z0-9_-]{1,64}|\\[(?:0|[1-9][0-9]{0,3})\\])+)\\}\\}$"
+    );
+    private static final Pattern AGENT_MEMORY_EXPR_PATTERN = Pattern.compile(
+            "^\\{\\{agentMemory((?:\\.[A-Za-z0-9_-]{1,64}|\\[(?:0|[1-9][0-9]{0,3})\\])+)\\}\\}$"
+    );
     private static final Pattern PATH_TOKEN_PATTERN = Pattern.compile(
             "\\.([A-Za-z0-9_-]{1,64})|\\[(0|[1-9][0-9]{0,3})\\]"
     );
@@ -83,11 +89,23 @@ public final class DagDataflowResolver {
             Map<String, Object> executionInput,
             Map<String, Object> executionMemory
     ) {
+        return resolveConfig(rawConfig, allowedAncestors, outputsByTaskKey, executionInput, executionMemory, Collections.emptyMap(), Collections.emptyMap());
+    }
+
+    public static Map<String, Object> resolveConfig(
+            Map<String, Object> rawConfig,
+            Set<String> allowedAncestors,
+            Map<String, Map<String, Object>> outputsByTaskKey,
+            Map<String, Object> executionInput,
+            Map<String, Object> executionMemory,
+            Map<String, Object> agentProfile,
+            Map<String, Object> agentMemory
+    ) {
         if (rawConfig == null || rawConfig.isEmpty()) {
             return Map.of();
         }
         int[] exprCount = new int[]{0};
-        Object resolved = resolveValue(rawConfig, allowedAncestors, outputsByTaskKey, executionInput, executionMemory, false, null, exprCount);
+        Object resolved = resolveValue(rawConfig, allowedAncestors, outputsByTaskKey, executionInput, executionMemory, agentProfile, agentMemory, false, null, exprCount);
         @SuppressWarnings("unchecked")
         Map<String, Object> map = (Map<String, Object>) resolved;
         return map;
@@ -126,12 +144,25 @@ public final class DagDataflowResolver {
             Map<String, Object> executionMemory,
             Function<String, String> secretLookup
     ) {
+        return resolveTemplateString(template, allowedAncestors, outputsByTaskKey, executionInput, executionMemory, Collections.emptyMap(), Collections.emptyMap(), secretLookup);
+    }
+
+    public static String resolveTemplateString(
+            String template,
+            Set<String> allowedAncestors,
+            Map<String, Map<String, Object>> outputsByTaskKey,
+            Map<String, Object> executionInput,
+            Map<String, Object> executionMemory,
+            Map<String, Object> agentProfile,
+            Map<String, Object> agentMemory,
+            Function<String, String> secretLookup
+    ) {
         if (template == null) {
             return null;
         }
         int[] exprCount = new int[]{0};
         Object result = resolveString(
-                template, allowedAncestors, outputsByTaskKey, executionInput, executionMemory, false, secretLookup, exprCount, true
+                template, allowedAncestors, outputsByTaskKey, executionInput, executionMemory, agentProfile, agentMemory, false, secretLookup, exprCount, true
         );
         return result != null ? String.valueOf(result) : "";
     }
@@ -165,17 +196,29 @@ public final class DagDataflowResolver {
             Map<String, Object> executionInput,
             Map<String, Object> executionMemory
     ) {
+        return resolveConditionOperand(operand, allowedAncestors, outputsByTaskKey, executionInput, executionMemory, Collections.emptyMap(), Collections.emptyMap());
+    }
+
+    public static Object resolveConditionOperand(
+            Object operand,
+            Set<String> allowedAncestors,
+            Map<String, Map<String, Object>> outputsByTaskKey,
+            Map<String, Object> executionInput,
+            Map<String, Object> executionMemory,
+            Map<String, Object> agentProfile,
+            Map<String, Object> agentMemory
+    ) {
         if (operand == null) {
             return null;
         }
         int[] exprCount = new int[]{0};
         if (operand instanceof String s) {
-            return resolveString(s, allowedAncestors, outputsByTaskKey, executionInput, executionMemory, true, null, exprCount, false);
+            return resolveString(s, allowedAncestors, outputsByTaskKey, executionInput, executionMemory, agentProfile, agentMemory, true, null, exprCount, false);
         }
         if (operand instanceof List<?> list) {
             List<Object> out = new ArrayList<>(list.size());
             for (Object item : list) {
-                out.add(resolveConditionOperand(item, allowedAncestors, outputsByTaskKey, executionInput, executionMemory));
+                out.add(resolveConditionOperand(item, allowedAncestors, outputsByTaskKey, executionInput, executionMemory, agentProfile, agentMemory));
             }
             return out;
         }
@@ -250,25 +293,27 @@ public final class DagDataflowResolver {
             Map<String, Map<String, Object>> outputsByTaskKey,
             Map<String, Object> executionInput,
             Map<String, Object> executionMemory,
+            Map<String, Object> agentProfile,
+            Map<String, Object> agentMemory,
             boolean allowMissing,
             Function<String, String> secretLookup,
             int[] exprCount
     ) {
         if (value instanceof String s) {
-            return resolveString(s, allowedAncestors, outputsByTaskKey, executionInput, executionMemory, allowMissing, secretLookup, exprCount, false);
+            return resolveString(s, allowedAncestors, outputsByTaskKey, executionInput, executionMemory, agentProfile, agentMemory, allowMissing, secretLookup, exprCount, false);
         }
         if (value instanceof Map<?, ?> map) {
             Map<String, Object> out = new LinkedHashMap<>();
             for (Map.Entry<?, ?> entry : map.entrySet()) {
                 String k = String.valueOf(entry.getKey());
-                out.put(k, resolveValue(entry.getValue(), allowedAncestors, outputsByTaskKey, executionInput, executionMemory, allowMissing, secretLookup, exprCount));
+                out.put(k, resolveValue(entry.getValue(), allowedAncestors, outputsByTaskKey, executionInput, executionMemory, agentProfile, agentMemory, allowMissing, secretLookup, exprCount));
             }
             return out;
         }
         if (value instanceof Collection<?> col) {
             List<Object> out = new ArrayList<>(col.size());
             for (Object item : col) {
-                out.add(resolveValue(item, allowedAncestors, outputsByTaskKey, executionInput, executionMemory, allowMissing, secretLookup, exprCount));
+                out.add(resolveValue(item, allowedAncestors, outputsByTaskKey, executionInput, executionMemory, agentProfile, agentMemory, allowMissing, secretLookup, exprCount));
             }
             return out;
         }
@@ -281,6 +326,8 @@ public final class DagDataflowResolver {
             Map<String, Map<String, Object>> outputsByTaskKey,
             Map<String, Object> executionInput,
             Map<String, Object> executionMemory,
+            Map<String, Object> agentProfile,
+            Map<String, Object> agentMemory,
             boolean allowMissing,
             Function<String, String> secretLookup,
             int[] exprCount,
@@ -311,6 +358,12 @@ public final class DagDataflowResolver {
             }
             if (text.startsWith("{{memory.") || text.startsWith("{{memory[")) {
                 return evaluateSingleScopedMapExpression(text, executionMemory, MEMORY_EXPR_PATTERN, "memory", allowMissing, exprCount);
+            }
+            if (text.startsWith("{{agentMemory.") || text.startsWith("{{agentMemory[")) {
+                return evaluateSingleScopedMapExpression(text, agentMemory, AGENT_MEMORY_EXPR_PATTERN, "agentMemory", allowMissing, exprCount);
+            }
+            if (text.startsWith("{{agent.") || text.startsWith("{{agent[")) {
+                return evaluateSingleScopedMapExpression(text, agentProfile, AGENT_EXPR_PATTERN, "agent", allowMissing, exprCount);
             }
             throw new DataflowResolutionException("Unsupported expression syntax '" + text + "'");
         }
@@ -352,14 +405,20 @@ public final class DagDataflowResolver {
                 String secretVal = secretLookup.apply(sm.group(1));
                 sb.append(secretVal != null ? secretVal : "");
             } else if (token.startsWith("{{tasks.") || token.startsWith("{{input.") || token.startsWith("{{input[")
-                    || token.startsWith("{{memory.") || token.startsWith("{{memory[")) {
+                    || token.startsWith("{{memory.") || token.startsWith("{{memory[")
+                    || token.startsWith("{{agentMemory.") || token.startsWith("{{agentMemory[")
+                    || token.startsWith("{{agent.") || token.startsWith("{{agent[")) {
                 Object val;
                 if (token.startsWith("{{tasks.")) {
                     val = evaluateSingleExpression(token, allowedAncestors, outputsByTaskKey, allowMissing, exprCount);
                 } else if (token.startsWith("{{input.") || token.startsWith("{{input[")) {
                     val = evaluateSingleScopedMapExpression(token, executionInput, INPUT_EXPR_PATTERN, "input", allowMissing, exprCount);
-                } else {
+                } else if (token.startsWith("{{memory.") || token.startsWith("{{memory[")) {
                     val = evaluateSingleScopedMapExpression(token, executionMemory, MEMORY_EXPR_PATTERN, "memory", allowMissing, exprCount);
+                } else if (token.startsWith("{{agentMemory.") || token.startsWith("{{agentMemory[")) {
+                    val = evaluateSingleScopedMapExpression(token, agentMemory, AGENT_MEMORY_EXPR_PATTERN, "agentMemory", allowMissing, exprCount);
+                } else {
+                    val = evaluateSingleScopedMapExpression(token, agentProfile, AGENT_EXPR_PATTERN, "agent", allowMissing, exprCount);
                 }
                 if (val == MissingValue.INSTANCE) {
                     if (allowMissing) {

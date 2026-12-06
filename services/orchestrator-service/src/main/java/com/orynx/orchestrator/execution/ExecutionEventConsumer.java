@@ -54,7 +54,16 @@ public class ExecutionEventConsumer {
     private com.orynx.orchestrator.agent.AgentMessageRepository agentMessageRepository;
 
     @Autowired(required = false)
+    private com.orynx.orchestrator.agent.AgentRepository agentRepository;
+
+    @Autowired(required = false)
     private com.orynx.orchestrator.outbox.OutboxWriter outboxWriter;
+
+    private static final int MAX_HANDOFF_PAYLOAD_BYTES = 16_384;
+
+    public void setAgentRepository(com.orynx.orchestrator.agent.AgentRepository agentRepository) {
+        this.agentRepository = agentRepository;
+    }
 
     private final com.fasterxml.jackson.databind.ObjectMapper handoffDepsMapper =
             new com.fasterxml.jackson.databind.ObjectMapper();
@@ -897,11 +906,27 @@ public class ExecutionEventConsumer {
         long generation = event.getGeneration() != null
                 ? event.getGeneration()
                 : (execution.getExecutionGeneration() != null ? execution.getExecutionGeneration() : 1L);
-        String sanitizedPayload = null;
-        if (event.getOutputJson() != null && !event.getOutputJson().isBlank()) {
-            String redacted = com.orynx.orchestrator.common.observability.ObservabilitySanitizer
-                    .redactSensitiveText(event.getOutputJson());
-            sanitizedPayload = redacted.length() > 16_384 ? redacted.substring(0, 16_384) : redacted;
+        Object redactedOutput = parseRedactedOutput(event.getOutputJson());
+        java.util.Set<String> involvedAgentKeys = new java.util.LinkedHashSet<>();
+        involvedAgentKeys.add(sourceAgentKey);
+        for (WorkflowExecutionTask candidate : execTasks) {
+            if (candidate.getAgentKey() != null && !candidate.getAgentKey().isBlank()
+                    && !sourceTaskKey.equals(candidate.getTaskKey())) {
+                java.util.List<String> deps = parseDependsOnJson(candidate.getDependsOnJson());
+                if (deps.contains(sourceTaskKey)) {
+                    involvedAgentKeys.add(candidate.getAgentKey().trim());
+                }
+            }
+        }
+        java.util.Map<String, String> agentRoles = resolveAgentRoles(userId, involvedAgentKeys);
+        String sourceTaskType = sourceTask != null ? sourceTask.getTaskType() : null;
+        if (sourceTaskType == null || sourceTaskType.isBlank()) {
+            for (WorkflowExecutionTask et : execTasks) {
+                if (sourceTaskKey.equals(et.getTaskKey()) && et.getTaskType() != null && !et.getTaskType().isBlank()) {
+                    sourceTaskType = et.getTaskType().trim();
+                    break;
+                }
+            }
         }
         String rawCorr = org.slf4j.MDC.get(com.orynx.orchestrator.common.observability.KafkaTraceContextPropagator.MDC_CORRELATION_ID);
         String correlationId = (rawCorr != null && !rawCorr.isBlank())
@@ -922,6 +947,17 @@ public class ExecutionEventConsumer {
             }
 
             String targetAgentKey = candidate.getAgentKey().trim();
+            String sanitizedPayload = buildStructuredHandoffPayload(
+                    sourceAgentKey,
+                    agentRoles.get(sourceAgentKey),
+                    targetAgentKey,
+                    agentRoles.get(targetAgentKey),
+                    sourceTaskKey,
+                    sourceTaskType,
+                    candidate.getTaskKey(),
+                    candidate.getTaskType(),
+                    redactedOutput
+            );
             String idempotencyKey = "exec:" + execution.getId()
                     + ":gen:" + generation
                     + ":from:" + sourceTaskKey
@@ -999,6 +1035,134 @@ public class ExecutionEventConsumer {
                         execution.getId(), sourceAgentKey, sourceTaskKey, targetAgentKey, candidate.getTaskKey());
             }
         }
+    }
+
+    private java.util.Map<String, String> resolveAgentRoles(Long userId, java.util.Collection<String> agentKeys) {
+        if (agentRepository == null || userId == null || agentKeys == null || agentKeys.isEmpty()) {
+            return java.util.Collections.emptyMap();
+        }
+        java.util.List<com.orynx.orchestrator.agent.Agent> agents =
+                agentRepository.findByUserIdAndAgentKeyIn(userId, agentKeys);
+        if (agents == null || agents.isEmpty()) {
+            return java.util.Collections.emptyMap();
+        }
+        java.util.Map<String, String> roles = new java.util.LinkedHashMap<>();
+        for (com.orynx.orchestrator.agent.Agent agent : agents) {
+            if (agent != null && agent.getAgentKey() != null && agent.getRole() != null && !agent.getRole().isBlank()) {
+                roles.put(agent.getAgentKey().trim(), agent.getRole().trim());
+            }
+        }
+        return roles;
+    }
+
+    private Object parseRedactedOutput(String rawOutputJson) {
+        if (rawOutputJson == null || rawOutputJson.isBlank()) {
+            return null;
+        }
+        String redacted = com.orynx.orchestrator.common.observability.ObservabilitySanitizer
+                .redactSensitiveText(rawOutputJson);
+        try {
+            return handoffDepsMapper.readValue(redacted, Object.class);
+        } catch (Exception ignored) {
+            return redacted;
+        }
+    }
+
+    private String buildStructuredHandoffPayload(
+            String fromAgentKey,
+            String fromRole,
+            String toAgentKey,
+            String toRole,
+            String sourceTaskKey,
+            String sourceTaskType,
+            String targetTaskKey,
+            String targetTaskType,
+            Object output
+    ) {
+        java.util.Map<String, Object> envelope = new java.util.LinkedHashMap<>();
+        envelope.put("schemaVersion", 1);
+        envelope.put("fromAgentKey", fromAgentKey);
+        envelope.put("fromRole", fromRole);
+        envelope.put("toAgentKey", toAgentKey);
+        envelope.put("toRole", toRole);
+        envelope.put("sourceTaskKey", sourceTaskKey);
+        envelope.put("sourceTaskType", sourceTaskType);
+        envelope.put("targetTaskKey", targetTaskKey);
+        envelope.put("targetTaskType", targetTaskType);
+        envelope.put("selfHandoff", Objects.equals(fromAgentKey, toAgentKey));
+        envelope.put("output", output);
+
+        try {
+            String json = handoffDepsMapper.writeValueAsString(envelope);
+            if (json.getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= MAX_HANDOFF_PAYLOAD_BYTES) {
+                return json;
+            }
+            String serializedOutput = output != null
+                    ? (output instanceof String s ? s : handoffDepsMapper.writeValueAsString(output))
+                    : "";
+            java.util.Map<String, Object> truncatedOutput = new java.util.LinkedHashMap<>();
+            truncatedOutput.put("truncated", true);
+            truncatedOutput.put("preview", "");
+            envelope.put("output", truncatedOutput);
+            int overheadBytes = handoffDepsMapper.writeValueAsString(envelope)
+                    .getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+            int budget = Math.max(0, MAX_HANDOFF_PAYLOAD_BYTES - overheadBytes);
+            String candidatePreview = truncateUtf8ToMaxBytes(serializedOutput, budget);
+            truncatedOutput.put("preview", candidatePreview);
+            String bounded = handoffDepsMapper.writeValueAsString(envelope);
+            if (bounded.getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= MAX_HANDOFF_PAYLOAD_BYTES) {
+                return bounded;
+            }
+            // JSON escaping (e.g., quotes/newlines) expanded serialized size; binary-search max valid preview
+            int low = 0;
+            int high = candidatePreview.length();
+            String bestBounded = null;
+            while (low <= high) {
+                int mid = (low + high) >>> 1;
+                int safeMid = (mid > 0 && mid < candidatePreview.length()
+                        && Character.isLowSurrogate(candidatePreview.charAt(mid))) ? mid - 1 : mid;
+                truncatedOutput.put("preview", candidatePreview.substring(0, safeMid));
+                String attempt = handoffDepsMapper.writeValueAsString(envelope);
+                if (attempt.getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= MAX_HANDOFF_PAYLOAD_BYTES) {
+                    bestBounded = attempt;
+                    low = mid + 1;
+                } else {
+                    high = mid - 1;
+                }
+            }
+            if (bestBounded != null) {
+                return bestBounded;
+            }
+            envelope.put("output", java.util.Map.of("truncated", true));
+            return handoffDepsMapper.writeValueAsString(envelope);
+        } catch (Exception e) {
+            log.warn("Failed to serialize structured handoff envelope from {} to {}: {}",
+                    sourceTaskKey, targetTaskKey, e.getMessage());
+            return null;
+        }
+    }
+
+    private static String truncateUtf8ToMaxBytes(String text, int maxBytes) {
+        if (text == null || maxBytes <= 0) {
+            return "";
+        }
+        byte[] utf8 = text.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        if (utf8.length <= maxBytes) {
+            return text;
+        }
+        int byteCount = 0;
+        int endOffset = 0;
+        while (endOffset < text.length()) {
+            int cp = text.codePointAt(endOffset);
+            int cpLen = Character.charCount(cp);
+            int cpBytes = new String(Character.toChars(cp)).getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+            if (byteCount + cpBytes > maxBytes) {
+                break;
+            }
+            byteCount += cpBytes;
+            endOffset += cpLen;
+        }
+        return text.substring(0, endOffset);
     }
 
     private java.util.List<String> parseDependsOnJson(String dependsOnJson) {
