@@ -74,6 +74,12 @@ public class DagValidator {
     private static final Pattern MEMORY_EXPR_PATTERN = Pattern.compile(
             "^\\{\\{memory((?:\\.[A-Za-z0-9_-]{1,64}|\\[(?:0|[1-9][0-9]{0,3})\\])+)\\}\\}$"
     );
+    private static final Pattern AGENT_EXPR_PATTERN = Pattern.compile(
+            "^\\{\\{agent((?:\\.[A-Za-z0-9_-]{1,64}|\\[(?:0|[1-9][0-9]{0,3})\\])+)\\}\\}$"
+    );
+    private static final Pattern AGENT_MEMORY_EXPR_PATTERN = Pattern.compile(
+            "^\\{\\{agentMemory((?:\\.[A-Za-z0-9_-]{1,64}|\\[(?:0|[1-9][0-9]{0,3})\\])+)\\}\\}$"
+    );
     private static final Pattern PATH_TOKEN_PATTERN = Pattern.compile(
             "\\.([A-Za-z0-9_-]{1,64})|\\[(0|[1-9][0-9]{0,3})\\]"
     );
@@ -298,10 +304,16 @@ public class DagValidator {
             Map<String, Object> config = req.getConfig() != null ? Map.copyOf(req.getConfig()) : Map.of();
             String joinPolicy = normalizeJoinPolicy(key, req.getJoinPolicy());
             Set<String> allowedAncestors = ancestorsByTask.getOrDefault(key, Set.of());
+            String agentKey = normalizeOptionalAgentKey(key, req.getAgentKey());
 
             // Validate dataflow expressions inside config against allowed upstream ancestors
             int[] exprCount = new int[]{0};
             validateDataflowReferencesInValue(key, config, allowedAncestors, exprCount);
+            if (agentKey == null && containsAgentNamespaceSyntax(config)) {
+                throw new IllegalArgumentException(
+                        "Task '" + key + "' uses {{agent.*}} or {{agentMemory.*}} expressions and requires a non-blank agentKey"
+                );
+            }
 
             // Validate optional `when` condition block (forbids any secret syntax, enforces ancestor-only refs & bounds)
             Map<String, Object> when = null;
@@ -311,13 +323,17 @@ public class DagValidator {
                             "Task '" + key + "' 'when' condition must not reference secrets"
                     );
                 }
+                if (agentKey == null && containsAgentNamespaceSyntax(req.getWhen())) {
+                    throw new IllegalArgumentException(
+                            "Task '" + key + "' 'when' condition uses {{agent.*}} or {{agentMemory.*}} expressions and requires a non-blank agentKey"
+                    );
+                }
                 int[] predicateCount = new int[]{0};
                 validateWhenCondition(key, req.getWhen(), allowedAncestors, 1, predicateCount);
                 when = Map.copyOf(req.getWhen());
             }
 
             Map<String, Object> retryPolicy = validateRetryPolicy(key, req.getRetryPolicy());
-            String agentKey = normalizeOptionalAgentKey(key, req.getAgentKey());
 
             validated.add(new ValidatedTaskSpec(
                     key,
@@ -598,7 +614,11 @@ public class DagValidator {
                 .replaceAll("\\{\\{input\\.[^}]+\\}\\}", "placeholder")
                 .replaceAll("\\{\\{input\\[[^}]+\\]\\}\\}", "placeholder")
                 .replaceAll("\\{\\{memory\\.[^}]+\\}\\}", "placeholder")
-                .replaceAll("\\{\\{memory\\[[^}]+\\]\\}\\}", "placeholder");
+                .replaceAll("\\{\\{memory\\[[^}]+\\]\\}\\}", "placeholder")
+                .replaceAll("\\{\\{agentMemory\\.[^}]+\\}\\}", "placeholder")
+                .replaceAll("\\{\\{agentMemory\\[[^}]+\\]\\}\\}", "placeholder")
+                .replaceAll("\\{\\{agent\\.[^}]+\\}\\}", "placeholder")
+                .replaceAll("\\{\\{agent\\[[^}]+\\]\\}\\}", "placeholder");
         try {
             java.net.URI uri = java.net.URI.create(urlForStaticCheck);
             String scheme = uri.getScheme();
@@ -687,7 +707,9 @@ public class DagValidator {
             }
             int close = text.indexOf("}}", open + 2);
             if (close < 0) {
-                if (text.startsWith("{{tasks", open) || text.startsWith("{{input", open) || text.startsWith("{{memory", open)) {
+                if (text.startsWith("{{tasks", open) || text.startsWith("{{input", open)
+                        || text.startsWith("{{memory", open) || text.startsWith("{{agentMemory", open)
+                        || text.startsWith("{{agent", open)) {
                     throw new IllegalArgumentException("Task '" + taskKey + "' contains an unclosed dataflow expression");
                 }
                 if (text.startsWith("{{secret:", open)) {
@@ -712,6 +734,10 @@ public class DagValidator {
                 validateSingleInputOrMemoryExpression(taskKey, token, INPUT_EXPR_PATTERN, "input", exprCount);
             } else if (token.startsWith("{{memory")) {
                 validateSingleInputOrMemoryExpression(taskKey, token, MEMORY_EXPR_PATTERN, "memory", exprCount);
+            } else if (token.startsWith("{{agentMemory")) {
+                validateSingleInputOrMemoryExpression(taskKey, token, AGENT_MEMORY_EXPR_PATTERN, "agentMemory", exprCount);
+            } else if (token.startsWith("{{agent")) {
+                validateSingleInputOrMemoryExpression(taskKey, token, AGENT_EXPR_PATTERN, "agent", exprCount);
             } else {
                 throw new IllegalArgumentException(
                         "Task '" + taskKey + "' contains unsupported expression syntax '" + token + "'"
@@ -901,6 +927,27 @@ public class DagValidator {
         if (!unary) {
             validateDataflowReferencesInValue(taskKey, cond.get("right"), allowedAncestors, condExprCount);
         }
+    }
+
+    private static boolean containsAgentNamespaceSyntax(Object value) {
+        if (value instanceof String s) {
+            return s.contains("{{agent.") || s.contains("{{agent[")
+                    || s.contains("{{agentMemory.") || s.contains("{{agentMemory[");
+        }
+        if (value instanceof Map<?, ?> map) {
+            for (Object v : map.values()) {
+                if (containsAgentNamespaceSyntax(v)) {
+                    return true;
+                }
+            }
+        } else if (value instanceof Collection<?> col) {
+            for (Object item : col) {
+                if (containsAgentNamespaceSyntax(item)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private static boolean containsSecretPlaceholderSyntax(Object value) {
