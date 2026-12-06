@@ -234,7 +234,7 @@ groups:
         expr: vector(30.0)
 
       - record: orynx:workflow:created:rate5m
-        expr: sum(rate(orynx_workflows_total[5m]))
+        expr: sum(rate(orynx_workflows_created_total[5m]))
 
       - record: orynx:workflow:started:rate5m
         expr: sum(rate(orynx_workflows_started_total[5m]))

@@ -70,26 +70,43 @@ public class ObservabilityService {
                             .name("gateway-service")
                             .role("API Edge, Rate Limit & JWT Verification")
                             .telemetryStatus("INSTRUMENTED")
+                            .statusSource("STATIC_INVENTORY")
+                            .liveHealthChecked(false)
                             .build(),
                     ObservabilityOverviewResponse.ServiceObservabilityStatus.builder()
                             .name("auth-service")
                             .role("RS256 Identity, JWKS & Revocation")
                             .telemetryStatus("INSTRUMENTED")
+                            .statusSource("STATIC_INVENTORY")
+                            .liveHealthChecked(false)
                             .build(),
                     ObservabilityOverviewResponse.ServiceObservabilityStatus.builder()
                             .name("orchestrator-service")
                             .role("Workflow Control Plane, DAG & Timeline")
                             .telemetryStatus("INSTRUMENTED")
+                            .statusSource("STATIC_INVENTORY")
+                            .liveHealthChecked(false)
                             .build(),
                     ObservabilityOverviewResponse.ServiceObservabilityStatus.builder()
                             .name("planning-service")
                             .role("AI Workflow Plan Generation")
                             .telemetryStatus("INSTRUMENTED")
+                            .statusSource("STATIC_INVENTORY")
+                            .liveHealthChecked(false)
                             .build(),
                     ObservabilityOverviewResponse.ServiceObservabilityStatus.builder()
                             .name("execution-service")
                             .role("Distributed Task Execution & Leases")
                             .telemetryStatus("INSTRUMENTED")
+                            .statusSource("STATIC_INVENTORY")
+                            .liveHealthChecked(false)
+                            .build(),
+                    ObservabilityOverviewResponse.ServiceObservabilityStatus.builder()
+                            .name("memory-service")
+                            .role("Durable Organizational Memory & Execution Snapshots")
+                            .telemetryStatus("INSTRUMENTED")
+                            .statusSource("STATIC_INVENTORY")
+                            .liveHealthChecked(false)
                             .build()
             );
 

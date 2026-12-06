@@ -2,6 +2,7 @@ package com.orynx.orchestrator.workflow;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.orynx.orchestrator.common.exception.UnauthorizedException;
 import com.orynx.orchestrator.common.exception.WorkflowNotFoundException;
 import com.orynx.orchestrator.common.metrics.WorkflowMetrics;
 import com.orynx.orchestrator.common.observability.WorkflowTracingHelper;
@@ -671,9 +672,10 @@ public class WorkflowService {
     }
 
     public DashboardSummaryResponse getDashboardSummary(Long userId) {
-        List<Object[]> grouped = (userId == null)
-                ? workflowRepository.countGroupedByStatus()
-                : workflowRepository.countGroupedByStatusByUserId(userId);
+        if (userId == null) {
+            throw new UnauthorizedException("Authentication required to view dashboard summary");
+        }
+        List<Object[]> grouped = workflowRepository.countGroupedByStatusByUserId(userId);
 
         Map<WorkflowStatus, Long> counts = new EnumMap<>(WorkflowStatus.class);
         long total = 0L;
