@@ -1106,11 +1106,32 @@ public class ExecutionEventConsumer {
             envelope.put("output", truncatedOutput);
             int overheadBytes = handoffDepsMapper.writeValueAsString(envelope)
                     .getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
-            int budget = Math.max(0, MAX_HANDOFF_PAYLOAD_BYTES - overheadBytes - 32);
-            truncatedOutput.put("preview", truncateUtf8ToMaxBytes(serializedOutput, budget));
+            int budget = Math.max(0, MAX_HANDOFF_PAYLOAD_BYTES - overheadBytes);
+            String candidatePreview = truncateUtf8ToMaxBytes(serializedOutput, budget);
+            truncatedOutput.put("preview", candidatePreview);
             String bounded = handoffDepsMapper.writeValueAsString(envelope);
             if (bounded.getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= MAX_HANDOFF_PAYLOAD_BYTES) {
                 return bounded;
+            }
+            // JSON escaping (e.g., quotes/newlines) expanded serialized size; binary-search max valid preview
+            int low = 0;
+            int high = candidatePreview.length();
+            String bestBounded = null;
+            while (low <= high) {
+                int mid = (low + high) >>> 1;
+                int safeMid = (mid > 0 && mid < candidatePreview.length()
+                        && Character.isLowSurrogate(candidatePreview.charAt(mid))) ? mid - 1 : mid;
+                truncatedOutput.put("preview", candidatePreview.substring(0, safeMid));
+                String attempt = handoffDepsMapper.writeValueAsString(envelope);
+                if (attempt.getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= MAX_HANDOFF_PAYLOAD_BYTES) {
+                    bestBounded = attempt;
+                    low = mid + 1;
+                } else {
+                    high = mid - 1;
+                }
+            }
+            if (bestBounded != null) {
+                return bestBounded;
             }
             envelope.put("output", java.util.Map.of("truncated", true));
             return handoffDepsMapper.writeValueAsString(envelope);

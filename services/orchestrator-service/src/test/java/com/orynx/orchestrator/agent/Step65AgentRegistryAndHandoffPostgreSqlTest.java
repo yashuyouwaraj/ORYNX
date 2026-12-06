@@ -844,8 +844,9 @@ class Step65AgentRegistryAndHandoffPostgreSqlTest {
         Workflow wf = workflowService.createWorkflow(req, ownerId);
         WorkflowExecutionResponse exec = workflowService.startExecution(wf.getId(), null, ownerId);
 
-        // 4-byte UTF-8 emoji repeated 6,000 times = 24,000 UTF-8 bytes (> 16,384 bytes)
-        String multiByteOutput = "{\"summary\":\"" + "\uD83D\uDE80".repeat(6000) + "\"}";
+        // 4-byte UTF-8 emoji + escaped quotes + secret repeated to exceed 16,384 UTF-8 bytes
+        String multiByteOutput = "{\"token\":\"super-secret-handoff-jwt\",\"summary\":\""
+                + "\uD83D\uDE80\\\"a".repeat(3500) + "\"}";
         executionEventConsumer.consumeTaskCompleted(TaskCompletedEvent.builder()
                 .workflowId(wf.getId())
                 .executionId(exec.getId())
@@ -866,9 +867,13 @@ class Step65AgentRegistryAndHandoffPostgreSqlTest {
         assertThat(messages).hasSize(1);
         AgentMessage msg = messages.get(0);
         assertThat(msg.getPayloadJson()).isNotNull();
+        assertThat(msg.getPayloadJson()).doesNotContain("super-secret-handoff-jwt");
         assertThat(msg.getPayloadJson().getBytes(java.nio.charset.StandardCharsets.UTF_8).length)
                 .isLessThanOrEqualTo(16_384);
 
+        // Must be valid JSON with preserved envelope fields and bounded output preview
+        var rootNode = objectMapper.readTree(msg.getPayloadJson());
+        assertThat(rootNode.isObject()).isTrue();
         @SuppressWarnings("unchecked")
         Map<String, Object> envelope = objectMapper.readValue(msg.getPayloadJson(), Map.class);
         assertThat(envelope.get("schemaVersion")).isEqualTo(1);
@@ -882,6 +887,10 @@ class Step65AgentRegistryAndHandoffPostgreSqlTest {
         assertThat(envelope.get("targetTaskType")).isEqualTo("NOOP");
         assertThat(envelope.get("selfHandoff")).isEqualTo(true);
         assertThat(envelope.get("output")).isInstanceOf(Map.class);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> boundedOut = (Map<String, Object>) envelope.get("output");
+        assertThat(boundedOut.get("truncated")).isEqualTo(true);
+        assertThat(String.valueOf(boundedOut.get("preview"))).isNotBlank();
 
         outboxRepository.deleteAll(outboxRepository.findAll().stream()
                 .filter(e -> String.valueOf(exec.getId()).equals(e.getPartitionKey()))
