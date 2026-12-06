@@ -238,4 +238,30 @@ class RealtimeEventDeliveryTest {
         assertFalse(taskStompJson.contains("userId"));
         assertTrue(taskStompJson.contains("\"executionId\":700"));
     }
+
+    @Test
+    void traceContextRecordInterceptorExtractsTraceparentAndMdcAndCleansUp() {
+        com.orynx.realtime.config.KafkaConsumerConfig.TraceContextRecordInterceptor<String, String> interceptor =
+                new com.orynx.realtime.config.KafkaConsumerConfig.TraceContextRecordInterceptor<>();
+        org.apache.kafka.clients.consumer.ConsumerRecord<String, String> record =
+                new org.apache.kafka.clients.consumer.ConsumerRecord<>("workflow-events", 0, 1L, "70", "{}");
+        record.headers().add("traceparent", "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        record.headers().add("X-Correlation-ID", "corr-slice3b\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        record.headers().add("X-Workflow-ID", "70".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+
+        try {
+            interceptor.intercept(record, null);
+            assertEquals("4bf92f3577b34da6a3ce929d0e0e4736", org.slf4j.MDC.get("trace_id"));
+            assertEquals("00f067aa0ba902b7", org.slf4j.MDC.get("span_id"));
+            assertEquals("corr-slice3b", org.slf4j.MDC.get("correlationId"));
+            assertEquals("70", org.slf4j.MDC.get("workflowId"));
+        } finally {
+            interceptor.afterRecord(record, null);
+        }
+
+        assertNull(org.slf4j.MDC.get("trace_id"));
+        assertNull(org.slf4j.MDC.get("correlationId"));
+        assertNull(org.slf4j.MDC.get("workflowId"));
+    }
 }
