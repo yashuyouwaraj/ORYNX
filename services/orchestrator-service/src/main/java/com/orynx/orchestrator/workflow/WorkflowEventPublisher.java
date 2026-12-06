@@ -6,6 +6,8 @@ import com.orynx.orchestrator.workflow.event.WorkflowExecutionEvent;
 import com.orynx.orchestrator.workflow.task.TaskEventProducer;
 import com.orynx.orchestrator.workflow.task.dto.TaskExecutionEvent;
 import io.opentelemetry.context.Context;
+import jakarta.annotation.PreDestroy;
+import lombok.extern.slf4j.Slf4j;
 import org.slf4j.MDC;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -18,10 +20,13 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionHandler;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 @Service
+@Slf4j
 public class WorkflowEventPublisher {
 
     private final SimpMessagingTemplate messagingTemplate;
@@ -36,24 +41,64 @@ public class WorkflowEventPublisher {
     @Value("${orynx.realtime.kafka-publish.enabled:true}")
     private boolean kafkaPublishEnabled = true;
 
-    private Executor kafkaPublishExecutor = createDefaultKafkaPublishExecutor();
+    private final AtomicLong droppedKafkaNotificationCount = new AtomicLong(0);
+    private final ThreadPoolExecutor defaultKafkaPublishExecutor = createKafkaPublishExecutor(1, 2, 256, droppedKafkaNotificationCount);
+    private Executor kafkaPublishExecutor = defaultKafkaPublishExecutor;
 
-    private static Executor createDefaultKafkaPublishExecutor() {
+    static ThreadPoolExecutor createKafkaPublishExecutor(int corePoolSize, int maxPoolSize, int queueCapacity, AtomicLong dropCounter) {
+        RejectedExecutionHandler loggingHandler = (r, pool) -> {
+            if (pool.isShutdown()) {
+                long drops = dropCounter.incrementAndGet();
+                log.warn("Dropped realtime Kafka notification because publisher executor is shut down (totalDropped={})", drops);
+                return;
+            }
+            Runnable dropped = pool.getQueue().poll();
+            if (dropped != null) {
+                long drops = dropCounter.incrementAndGet();
+                log.warn("Realtime Kafka notification queue full (capacity={}); evicted oldest queued event (totalDropped={})",
+                        queueCapacity, drops);
+            }
+            if (!pool.isShutdown() && !pool.getQueue().offer(r)) {
+                long drops = dropCounter.incrementAndGet();
+                log.warn("Dropped realtime Kafka notification after queue saturation (capacity={}, totalDropped={})",
+                        queueCapacity, drops);
+            }
+        };
         ThreadPoolExecutor executor = new ThreadPoolExecutor(
-                1,
-                2,
+                corePoolSize,
+                maxPoolSize,
                 30L,
                 TimeUnit.SECONDS,
-                new ArrayBlockingQueue<>(256),
+                new ArrayBlockingQueue<>(queueCapacity),
                 r -> {
                     Thread t = new Thread(r, "realtime-kafka-pub");
                     t.setDaemon(true);
                     return t;
                 },
-                new ThreadPoolExecutor.DiscardOldestPolicy()
+                loggingHandler
         );
         executor.allowCoreThreadTimeOut(true);
         return executor;
+    }
+
+    public long getDroppedKafkaNotificationCount() {
+        return droppedKafkaNotificationCount.get();
+    }
+
+    @PreDestroy
+    public void shutdownKafkaPublishExecutor() {
+        defaultKafkaPublishExecutor.shutdown();
+        try {
+            if (!defaultKafkaPublishExecutor.awaitTermination(2, TimeUnit.SECONDS)) {
+                int remaining = defaultKafkaPublishExecutor.shutdownNow().size();
+                if (remaining > 0) {
+                    log.warn("Forced shutdown of realtime Kafka publish executor with {} queued task(s) discarded", remaining);
+                }
+            }
+        } catch (InterruptedException ex) {
+            defaultKafkaPublishExecutor.shutdownNow();
+            Thread.currentThread().interrupt();
+        }
     }
 
     public void setKafkaPublishExecutor(Executor kafkaPublishExecutor) {
@@ -147,29 +192,6 @@ public class WorkflowEventPublisher {
         }
     }
 
-    private void dispatchKafkaAsync(Runnable task) {
-        Context otelContext = Context.current();
-        Map<String, String> callerMdc = MDC.getCopyOfContextMap();
-        Runnable wrapped = otelContext.wrap(() -> {
-            Map<String, String> prev = MDC.getCopyOfContextMap();
-            if (callerMdc != null) {
-                MDC.setContextMap(callerMdc);
-            } else {
-                MDC.clear();
-            }
-            try {
-                task.run();
-            } finally {
-                if (prev == null || prev.isEmpty()) {
-                    MDC.clear();
-                } else {
-                    MDC.setContextMap(prev);
-                }
-            }
-        });
-        kafkaPublishExecutor.execute(wrapped);
-    }
-
     /**
      * Publishes a task execution notification to {@code task-execution-events} after DB commit
      * so {@code realtime-service} can fan out task updates to authorized STOMP subscribers.
@@ -193,8 +215,18 @@ public class WorkflowEventPublisher {
         final Long finalOwnerUserId = resolvedOwner;
         Runnable sendTask = () -> {
             if (kafkaPublishEnabled && taskEventProducer != null) {
-                event.setUserId(finalOwnerUserId);
-                dispatchKafkaAsync(() -> taskEventProducer.publishTaskEvent(event));
+                TaskExecutionEvent kafkaEvent = TaskExecutionEvent.builder()
+                        .workflowId(event.getWorkflowId())
+                        .executionId(event.getExecutionId())
+                        .taskId(event.getTaskId())
+                        .taskName(event.getTaskName())
+                        .status(event.getStatus())
+                        .generation(event.getGeneration())
+                        .eventId(event.getEventId())
+                        .timestamp(event.getTimestamp())
+                        .userId(finalOwnerUserId)
+                        .build();
+                dispatchKafkaAsync(() -> taskEventProducer.publishTaskEvent(kafkaEvent));
             }
         };
 
@@ -275,28 +307,5 @@ public class WorkflowEventPublisher {
         } else {
             sendTask.run();
         }
-    }
-
-    private void dispatchKafkaAsync(Runnable task) {
-        Context otelContext = Context.current();
-        Map<String, String> callerMdc = MDC.getCopyOfContextMap();
-        Runnable wrapped = otelContext.wrap(() -> {
-            Map<String, String> prev = MDC.getCopyOfContextMap();
-            if (callerMdc != null) {
-                MDC.setContextMap(callerMdc);
-            } else {
-                MDC.clear();
-            }
-            try {
-                task.run();
-            } finally {
-                if (prev == null || prev.isEmpty()) {
-                    MDC.clear();
-                } else {
-                    MDC.setContextMap(prev);
-                }
-            }
-        });
-        kafkaPublishExecutor.execute(wrapped);
     }
 }

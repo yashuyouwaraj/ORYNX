@@ -79,7 +79,7 @@ public class KafkaConsumerConfig {
         };
     }
 
-    static class TraceContextRecordInterceptor<K, V> implements RecordInterceptor<K, V> {
+    public static class TraceContextRecordInterceptor<K, V> implements RecordInterceptor<K, V> {
         private static final ThreadLocal<Scope> SCOPE_HOLDER = new ThreadLocal<>();
         private static final ThreadLocal<Map<String, String>> PREV_MDC_HOLDER = new ThreadLocal<>();
 

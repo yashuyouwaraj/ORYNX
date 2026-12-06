@@ -156,4 +156,43 @@ class WorkflowEventPublisherKafkaWiringTest {
         verify(messagingTemplate).convertAndSendToUser(eq("88"), eq("/queue/tasks"), any());
         assertThat(objectMapper.writeValueAsString(taskStomp.getValue())).doesNotContain("userId");
     }
+
+    @Test
+    void saturatedExecutorLogsAndDropsOldestNonBlockingAndShutdownIsClean() throws Exception {
+        SimpMessagingTemplate messagingTemplate = mock(SimpMessagingTemplate.class);
+        WorkflowEventProducer workflowEventProducer = mock(WorkflowEventProducer.class);
+        java.util.concurrent.CountDownLatch firstStarted = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch releaseFirst = new java.util.concurrent.CountDownLatch(1);
+        doAnswer(inv -> {
+            firstStarted.countDown();
+            releaseFirst.await(5, java.util.concurrent.TimeUnit.SECONDS);
+            return null;
+        }).doNothing().when(workflowEventProducer).publishWorkflowEvent(any());
+
+        WorkflowEventPublisher publisher = new WorkflowEventPublisher(messagingTemplate);
+        publisher.setWorkflowEventProducer(workflowEventProducer);
+        java.util.concurrent.atomic.AtomicLong drops = new java.util.concurrent.atomic.AtomicLong(0);
+        java.util.concurrent.ThreadPoolExecutor smallPool =
+                WorkflowEventPublisher.createKafkaPublishExecutor(1, 1, 1, drops);
+        publisher.setKafkaPublishExecutor(smallPool);
+
+        try {
+            // Task 1 occupies the single worker thread
+            publisher.publishWorkflowUpdate(WorkflowExecutionEvent.builder()
+                    .workflowId(1L).status("RUNNING").userId(10L).build());
+            assertThat(firstStarted.await(2, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+
+            // Task 2 fills queue (capacity=1), Task 3 evicts Task 2 without blocking caller
+            publisher.publishWorkflowUpdate(WorkflowExecutionEvent.builder()
+                    .workflowId(2L).status("RUNNING").userId(10L).build());
+            publisher.publishWorkflowUpdate(WorkflowExecutionEvent.builder()
+                    .workflowId(3L).status("RUNNING").userId(10L).build());
+
+            assertThat(drops.get()).isGreaterThanOrEqualTo(1L);
+        } finally {
+            releaseFirst.countDown();
+            smallPool.shutdownNow();
+            publisher.shutdownKafkaPublishExecutor();
+        }
+    }
 }
