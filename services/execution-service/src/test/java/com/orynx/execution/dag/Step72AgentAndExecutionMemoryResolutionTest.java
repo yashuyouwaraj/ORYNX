@@ -100,6 +100,63 @@ class Step72AgentAndExecutionMemoryResolutionTest {
     }
 
     @Test
+    void agentAndAgentMemoryNamespacesResolveAndStayIsolatedFromExecutionMemory() {
+        Map<String, Object> baseMemory = Map.of("sharedKey", "exec-value", "persona", "base-only");
+        Map<String, Map<String, Object>> agentMemories = Map.of(
+                "researcher-1", Map.of("persona", "deep-researcher", "prefs", Map.of("depth", 3)),
+                "reviewer-1", Map.of("persona", "strict-reviewer")
+        );
+        Map<String, Map<String, Object>> agents = Map.of(
+                "researcher-1", Map.of("agentKey", "researcher-1", "displayName", "Research Bot", "role", "RESEARCHER", "metadata", Map.of("team", "core")),
+                "reviewer-1", Map.of("agentKey", "reviewer-1", "displayName", "Review Bot", "role", "REVIEWER")
+        );
+
+        Map<String, Object> taskMemory = DagExecutionCoordinator.resolveTaskMemory(baseMemory, agentMemories, "researcher-1");
+        Map<String, Object> agentProfile = DagExecutionCoordinator.resolveAgentScopedMap(agents, "researcher-1");
+        Map<String, Object> agentMemory = DagExecutionCoordinator.resolveAgentScopedMap(agentMemories, "researcher-1");
+
+        // Execution memory preserves EXECUTION > AGENT > WORKFLOW > ORG for {{memory.*}}
+        assertThat(taskMemory).containsEntry("sharedKey", "exec-value").containsEntry("persona", "deep-researcher");
+
+        // {{agentMemory.*}} is strictly isolated from execution-only keys
+        assertThatThrownBy(() -> DagDataflowResolver.resolveConfig(
+                Map.of("bad", "{{agentMemory.sharedKey}}"),
+                Set.of(), Map.of(), Map.of(), taskMemory, agentProfile, agentMemory
+        )).isInstanceOf(DagDataflowResolver.DataflowResolutionException.class);
+
+        // {{agent.*}} and {{agentMemory.*}} resolve in config, HTTP_CALL templates, and `when`
+        Map<String, Object> resolvedCfg = DagDataflowResolver.resolveConfig(
+                Map.of(
+                        "role", "{{agent.role}}",
+                        "team", "{{agent.metadata.team}}",
+                        "depth", "{{agentMemory.prefs.depth}}",
+                        "shared", "{{memory.sharedKey}}"
+                ),
+                Set.of(), Map.of(), Map.of(), taskMemory, agentProfile, agentMemory
+        );
+        assertThat(resolvedCfg)
+                .containsEntry("role", "RESEARCHER")
+                .containsEntry("team", "core")
+                .containsEntry("depth", 3)
+                .containsEntry("shared", "exec-value");
+
+        String resolvedUrl = DagDataflowResolver.resolveTemplateString(
+                "https://api.example.com/agents/{{agent.agentKey}}?persona={{agentMemory.persona}}",
+                Set.of(), Map.of(), Map.of(), taskMemory, agentProfile, agentMemory, null
+        );
+        assertThat(resolvedUrl).isEqualTo("https://api.example.com/agents/researcher-1?persona=deep-researcher");
+
+        boolean whenMatches = DagConditionEvaluator.evaluate(
+                Map.of("all", java.util.List.of(
+                        Map.of("left", "{{agent.role}}", "operator", "EQ", "right", "RESEARCHER"),
+                        Map.of("left", "{{agentMemory.prefs.depth}}", "operator", "GTE", "right", 3)
+                )),
+                Set.of(), Map.of(), Map.of(), taskMemory, agentProfile, agentMemory
+        );
+        assertThat(whenMatches).isTrue();
+    }
+
+    @Test
     void legacyWorkflowExecutionRequestEventWithoutAgentMemoriesDeserializesCleanly() throws Exception {
         ObjectMapper mapper = new ObjectMapper();
         String legacyJson = "{\"workflowId\":1,\"executionId\":2,\"generation\":1,\"memory\":{\"env\":\"prod\"}}";

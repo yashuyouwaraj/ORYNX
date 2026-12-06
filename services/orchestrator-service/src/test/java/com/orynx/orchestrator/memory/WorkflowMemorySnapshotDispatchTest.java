@@ -1,5 +1,8 @@
 package com.orynx.orchestrator.memory;
 
+import com.orynx.orchestrator.agent.Agent;
+import com.orynx.orchestrator.agent.AgentRepository;
+import com.orynx.orchestrator.agent.AgentService;
 import com.orynx.orchestrator.execution.WorkflowExecutionRepository;
 import com.orynx.orchestrator.kafka.ExecutionRequestProducer;
 import com.orynx.orchestrator.kafka.KafkaProducer;
@@ -191,5 +194,46 @@ class WorkflowMemorySnapshotDispatchTest {
         verifyNoInteractions(organizationalMemoryService);
         assertEquals(Map.of("pre", "value"), event.getMemory());
         verify(outboxWriter).enqueue(eq("evt-pre"), eq(20L), eq("WorkflowExecutionRequestEvent"), anyString(), eq(event));
+    }
+
+    @Test
+    void dispatchPopulatesTenantScopedSafeAgentProfilesWithoutLeakingSecrets() throws Throwable {
+        AgentRepository agentRepository = mock(AgentRepository.class);
+        AgentService realAgentService = new AgentService(agentRepository, null, null, null, null, null);
+        setField("agentService", realAgentService);
+
+        when(memoryServiceClient.isEnabled()).thenReturn(false);
+        when(organizationalMemoryService.buildExecutionMemoryBundle(10L, 20L, 30L, List.of("planner", "reviewer")))
+                .thenReturn(new OrganizationalMemoryService.ExecutionMemoryBundle(Map.of(), Map.of()));
+        when(outboxWriter.isWriteEnabled()).thenReturn(false);
+
+        Agent planner = Agent.builder()
+                .userId(10L)
+                .agentKey("planner")
+                .displayName("Planner Bot")
+                .role("PLANNER")
+                .metadataJson("{\"team\":\"core\",\"apiKey\":\"raw-secret\",\"nested\":{\"token\":\"abc\",\"region\":\"us-east\"}}")
+                .build();
+        when(agentRepository.findByUserIdAndAgentKeyIn(eq(10L), anyCollection()))
+                .thenReturn(List.of(planner));
+
+        WorkflowExecutionRequestEvent event = baseEvent();
+        invokeDispatch(event);
+
+        verify(agentRepository).findByUserIdAndAgentKeyIn(eq(10L), anyCollection());
+        assertNotNull(event.getAgents());
+        assertTrue(event.getAgents().containsKey("planner"));
+        Map<String, Object> profile = event.getAgents().get("planner");
+        assertEquals("planner", profile.get("agentKey"));
+        assertEquals("Planner Bot", profile.get("displayName"));
+        assertEquals("PLANNER", profile.get("role"));
+        @SuppressWarnings("unchecked")
+        Map<String, Object> safeMeta = (Map<String, Object>) profile.get("metadata");
+        assertEquals("core", safeMeta.get("team"));
+        assertFalse(safeMeta.containsKey("apiKey"));
+        @SuppressWarnings("unchecked")
+        Map<String, Object> nested = (Map<String, Object>) safeMeta.get("nested");
+        assertEquals("us-east", nested.get("region"));
+        assertFalse(nested.containsKey("token"));
     }
 }

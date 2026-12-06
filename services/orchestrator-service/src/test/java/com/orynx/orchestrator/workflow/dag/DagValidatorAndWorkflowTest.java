@@ -246,4 +246,49 @@ class DagValidatorAndWorkflowTest {
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("sourcePath");
     }
+
+    @Test
+    void dagValidatorAcceptsAgentAndAgentMemoryInConfigHttpAndWhenAndRequiresAgentKey() {
+        DagValidator validator = new DagValidator();
+
+        List<CreateWorkflowTaskRequest> valid = List.of(
+                CreateWorkflowTaskRequest.builder()
+                        .taskKey("notify")
+                        .name("Notify")
+                        .taskType("HTTP_CALL")
+                        .agentKey("notifier-1")
+                        .config(Map.of(
+                                "url", "https://api.example.com/agents/{{agent.agentKey}}?mode={{agentMemory.mode}}",
+                                "method", "POST",
+                                "headers", Map.of("X-Agent-Role", "{{agent.role}}"),
+                                "body", "{\"persona\":\"{{agentMemory.persona}}\"}"
+                        ))
+                        .when(Map.of("left", "{{agent.role}}", "operator", "EQ", "right", "NOTIFIER"))
+                        .build()
+        );
+        assertThat(validator.validateAndNormalize(valid).topologicalTasks()).hasSize(1);
+
+        // Missing agentKey with {{agent.*}} in config rejected
+        List<CreateWorkflowTaskRequest> missingAgentConfig = List.of(
+                CreateWorkflowTaskRequest.builder()
+                        .taskKey("t1").name("T1").taskType("ECHO")
+                        .config(Map.of("message", "{{agent.role}}"))
+                        .build()
+        );
+        assertThatThrownBy(() -> validator.validateAndNormalize(missingAgentConfig))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("agentKey");
+
+        // Missing agentKey with {{agentMemory.*}} in when rejected
+        List<CreateWorkflowTaskRequest> missingAgentWhen = List.of(
+                CreateWorkflowTaskRequest.builder()
+                        .taskKey("t1").name("T1").taskType("ECHO")
+                        .config(Map.of("message", "ok"))
+                        .when(Map.of("left", "{{agentMemory.enabled}}", "operator", "EQ", "right", true))
+                        .build()
+        );
+        assertThatThrownBy(() -> validator.validateAndNormalize(missingAgentWhen))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("agentKey");
+    }
 }

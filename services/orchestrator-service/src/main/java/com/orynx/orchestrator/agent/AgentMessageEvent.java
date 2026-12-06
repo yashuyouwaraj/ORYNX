@@ -1,5 +1,6 @@
 package com.orynx.orchestrator.agent;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import lombok.*;
 
 @Getter
@@ -7,6 +8,7 @@ import lombok.*;
 @NoArgsConstructor
 @AllArgsConstructor
 @Builder
+@JsonIgnoreProperties(ignoreUnknown = true)
 public class AgentMessageEvent {
 
     public static final String TOPIC = "agent-messages";

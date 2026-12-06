@@ -1911,18 +1911,24 @@ public class WorkflowService {
         if (event.getGeneration() == null || event.getGeneration() <= 0L) {
             throw new IllegalStateException("WorkflowExecutionRequestEvent must carry positive generation");
         }
+        java.util.List<String> assignedAgentKeys = (event.getTasks() != null && !event.getTasks().isEmpty())
+                ? event.getTasks().stream()
+                        .map(TaskExecutionRequest::getAgentKey)
+                        .filter(k -> k != null && !k.isBlank())
+                        .distinct()
+                        .toList()
+                : java.util.List.of();
+        if (agentService != null
+                && event.getUserId() != null
+                && !assignedAgentKeys.isEmpty()
+                && event.getAgents() == null) {
+            event.setAgents(agentService.buildSafeAgentProfiles(event.getUserId(), assignedAgentKeys));
+        }
         boolean useRemoteMemoryService = memoryServiceClient != null && memoryServiceClient.isEnabled();
         if ((useRemoteMemoryService || organizationalMemoryService != null)
                 && event.getUserId() != null
                 && event.getWorkflowId() != null
                 && (event.getMemory() == null || event.getAgentMemories() == null)) {
-            java.util.List<String> assignedAgentKeys = (event.getTasks() != null && !event.getTasks().isEmpty())
-                    ? event.getTasks().stream()
-                            .map(TaskExecutionRequest::getAgentKey)
-                            .filter(k -> k != null && !k.isBlank())
-                            .distinct()
-                            .toList()
-                    : java.util.List.of();
             com.orynx.orchestrator.memory.OrganizationalMemoryService.ExecutionMemoryBundle bundle =
                     useRemoteMemoryService
                             ? memoryServiceClient.fetchExecutionMemoryBundle(
