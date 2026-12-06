@@ -41,22 +41,31 @@ public class WorkflowEventConsumer {
             log.warn("Received null or malformed WorkflowRealtimeEvent. Ignoring.");
             return;
         }
+        // Events carrying eventId were already emitted locally after commit by WorkflowEventPublisher.
+        if (event.getEventId() != null && !event.getEventId().isBlank()) {
+            return;
+        }
 
         log.info("Workflow Event: {} ({})", event.getWorkflowName(), event.getWorkflowId());
 
+        WorkflowRealtimeEvent stompPayload = event.withoutUserId();
         messagingTemplate.convertAndSend(
                 "/topic/workflows/" + event.getWorkflowId(),
-                event
+                stompPayload
         );
 
-        if (workflowRepository != null) {
-            workflowRepository.findById(event.getWorkflowId())
+        Long ownerUserId = event.getUserId();
+        if (ownerUserId == null && workflowRepository != null) {
+            ownerUserId = workflowRepository.findById(event.getWorkflowId())
                     .map(Workflow::getUserId)
-                    .ifPresent(userId -> messagingTemplate.convertAndSendToUser(
-                            String.valueOf(userId),
-                            "/queue/workflows",
-                            event
-                    ));
+                    .orElse(null);
+        }
+        if (ownerUserId != null) {
+            messagingTemplate.convertAndSendToUser(
+                    String.valueOf(ownerUserId),
+                    "/queue/workflows",
+                    stompPayload
+            );
         }
     }
 }
