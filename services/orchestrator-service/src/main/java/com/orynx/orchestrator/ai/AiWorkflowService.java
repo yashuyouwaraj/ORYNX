@@ -57,6 +57,8 @@ public class AiWorkflowService {
                         .workflowName(savedWorkflow.getName())
                         .goal(savedWorkflow.getGoal())
                         .status(savedWorkflow.getStatus().name())
+                        .timestamp(System.currentTimeMillis())
+                        .userId(savedWorkflow.getUserId())
                         .build());
 
         List<String> tasks = aiWorkflowResponse.getTasks();
