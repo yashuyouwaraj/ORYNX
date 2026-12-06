@@ -324,10 +324,10 @@ tests:
               impact: "Lease expiration, GC pauses, or network partitions are causing ownership takeovers between execution instances."
               runbook_url: "docs/runbooks/MultiInstanceExecutionPlane.md"
 
-  # 7. Workflow created recording rule uses exported orynx_workflows_created_total counter
+  # 7. Workflow created recording rule uses Prometheus-exported orynx_workflows_total (Micrometer Prometheus Client 1.x strips _created)
   - interval: 1m
     input_series:
-      - series: 'orynx_workflows_created_total{application="orchestrator-service"}'
+      - series: 'orynx_workflows_total{application="orchestrator-service"}'
         values: '0+6x10'
     promql_expr_test:
       - expr: orynx:workflow:created:rate5m
