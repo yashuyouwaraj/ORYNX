@@ -205,4 +205,63 @@ class RealtimeEventDeliveryTest {
         assertTrue(payload.getPayloadJson().contains("\"fromRole\":\"PLANNER\""));
         assertTrue(payload.getPayloadJson().contains("\"selfHandoff\":false"));
     }
+
+    @Test
+    void kafkaWorkflowAndTaskContractsRouteByUserIdWithoutExposingUserIdInStompPayloads() throws Exception {
+        RealtimeFanoutService fanoutService = new RealtimeFanoutService(
+                messagingTemplate, null, objectMapper, null, false, "orynx:realtime:fanout"
+        );
+        RealtimeKafkaConsumer consumer = new RealtimeKafkaConsumer(fanoutService);
+
+        // Simulate orchestrator Kafka JSON payloads carrying userId
+        String wfKafkaJson = "{\"workflowId\":70,\"executionId\":700,\"workflowName\":\"Sync\",\"status\":\"COMPLETED\",\"generation\":2,\"timestamp\":1700000000000,\"eventId\":\"evt-wf-70\",\"userId\":333}";
+        WorkflowRealtimeEvent wfEvent = objectMapper.readValue(wfKafkaJson, WorkflowRealtimeEvent.class);
+        assertEquals(333L, wfEvent.getUserId());
+        consumer.consumeWorkflowEvent(wfEvent);
+
+        ArgumentCaptor<Object> wfCaptor = ArgumentCaptor.forClass(Object.class);
+        verify(messagingTemplate).convertAndSend(eq("/topic/workflows/70"), wfCaptor.capture());
+        verify(messagingTemplate).convertAndSendToUser(eq("333"), eq("/queue/workflows"), any());
+        String wfStompJson = objectMapper.writeValueAsString(wfCaptor.getValue());
+        assertFalse(wfStompJson.contains("userId"));
+        assertTrue(wfStompJson.contains("\"executionId\":700"));
+
+        String taskKafkaJson = "{\"workflowId\":70,\"executionId\":700,\"taskId\":12,\"taskName\":\"fetch\",\"status\":\"COMPLETED\",\"generation\":2,\"eventId\":\"evt-task-12\",\"timestamp\":1700000000100,\"userId\":333}";
+        TaskExecutionEvent taskEvent = objectMapper.readValue(taskKafkaJson, TaskExecutionEvent.class);
+        assertEquals(333L, taskEvent.getUserId());
+        consumer.consumeTaskEvent(taskEvent);
+
+        ArgumentCaptor<Object> taskCaptor = ArgumentCaptor.forClass(Object.class);
+        verify(messagingTemplate).convertAndSend(eq("/topic/workflows/70/tasks"), taskCaptor.capture());
+        verify(messagingTemplate).convertAndSendToUser(eq("333"), eq("/queue/tasks"), any());
+        String taskStompJson = objectMapper.writeValueAsString(taskCaptor.getValue());
+        assertFalse(taskStompJson.contains("userId"));
+        assertTrue(taskStompJson.contains("\"executionId\":700"));
+    }
+
+    @Test
+    void traceContextRecordInterceptorExtractsTraceparentAndMdcAndCleansUp() {
+        com.orynx.realtime.config.KafkaConsumerConfig.TraceContextRecordInterceptor<String, String> interceptor =
+                new com.orynx.realtime.config.KafkaConsumerConfig.TraceContextRecordInterceptor<>();
+        org.apache.kafka.clients.consumer.ConsumerRecord<String, String> record =
+                new org.apache.kafka.clients.consumer.ConsumerRecord<>("workflow-events", 0, 1L, "70", "{}");
+        record.headers().add("traceparent", "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        record.headers().add("X-Correlation-ID", "corr-slice3b\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        record.headers().add("X-Workflow-ID", "70".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+
+        try {
+            interceptor.intercept(record, null);
+            assertEquals("4bf92f3577b34da6a3ce929d0e0e4736", org.slf4j.MDC.get("trace_id"));
+            assertEquals("00f067aa0ba902b7", org.slf4j.MDC.get("span_id"));
+            assertEquals("corr-slice3b", org.slf4j.MDC.get("correlationId"));
+            assertEquals("70", org.slf4j.MDC.get("workflowId"));
+        } finally {
+            interceptor.afterRecord(record, null);
+        }
+
+        assertNull(org.slf4j.MDC.get("trace_id"));
+        assertNull(org.slf4j.MDC.get("correlationId"));
+        assertNull(org.slf4j.MDC.get("workflowId"));
+    }
 }

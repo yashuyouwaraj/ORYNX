@@ -91,6 +91,8 @@ public class WorkflowExecutionEngine {
                             .workflowName(workflow.getName())
                             .goal(workflow.getGoal())
                             .status("COMPLETED")
+                            .timestamp(System.currentTimeMillis())
+                            .userId(workflow.getUserId())
                             .build()
             );
 
@@ -130,6 +132,7 @@ public class WorkflowExecutionEngine {
                             .status("RUNNING")
                             .generation(generation)
                             .eventId(buildTaskEventId(workflowId, generation, task.getId(), attempt, "RUNNING"))
+                            .userId(workflow.getUserId())
                             .build()
             );
 
@@ -157,6 +160,7 @@ public class WorkflowExecutionEngine {
                                 .status("COMPLETED")
                                 .generation(generation)
                                 .eventId(buildTaskEventId(workflowId, generation, task.getId(), attempt, "COMPLETED"))
+                                .userId(workflow.getUserId())
                                 .build()
                 );
 
@@ -176,6 +180,7 @@ public class WorkflowExecutionEngine {
                             .status("RETRYING")
                             .generation(generation)
                             .eventId(buildTaskEventId(workflowId, generation, task.getId(), attempt, "RETRYING"))
+                            .userId(workflow.getUserId())
                             .build()
             );
 
@@ -193,6 +198,7 @@ public class WorkflowExecutionEngine {
                         .status("FAILED")
                         .generation(generation)
                         .eventId(buildTaskEventId(workflowId, generation, task.getId(), maxAttempts, "FAILED"))
+                        .userId(workflow.getUserId())
                         .build()
         );
 
@@ -231,6 +237,8 @@ public class WorkflowExecutionEngine {
                         .workflowName(workflow.getName())
                         .goal(workflow.getGoal())
                         .status("FAILED")
+                        .timestamp(System.currentTimeMillis())
+                        .userId(workflow.getUserId())
                         .build()
         );
 

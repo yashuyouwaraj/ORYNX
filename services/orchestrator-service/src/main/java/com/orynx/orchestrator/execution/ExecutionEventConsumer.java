@@ -193,6 +193,21 @@ public class ExecutionEventConsumer {
                         .message("Task " + task.getName() + " started")
                         .metadata(taskAgentKey != null ? java.util.Map.of("agentKey", taskAgentKey) : null)
                         .build());
+                if (workflowEventPublisher != null) {
+                    workflowEventPublisher.publishTaskUpdate(
+                            com.orynx.orchestrator.workflow.task.dto.TaskExecutionEvent.builder()
+                                    .workflowId(event.getWorkflowId())
+                                    .executionId(execution.getId())
+                                    .taskId(task.getId())
+                                    .taskName(task.getName())
+                                    .status(TaskStatus.RUNNING.name())
+                                    .generation(event.getGeneration())
+                                    .eventId(event.getEventId())
+                                    .timestamp(task.getStartedAt())
+                                    .build(),
+                            null
+                    );
+                }
                 return;
             }
         } else {
@@ -229,6 +244,21 @@ public class ExecutionEventConsumer {
         task.setStartedAt(System.currentTimeMillis());
 
         workflowTaskRepository.save(task);
+        if (workflowEventPublisher != null) {
+            workflowEventPublisher.publishTaskUpdate(
+                    com.orynx.orchestrator.workflow.task.dto.TaskExecutionEvent.builder()
+                            .workflowId(event.getWorkflowId())
+                            .executionId(executionOptional.map(WorkflowExecution::getId).orElse(null))
+                            .taskId(task.getId())
+                            .taskName(task.getName())
+                            .status(TaskStatus.RUNNING.name())
+                            .generation(event.getGeneration())
+                            .eventId(event.getEventId())
+                            .timestamp(task.getStartedAt())
+                            .build(),
+                    null
+            );
+        }
         recordConsumerEvent(com.orynx.orchestrator.workflow.event.WorkflowEventRecorder.RecordRequest.builder()
                 .workflowId(event.getWorkflowId())
                 .taskId(task.getId())
@@ -377,6 +407,21 @@ public class ExecutionEventConsumer {
                 task.setErrorMessage(sanitizedErr);
             }
             workflowTaskRepository.save(task);
+            if (workflowEventPublisher != null) {
+                workflowEventPublisher.publishTaskUpdate(
+                        com.orynx.orchestrator.workflow.task.dto.TaskExecutionEvent.builder()
+                                .workflowId(event.getWorkflowId())
+                                .executionId(execution != null ? execution.getId() : null)
+                                .taskId(task.getId())
+                                .taskName(task.getName())
+                                .status(targetStatus.name())
+                                .generation(event.getGeneration())
+                                .eventId(event.getEventId())
+                                .timestamp(task.getCompletedAt())
+                                .build(),
+                        null
+                );
+            }
             if (workflowMetrics != null) {
                 workflowMetrics.recordTaskExecuted(targetStatus.name());
             }

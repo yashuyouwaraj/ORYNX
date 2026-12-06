@@ -210,19 +210,24 @@ public class TaskEventConsumer {
         event.setGeneration(effectiveGen);
         event.setTimestamp(executionEvent.getTimestamp());
 
+        TaskExecutionEvent stompPayload = event.getUserId() != null ? event.withoutUserId() : event;
         messagingTemplate.convertAndSend(
                 "/topic/workflows/" + event.getWorkflowId() + "/tasks",
-                event
+                stompPayload
         );
 
-        if (workflowRepository != null) {
-            workflowRepository.findById(event.getWorkflowId())
+        Long ownerUserId = event.getUserId();
+        if (ownerUserId == null && workflowRepository != null) {
+            ownerUserId = workflowRepository.findById(event.getWorkflowId())
                     .map(Workflow::getUserId)
-                    .ifPresent(userId -> messagingTemplate.convertAndSendToUser(
-                            String.valueOf(userId),
-                            "/queue/tasks",
-                            event
-                    ));
+                    .orElse(null);
+        }
+        if (ownerUserId != null) {
+            messagingTemplate.convertAndSendToUser(
+                    String.valueOf(ownerUserId),
+                    "/queue/tasks",
+                    stompPayload
+            );
         }
         } finally {
             MDC.remove("workflowId");
