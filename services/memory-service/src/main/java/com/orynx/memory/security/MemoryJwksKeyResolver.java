@@ -207,7 +207,7 @@ public class MemoryJwksKeyResolver {
 
     private void recordRefresh(String outcome) {
         if (meterRegistry != null) {
-            Counter.builder("orynx.jwt.jwks.refresh")
+            Counter.builder("orynx.jwks.refresh")
                     .tag("service", "memory-service")
                     .tag("outcome", outcome)
                     .register(meterRegistry)

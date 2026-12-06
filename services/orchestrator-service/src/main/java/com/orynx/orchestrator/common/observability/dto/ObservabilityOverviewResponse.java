@@ -27,5 +27,7 @@ public class ObservabilityOverviewResponse {
         private final String name;
         private final String role;
         private final String telemetryStatus;
+        private final String statusSource;
+        private final boolean liveHealthChecked;
     }
 }

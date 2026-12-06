@@ -12,11 +12,13 @@ import com.orynx.memory.exception.MemoryConflictException;
 import com.orynx.memory.exception.MemoryNotFoundException;
 import com.orynx.memory.exception.MemoryValidationException;
 import com.orynx.memory.exception.UnauthorizedException;
+import com.orynx.memory.metrics.MemoryMetrics;
 import com.orynx.memory.repository.MemoryEntryRepository;
 import com.orynx.memory.security.MemoryUserContext;
 import com.orynx.memory.security.ScopeOwnershipVerifier;
 import jakarta.persistence.OptimisticLockException;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.data.domain.Page;
@@ -65,111 +67,152 @@ public class MemoryService {
 
     private final MemoryEntryRepository memoryRepository;
     private final ScopeOwnershipVerifier ownershipVerifier;
+    private final MemoryMetrics memoryMetrics;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     public MemoryService(
             MemoryEntryRepository memoryRepository,
             ScopeOwnershipVerifier ownershipVerifier
     ) {
+        this(memoryRepository, ownershipVerifier, null);
+    }
+
+    @Autowired
+    public MemoryService(
+            MemoryEntryRepository memoryRepository,
+            ScopeOwnershipVerifier ownershipVerifier,
+            @Autowired(required = false) MemoryMetrics memoryMetrics
+    ) {
         this.memoryRepository = memoryRepository;
         this.ownershipVerifier = ownershipVerifier;
+        this.memoryMetrics = memoryMetrics;
     }
 
     @Transactional
     public UpsertMemoryResult upsert(UpsertMemoryRequest request) {
-        Long userId = requireCurrentUserId();
-        String bearerToken = MemoryUserContext.getBearerToken();
-        if (request == null) {
-            throw new MemoryValidationException("Request body is required");
-        }
-        if (request.getScope() == null) {
-            throw new MemoryValidationException("scope is required");
-        }
-        if (request.getValue() == null) {
-            throw new MemoryValidationException("value is required");
-        }
+        long startNanos = System.nanoTime();
+        String outcome = "error";
+        try {
+            Long userId = requireCurrentUserId();
+            String bearerToken = MemoryUserContext.getBearerToken();
+            if (request == null) {
+                throw new MemoryValidationException("Request body is required");
+            }
+            if (request.getScope() == null) {
+                throw new MemoryValidationException("scope is required");
+            }
+            if (request.getValue() == null) {
+                throw new MemoryValidationException("value is required");
+            }
 
-        MemoryScope scope = request.getScope();
-        String scopeKey = validateAndVerifyScopeKey(userId, scope, request.getScopeKey(), true, bearerToken);
-        String memoryKey = validateKey(request.getMemoryKey(), "memoryKey");
-        String valueJson = serializeAndValidateValue(request.getValue());
-        String tagsJson = serializeTags(request.getTags());
-        String sourceAgentKey = validateSourceAgentKey(userId, request.getSourceAgentKey(), bearerToken);
-        Long sourceExecutionId = validateSourceExecutionId(userId, request.getSourceExecutionId(), bearerToken);
+            MemoryScope scope = request.getScope();
+            String scopeKey = validateAndVerifyScopeKey(userId, scope, request.getScopeKey(), true, bearerToken);
+            String memoryKey = validateKey(request.getMemoryKey(), "memoryKey");
+            String valueJson = serializeAndValidateValue(request.getValue());
+            String tagsJson = serializeTags(request.getTags());
+            String sourceAgentKey = validateSourceAgentKey(userId, request.getSourceAgentKey(), bearerToken);
+            Long sourceExecutionId = validateSourceExecutionId(userId, request.getSourceExecutionId(), bearerToken);
 
-        long now = System.currentTimeMillis();
-        Long expiresAt = resolveExpiresAt(request.getTtlSeconds(), request.getExpiresAt(), now);
+            long now = System.currentTimeMillis();
+            Long expiresAt = resolveExpiresAt(request.getTtlSeconds(), request.getExpiresAt(), now);
 
-        Optional<MemoryEntry> existingOpt = memoryRepository
-                .findByUserIdAndScopeAndScopeKeyAndMemoryKey(userId, scope, scopeKey, memoryKey);
+            Optional<MemoryEntry> existingOpt = memoryRepository
+                    .findByUserIdAndScopeAndScopeKeyAndMemoryKey(userId, scope, scopeKey, memoryKey);
 
-        boolean created = existingOpt.isEmpty();
-        Long expectedVersion = request.getExpectedVersion();
-        if (expectedVersion != null) {
-            if (created) {
-                if (expectedVersion != 0L) {
-                    throw new MemoryConflictException(
-                            "Version conflict: memory key '" + memoryKey + "' does not exist");
-                }
-            } else {
-                Long actualVersion = existingOpt.get().getVersion();
-                if (!expectedVersion.equals(actualVersion)) {
-                    throw new MemoryConflictException(
-                            "Version conflict for memory key '" + memoryKey + "'; expected "
-                                    + expectedVersion + " but found " + actualVersion);
+            boolean created = existingOpt.isEmpty();
+            Long expectedVersion = request.getExpectedVersion();
+            if (expectedVersion != null) {
+                if (created) {
+                    if (expectedVersion != 0L) {
+                        throw new MemoryConflictException(
+                                "Version conflict: memory key '" + memoryKey + "' does not exist");
+                    }
+                } else {
+                    Long actualVersion = existingOpt.get().getVersion();
+                    if (!expectedVersion.equals(actualVersion)) {
+                        throw new MemoryConflictException(
+                                "Version conflict for memory key '" + memoryKey + "'; expected "
+                                        + expectedVersion + " but found " + actualVersion);
+                    }
                 }
             }
-        }
 
-        MemoryEntry entry = existingOpt.orElseGet(() -> MemoryEntry.builder()
-                .userId(userId)
-                .scope(scope)
-                .scopeKey(scopeKey)
-                .memoryKey(memoryKey)
-                .createdAt(now)
-                .build());
+            MemoryEntry entry = existingOpt.orElseGet(() -> MemoryEntry.builder()
+                    .userId(userId)
+                    .scope(scope)
+                    .scopeKey(scopeKey)
+                    .memoryKey(memoryKey)
+                    .createdAt(now)
+                    .build());
 
-        entry.setValueJson(valueJson);
-        entry.setTagsJson(tagsJson);
-        entry.setSourceAgentKey(sourceAgentKey);
-        entry.setSourceExecutionId(sourceExecutionId);
-        entry.setExpiresAt(expiresAt);
-        entry.setUpdatedAt(now);
+            entry.setValueJson(valueJson);
+            entry.setTagsJson(tagsJson);
+            entry.setSourceAgentKey(sourceAgentKey);
+            entry.setSourceExecutionId(sourceExecutionId);
+            entry.setExpiresAt(expiresAt);
+            entry.setUpdatedAt(now);
 
-        try {
-            MemoryEntry saved = memoryRepository.saveAndFlush(entry);
-            log.info("Upserted memory entry: id={}, userId={}, scope={}, scopeKey={}, memoryKey={}, created={}",
-                    saved.getId(), userId, scope, scopeKey, memoryKey, created);
-            return new UpsertMemoryResult(MemoryEntryResponse.fromEntity(saved), created);
-        } catch (DataIntegrityViolationException | OptimisticLockingFailureException | OptimisticLockException ex) {
-            throw new MemoryConflictException("Concurrent update conflict for memory key '" + memoryKey + "'");
+            try {
+                MemoryEntry saved = memoryRepository.saveAndFlush(entry);
+                log.info("Upserted memory entry: id={}, userId={}, scope={}, scopeKey={}, memoryKey={}, created={}",
+                        saved.getId(), userId, scope, scopeKey, memoryKey, created);
+                outcome = created ? "created" : "updated";
+                return new UpsertMemoryResult(MemoryEntryResponse.fromEntity(saved), created);
+            } catch (DataIntegrityViolationException | OptimisticLockingFailureException | OptimisticLockException ex) {
+                throw new MemoryConflictException("Concurrent update conflict for memory key '" + memoryKey + "'");
+            }
+        } catch (RuntimeException ex) {
+            outcome = classifyOutcome(ex);
+            throw ex;
+        } finally {
+            recordMetric("upsert", outcome, startNanos);
         }
     }
 
     @Transactional(readOnly = true)
     public MemoryEntryResponse getById(Long id) {
-        Long userId = requireCurrentUserId();
-        long now = System.currentTimeMillis();
-        MemoryEntry entry = memoryRepository.findByIdAndUserId(id, userId)
-                .filter(e -> !isExpired(e, now))
-                .orElseThrow(() -> new MemoryNotFoundException("Memory entry not found: " + id));
-        return MemoryEntryResponse.fromEntity(entry);
+        long startNanos = System.nanoTime();
+        String outcome = "error";
+        try {
+            Long userId = requireCurrentUserId();
+            long now = System.currentTimeMillis();
+            MemoryEntry entry = memoryRepository.findByIdAndUserId(id, userId)
+                    .filter(e -> !isExpired(e, now))
+                    .orElseThrow(() -> new MemoryNotFoundException("Memory entry not found: " + id));
+            outcome = "success";
+            return MemoryEntryResponse.fromEntity(entry);
+        } catch (RuntimeException ex) {
+            outcome = classifyOutcome(ex);
+            throw ex;
+        } finally {
+            recordMetric("get", outcome, startNanos);
+        }
     }
 
     @Transactional(readOnly = true)
     public MemoryEntryResponse lookup(MemoryScope scope, String rawScopeKey, String rawMemoryKey) {
-        Long userId = requireCurrentUserId();
-        if (scope == null) {
-            throw new MemoryValidationException("scope is required");
+        long startNanos = System.nanoTime();
+        String outcome = "error";
+        try {
+            Long userId = requireCurrentUserId();
+            if (scope == null) {
+                throw new MemoryValidationException("scope is required");
+            }
+            String scopeKey = validateAndVerifyScopeKey(userId, scope, rawScopeKey, false, null);
+            String memoryKey = validateKey(rawMemoryKey, "memoryKey");
+            long now = System.currentTimeMillis();
+            MemoryEntry entry = memoryRepository
+                    .findByUserIdAndScopeAndScopeKeyAndMemoryKey(userId, scope, scopeKey, memoryKey)
+                    .filter(e -> !isExpired(e, now))
+                    .orElseThrow(() -> new MemoryNotFoundException("Memory entry not found for key: " + memoryKey));
+            outcome = "success";
+            return MemoryEntryResponse.fromEntity(entry);
+        } catch (RuntimeException ex) {
+            outcome = classifyOutcome(ex);
+            throw ex;
+        } finally {
+            recordMetric("lookup", outcome, startNanos);
         }
-        String scopeKey = validateAndVerifyScopeKey(userId, scope, rawScopeKey, false, null);
-        String memoryKey = validateKey(rawMemoryKey, "memoryKey");
-        long now = System.currentTimeMillis();
-        MemoryEntry entry = memoryRepository
-                .findByUserIdAndScopeAndScopeKeyAndMemoryKey(userId, scope, scopeKey, memoryKey)
-                .filter(e -> !isExpired(e, now))
-                .orElseThrow(() -> new MemoryNotFoundException("Memory entry not found for key: " + memoryKey));
-        return MemoryEntryResponse.fromEntity(entry);
     }
 
     @Transactional(readOnly = true)
@@ -181,38 +224,59 @@ public class MemoryService {
             String keyPrefix,
             Pageable pageable
     ) {
-        Long userId = requireCurrentUserId();
-        String normalizedScopeKey = normalizeOptionalFilter(scopeKey, KEY_PATTERN, "scopeKey");
-        String normalizedTag = normalizeOptionalFilter(tag, TAG_PATTERN, "tag");
-        String normalizedAgentKey = normalizeOptionalFilter(sourceAgentKey, AGENT_KEY_PATTERN, "sourceAgentKey");
-        String normalizedPrefix = normalizeOptionalFilter(keyPrefix, KEY_PATTERN, "keyPrefix");
+        long startNanos = System.nanoTime();
+        String outcome = "error";
+        try {
+            Long userId = requireCurrentUserId();
+            String normalizedScopeKey = normalizeOptionalFilter(scopeKey, KEY_PATTERN, "scopeKey");
+            String normalizedTag = normalizeOptionalFilter(tag, TAG_PATTERN, "tag");
+            String normalizedAgentKey = normalizeOptionalFilter(sourceAgentKey, AGENT_KEY_PATTERN, "sourceAgentKey");
+            String normalizedPrefix = normalizeOptionalFilter(keyPrefix, KEY_PATTERN, "keyPrefix");
 
-        int page = pageable != null ? Math.max(0, pageable.getPageNumber()) : 0;
-        int size = pageable != null ? Math.min(MAX_PAGE_SIZE, Math.max(1, pageable.getPageSize())) : 20;
-        Pageable bounded = PageRequest.of(page, size);
-        long now = System.currentTimeMillis();
+            int page = pageable != null ? Math.max(0, pageable.getPageNumber()) : 0;
+            int size = pageable != null ? Math.min(MAX_PAGE_SIZE, Math.max(1, pageable.getPageSize())) : 20;
+            Pageable bounded = PageRequest.of(page, size);
+            long now = System.currentTimeMillis();
 
-        return memoryRepository.findActiveFiltered(
-                        userId,
-                        scope,
-                        normalizedScopeKey != null ? normalizedScopeKey : "",
-                        normalizedAgentKey != null ? normalizedAgentKey : "",
-                        normalizedPrefix != null ? normalizedPrefix : "",
-                        normalizedTag != null ? "\"" + normalizedTag + "\"" : "",
-                        now,
-                        bounded
-                )
-                .map(MemoryEntryResponse::fromEntity);
+            Page<MemoryEntryResponse> result = memoryRepository.findActiveFiltered(
+                            userId,
+                            scope,
+                            normalizedScopeKey != null ? normalizedScopeKey : "",
+                            normalizedAgentKey != null ? normalizedAgentKey : "",
+                            normalizedPrefix != null ? normalizedPrefix : "",
+                            normalizedTag != null ? "\"" + normalizedTag + "\"" : "",
+                            now,
+                            bounded
+                    )
+                    .map(MemoryEntryResponse::fromEntity);
+            outcome = "success";
+            return result;
+        } catch (RuntimeException ex) {
+            outcome = classifyOutcome(ex);
+            throw ex;
+        } finally {
+            recordMetric("list", outcome, startNanos);
+        }
     }
 
     @Transactional
     public void delete(Long id) {
-        Long userId = requireCurrentUserId();
-        MemoryEntry entry = memoryRepository.findByIdAndUserId(id, userId)
-                .orElseThrow(() -> new MemoryNotFoundException("Memory entry not found: " + id));
-        memoryRepository.delete(entry);
-        log.info("Deleted memory entry: id={}, userId={}, scope={}, memoryKey={}",
-                id, userId, entry.getScope(), entry.getMemoryKey());
+        long startNanos = System.nanoTime();
+        String outcome = "error";
+        try {
+            Long userId = requireCurrentUserId();
+            MemoryEntry entry = memoryRepository.findByIdAndUserId(id, userId)
+                    .orElseThrow(() -> new MemoryNotFoundException("Memory entry not found: " + id));
+            memoryRepository.delete(entry);
+            log.info("Deleted memory entry: id={}, userId={}, scope={}, memoryKey={}",
+                    id, userId, entry.getScope(), entry.getMemoryKey());
+            outcome = "success";
+        } catch (RuntimeException ex) {
+            outcome = classifyOutcome(ex);
+            throw ex;
+        } finally {
+            recordMetric("delete", outcome, startNanos);
+        }
     }
 
     /**
@@ -225,107 +289,142 @@ public class MemoryService {
             ExecutionSnapshotRequest request,
             String forwardedBearerToken
     ) {
-        if (request == null || request.getUserId() == null || request.getUserId() <= 0) {
-            throw new MemoryValidationException("Valid tenant userId is required");
-        }
-        if (request.getWorkflowId() == null || request.getWorkflowId() <= 0) {
-            throw new MemoryValidationException("Valid workflowId is required");
-        }
+        long startNanos = System.nanoTime();
+        String outcome = "error";
+        try {
+            if (request == null || request.getUserId() == null || request.getUserId() <= 0) {
+                throw new MemoryValidationException("Valid tenant userId is required");
+            }
+            if (request.getWorkflowId() == null || request.getWorkflowId() <= 0) {
+                throw new MemoryValidationException("Valid workflowId is required");
+            }
 
-        Long userId = request.getUserId();
-        Long workflowId = request.getWorkflowId();
-        Long executionId = request.getExecutionId();
-        long now = System.currentTimeMillis();
+            Long userId = request.getUserId();
+            Long workflowId = request.getWorkflowId();
+            Long executionId = request.getExecutionId();
+            long now = System.currentTimeMillis();
 
-        boolean includeExecution = executionId != null && executionId > 0
-                && ownershipVerifier.ownsExecution(userId, executionId, workflowId, forwardedBearerToken);
+            boolean includeExecution = executionId != null && executionId > 0
+                    && ownershipVerifier.ownsExecution(userId, executionId, workflowId, forwardedBearerToken);
 
-        List<MemoryEntry> baseEntries = includeExecution
-                ? memoryRepository.findActiveForExecutionSnapshotWithExecution(
-                        userId, String.valueOf(workflowId), String.valueOf(executionId), now
-                )
-                : memoryRepository.findActiveForExecutionSnapshot(
-                        userId, String.valueOf(workflowId), now
-                );
+            List<MemoryEntry> baseEntries = includeExecution
+                    ? memoryRepository.findActiveForExecutionSnapshotWithExecution(
+                            userId, String.valueOf(workflowId), String.valueOf(executionId), now
+                    )
+                    : memoryRepository.findActiveForExecutionSnapshot(
+                            userId, String.valueOf(workflowId), now
+                    );
 
-        Map<String, Object> executionEntries = new LinkedHashMap<>();
-        Map<String, Object> workflowEntries = new LinkedHashMap<>();
-        Map<String, Object> orgEntries = new LinkedHashMap<>();
+            Map<String, Object> executionEntries = new LinkedHashMap<>();
+            Map<String, Object> workflowEntries = new LinkedHashMap<>();
+            Map<String, Object> orgEntries = new LinkedHashMap<>();
 
-        if (baseEntries != null) {
-            for (MemoryEntry entry : baseEntries) {
-                Object parsed = parseEntryValueQuietly(entry);
-                if (parsed == null && !"null".equals(entry.getValueJson())) {
-                    continue;
-                }
-                if (entry.getScope() == MemoryScope.EXECUTION) {
-                    executionEntries.putIfAbsent(entry.getMemoryKey(), parsed);
-                } else if (entry.getScope() == MemoryScope.WORKFLOW) {
-                    workflowEntries.putIfAbsent(entry.getMemoryKey(), parsed);
-                } else {
-                    orgEntries.putIfAbsent(entry.getMemoryKey(), parsed);
+            if (baseEntries != null) {
+                for (MemoryEntry entry : baseEntries) {
+                    Object parsed = parseEntryValueQuietly(entry);
+                    if (parsed == null && !"null".equals(entry.getValueJson())) {
+                        continue;
+                    }
+                    if (entry.getScope() == MemoryScope.EXECUTION) {
+                        executionEntries.putIfAbsent(entry.getMemoryKey(), parsed);
+                    } else if (entry.getScope() == MemoryScope.WORKFLOW) {
+                        workflowEntries.putIfAbsent(entry.getMemoryKey(), parsed);
+                    } else {
+                        orgEntries.putIfAbsent(entry.getMemoryKey(), parsed);
+                    }
                 }
             }
-        }
 
-        Set<String> verifiedAgentKeys = resolveVerifiedActiveAgentKeys(userId, request.getAgentKeys(), forwardedBearerToken);
-        List<MemoryEntry> agentEntries = verifiedAgentKeys.isEmpty()
-                ? Collections.emptyList()
-                : memoryRepository.findActiveForAgents(userId, verifiedAgentKeys, now);
+            Set<String> verifiedAgentKeys = resolveVerifiedActiveAgentKeys(userId, request.getAgentKeys(), forwardedBearerToken);
+            List<MemoryEntry> agentEntries = verifiedAgentKeys.isEmpty()
+                    ? Collections.emptyList()
+                    : memoryRepository.findActiveForAgents(userId, verifiedAgentKeys, now);
 
-        Map<String, Object> mergedBase = new LinkedHashMap<>();
-        Map<String, Map<String, Object>> mergedAgents = new LinkedHashMap<>();
-        Set<String> includedExecutionKeys = new HashSet<>();
-        int totalEntries = 0;
-        int totalBytes = 4;
+            Map<String, Object> mergedBase = new LinkedHashMap<>();
+            Map<String, Map<String, Object>> mergedAgents = new LinkedHashMap<>();
+            Set<String> includedExecutionKeys = new HashSet<>();
+            int totalEntries = 0;
+            int totalBytes = 4;
 
-        // 1. EXECUTION scope (highest precedence)
-        for (Map.Entry<String, Object> e : executionEntries.entrySet()) {
-            if (totalEntries >= MAX_SNAPSHOT_ENTRIES) break;
-            int entryBytes = estimateEntryBytes(e.getKey(), e.getValue());
-            if (totalBytes + entryBytes > MAX_SNAPSHOT_BYTES) continue;
-            mergedBase.put(e.getKey(), e.getValue());
-            includedExecutionKeys.add(e.getKey());
-            totalEntries++;
-            totalBytes += entryBytes;
-        }
-
-        // 2. AGENT scope (never overrides included EXECUTION keys)
-        if (agentEntries != null) {
-            for (MemoryEntry entry : agentEntries) {
+            // 1. EXECUTION scope (highest precedence)
+            for (Map.Entry<String, Object> e : executionEntries.entrySet()) {
                 if (totalEntries >= MAX_SNAPSHOT_ENTRIES) break;
-                String memoryKey = entry.getMemoryKey();
-                if (includedExecutionKeys.contains(memoryKey)) continue;
-                Object parsed = parseEntryValueQuietly(entry);
-                if (parsed == null && !"null".equals(entry.getValueJson())) continue;
-                Map<String, Object> perAgent = mergedAgents.computeIfAbsent(entry.getScopeKey(), k -> new LinkedHashMap<>());
-                if (perAgent.containsKey(memoryKey)) continue;
-                int entryBytes = estimateEntryBytes(memoryKey, parsed);
-                if (totalBytes + entryBytes > MAX_SNAPSHOT_BYTES) continue;
-                perAgent.put(memoryKey, parsed);
-                totalEntries++;
-                totalBytes += entryBytes;
-            }
-        }
-
-        // 3. WORKFLOW scope, then 4. ORG scope
-        for (Map<String, Object> layer : List.of(workflowEntries, orgEntries)) {
-            for (Map.Entry<String, Object> e : layer.entrySet()) {
-                if (totalEntries >= MAX_SNAPSHOT_ENTRIES) break;
-                if (mergedBase.containsKey(e.getKey())) continue;
                 int entryBytes = estimateEntryBytes(e.getKey(), e.getValue());
                 if (totalBytes + entryBytes > MAX_SNAPSHOT_BYTES) continue;
                 mergedBase.put(e.getKey(), e.getValue());
+                includedExecutionKeys.add(e.getKey());
                 totalEntries++;
                 totalBytes += entryBytes;
             }
-        }
 
-        mergedAgents.entrySet().removeIf(e -> e.getValue().isEmpty());
-        return new ExecutionMemoryBundleResponse(
-                mergedBase.isEmpty() ? null : mergedBase,
-                mergedAgents.isEmpty() ? null : mergedAgents
-        );
+            // 2. AGENT scope (never overrides included EXECUTION keys)
+            if (agentEntries != null) {
+                for (MemoryEntry entry : agentEntries) {
+                    if (totalEntries >= MAX_SNAPSHOT_ENTRIES) break;
+                    String memoryKey = entry.getMemoryKey();
+                    if (includedExecutionKeys.contains(memoryKey)) continue;
+                    Object parsed = parseEntryValueQuietly(entry);
+                    if (parsed == null && !"null".equals(entry.getValueJson())) continue;
+                    Map<String, Object> perAgent = mergedAgents.computeIfAbsent(entry.getScopeKey(), k -> new LinkedHashMap<>());
+                    if (perAgent.containsKey(memoryKey)) continue;
+                    int entryBytes = estimateEntryBytes(memoryKey, parsed);
+                    if (totalBytes + entryBytes > MAX_SNAPSHOT_BYTES) continue;
+                    perAgent.put(memoryKey, parsed);
+                    totalEntries++;
+                    totalBytes += entryBytes;
+                }
+            }
+
+            // 3. WORKFLOW scope, then 4. ORG scope
+            for (Map<String, Object> layer : List.of(workflowEntries, orgEntries)) {
+                for (Map.Entry<String, Object> e : layer.entrySet()) {
+                    if (totalEntries >= MAX_SNAPSHOT_ENTRIES) break;
+                    if (mergedBase.containsKey(e.getKey())) continue;
+                    int entryBytes = estimateEntryBytes(e.getKey(), e.getValue());
+                    if (totalBytes + entryBytes > MAX_SNAPSHOT_BYTES) continue;
+                    mergedBase.put(e.getKey(), e.getValue());
+                    totalEntries++;
+                    totalBytes += entryBytes;
+                }
+            }
+
+            mergedAgents.entrySet().removeIf(e -> e.getValue().isEmpty());
+            outcome = "success";
+            if (memoryMetrics != null) {
+                memoryMetrics.recordSnapshotEntries(totalEntries);
+            }
+            return new ExecutionMemoryBundleResponse(
+                    mergedBase.isEmpty() ? null : mergedBase,
+                    mergedAgents.isEmpty() ? null : mergedAgents
+            );
+        } catch (RuntimeException ex) {
+            outcome = classifyOutcome(ex);
+            throw ex;
+        } finally {
+            recordMetric("snapshot", outcome, startNanos);
+        }
+    }
+
+    private void recordMetric(String operation, String outcome, long startNanos) {
+        if (memoryMetrics != null) {
+            memoryMetrics.recordOperation(operation, outcome, System.nanoTime() - startNanos);
+        }
+    }
+
+    private static String classifyOutcome(RuntimeException ex) {
+        if (ex instanceof MemoryNotFoundException) {
+            return "not_found";
+        }
+        if (ex instanceof MemoryValidationException) {
+            return "validation_error";
+        }
+        if (ex instanceof MemoryConflictException) {
+            return "conflict";
+        }
+        if (ex instanceof UnauthorizedException) {
+            return "unauthorized";
+        }
+        return "error";
     }
 
     private Object parseEntryValueQuietly(MemoryEntry entry) {

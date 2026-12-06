@@ -15,7 +15,7 @@
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "gridPos": { "h": 4, "w": 4, "x": 0, "y": 0 },
       "targets": [
-        { "expr": "sum(orynx_workflows_total) or vector(0)", "refId": "A" }
+        { "expr": "sum(orynx_workflows_created_total) or vector(0)", "refId": "A" }
       ]
     },
     {
