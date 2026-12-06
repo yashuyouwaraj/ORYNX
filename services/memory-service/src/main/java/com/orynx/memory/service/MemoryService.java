@@ -5,6 +5,7 @@ import com.orynx.memory.domain.MemoryEntry;
 import com.orynx.memory.domain.MemoryScope;
 import com.orynx.memory.dto.ExecutionMemoryBundleResponse;
 import com.orynx.memory.dto.ExecutionSnapshotRequest;
+import com.orynx.memory.dto.InternalUpsertMemoryRequest;
 import com.orynx.memory.dto.MemoryEntryResponse;
 import com.orynx.memory.dto.UpsertMemoryRequest;
 import com.orynx.memory.dto.UpsertMemoryResult;
@@ -95,77 +96,113 @@ public class MemoryService {
         try {
             Long userId = requireCurrentUserId();
             String bearerToken = MemoryUserContext.getBearerToken();
-            if (request == null) {
-                throw new MemoryValidationException("Request body is required");
-            }
-            if (request.getScope() == null) {
-                throw new MemoryValidationException("scope is required");
-            }
-            if (request.getValue() == null) {
-                throw new MemoryValidationException("value is required");
-            }
-
-            MemoryScope scope = request.getScope();
-            String scopeKey = validateAndVerifyScopeKey(userId, scope, request.getScopeKey(), true, bearerToken);
-            String memoryKey = validateKey(request.getMemoryKey(), "memoryKey");
-            String valueJson = serializeAndValidateValue(request.getValue());
-            String tagsJson = serializeTags(request.getTags());
-            String sourceAgentKey = validateSourceAgentKey(userId, request.getSourceAgentKey(), bearerToken);
-            Long sourceExecutionId = validateSourceExecutionId(userId, request.getSourceExecutionId(), bearerToken);
-
-            long now = System.currentTimeMillis();
-            Long expiresAt = resolveExpiresAt(request.getTtlSeconds(), request.getExpiresAt(), now);
-
-            Optional<MemoryEntry> existingOpt = memoryRepository
-                    .findByUserIdAndScopeAndScopeKeyAndMemoryKey(userId, scope, scopeKey, memoryKey);
-
-            boolean created = existingOpt.isEmpty();
-            Long expectedVersion = request.getExpectedVersion();
-            if (expectedVersion != null) {
-                if (created) {
-                    if (expectedVersion != 0L) {
-                        throw new MemoryConflictException(
-                                "Version conflict: memory key '" + memoryKey + "' does not exist");
-                    }
-                } else {
-                    Long actualVersion = existingOpt.get().getVersion();
-                    if (!expectedVersion.equals(actualVersion)) {
-                        throw new MemoryConflictException(
-                                "Version conflict for memory key '" + memoryKey + "'; expected "
-                                        + expectedVersion + " but found " + actualVersion);
-                    }
-                }
-            }
-
-            MemoryEntry entry = existingOpt.orElseGet(() -> MemoryEntry.builder()
-                    .userId(userId)
-                    .scope(scope)
-                    .scopeKey(scopeKey)
-                    .memoryKey(memoryKey)
-                    .createdAt(now)
-                    .build());
-
-            entry.setValueJson(valueJson);
-            entry.setTagsJson(tagsJson);
-            entry.setSourceAgentKey(sourceAgentKey);
-            entry.setSourceExecutionId(sourceExecutionId);
-            entry.setExpiresAt(expiresAt);
-            entry.setUpdatedAt(now);
-
-            try {
-                MemoryEntry saved = memoryRepository.saveAndFlush(entry);
-                log.info("Upserted memory entry: id={}, userId={}, scope={}, scopeKey={}, memoryKey={}, created={}",
-                        saved.getId(), userId, scope, scopeKey, memoryKey, created);
-                outcome = created ? "created" : "updated";
-                return new UpsertMemoryResult(MemoryEntryResponse.fromEntity(saved), created);
-            } catch (DataIntegrityViolationException | OptimisticLockingFailureException | OptimisticLockException ex) {
-                throw new MemoryConflictException("Concurrent update conflict for memory key '" + memoryKey + "'");
-            }
+            UpsertMemoryResult result = upsertForUser(userId, bearerToken, request);
+            outcome = result.created() ? "created" : "updated";
+            return result;
         } catch (RuntimeException ex) {
             outcome = classifyOutcome(ex);
             throw ex;
         } finally {
             recordMetric("upsert", outcome, startNanos);
+        }
+    }
+
+    @Transactional
+    public UpsertMemoryResult upsertInternal(InternalUpsertMemoryRequest request, String forwardedBearerToken) {
+        long startNanos = System.nanoTime();
+        String outcome = "error";
+        try {
+            if (request == null || request.getUserId() == null || request.getUserId() <= 0) {
+                throw new MemoryValidationException("Valid tenant userId is required");
+            }
+            UpsertMemoryRequest upsertReq = UpsertMemoryRequest.builder()
+                    .scope(request.getScope())
+                    .scopeKey(request.getScopeKey())
+                    .memoryKey(request.getMemoryKey())
+                    .value(request.getValue())
+                    .tags(request.getTags())
+                    .sourceAgentKey(request.getSourceAgentKey())
+                    .sourceExecutionId(request.getSourceExecutionId())
+                    .ttlSeconds(request.getTtlSeconds())
+                    .expiresAt(request.getExpiresAt())
+                    .expectedVersion(request.getExpectedVersion())
+                    .build();
+            UpsertMemoryResult result = upsertForUser(request.getUserId(), forwardedBearerToken, upsertReq);
+            outcome = result.created() ? "created" : "updated";
+            return result;
+        } catch (RuntimeException ex) {
+            outcome = classifyOutcome(ex);
+            throw ex;
+        } finally {
+            recordMetric("upsert", outcome, startNanos);
+        }
+    }
+
+    private UpsertMemoryResult upsertForUser(Long userId, String bearerToken, UpsertMemoryRequest request) {
+        if (request == null) {
+            throw new MemoryValidationException("Request body is required");
+        }
+        if (request.getScope() == null) {
+            throw new MemoryValidationException("scope is required");
+        }
+        if (request.getValue() == null) {
+            throw new MemoryValidationException("value is required");
+        }
+
+        MemoryScope scope = request.getScope();
+        String scopeKey = validateAndVerifyScopeKey(userId, scope, request.getScopeKey(), true, bearerToken);
+        String memoryKey = validateKey(request.getMemoryKey(), "memoryKey");
+        String valueJson = serializeAndValidateValue(request.getValue());
+        String tagsJson = serializeTags(request.getTags());
+        String sourceAgentKey = validateSourceAgentKey(userId, request.getSourceAgentKey(), bearerToken);
+        Long sourceExecutionId = validateSourceExecutionId(userId, request.getSourceExecutionId(), bearerToken);
+
+        long now = System.currentTimeMillis();
+        Long expiresAt = resolveExpiresAt(request.getTtlSeconds(), request.getExpiresAt(), now);
+
+        Optional<MemoryEntry> existingOpt = memoryRepository
+                .findByUserIdAndScopeAndScopeKeyAndMemoryKey(userId, scope, scopeKey, memoryKey);
+
+        boolean created = existingOpt.isEmpty();
+        Long expectedVersion = request.getExpectedVersion();
+        if (expectedVersion != null) {
+            if (created) {
+                if (expectedVersion != 0L) {
+                    throw new MemoryConflictException(
+                            "Version conflict: memory key '" + memoryKey + "' does not exist");
+                }
+            } else {
+                Long actualVersion = existingOpt.get().getVersion();
+                if (!expectedVersion.equals(actualVersion)) {
+                    throw new MemoryConflictException(
+                            "Version conflict for memory key '" + memoryKey + "'; expected "
+                                    + expectedVersion + " but found " + actualVersion);
+                }
+            }
+        }
+
+        MemoryEntry entry = existingOpt.orElseGet(() -> MemoryEntry.builder()
+                .userId(userId)
+                .scope(scope)
+                .scopeKey(scopeKey)
+                .memoryKey(memoryKey)
+                .createdAt(now)
+                .build());
+
+        entry.setValueJson(valueJson);
+        entry.setTagsJson(tagsJson);
+        entry.setSourceAgentKey(sourceAgentKey);
+        entry.setSourceExecutionId(sourceExecutionId);
+        entry.setExpiresAt(expiresAt);
+        entry.setUpdatedAt(now);
+
+        try {
+            MemoryEntry saved = memoryRepository.saveAndFlush(entry);
+            log.info("Upserted memory entry: id={}, userId={}, scope={}, scopeKey={}, memoryKey={}, created={}",
+                    saved.getId(), userId, scope, scopeKey, memoryKey, created);
+            return new UpsertMemoryResult(MemoryEntryResponse.fromEntity(saved), created);
+        } catch (DataIntegrityViolationException | OptimisticLockingFailureException | OptimisticLockException ex) {
+            throw new MemoryConflictException("Concurrent update conflict for memory key '" + memoryKey + "'");
         }
     }
 

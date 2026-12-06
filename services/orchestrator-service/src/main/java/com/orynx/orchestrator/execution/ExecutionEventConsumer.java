@@ -74,6 +74,13 @@ public class ExecutionEventConsumer {
         this.workflowAdmissionController = workflowAdmissionController;
     }
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.orynx.orchestrator.memory.TaskMemoryWriteBackService taskMemoryWriteBackService;
+
+    public void setTaskMemoryWriteBackService(com.orynx.orchestrator.memory.TaskMemoryWriteBackService taskMemoryWriteBackService) {
+        this.taskMemoryWriteBackService = taskMemoryWriteBackService;
+    }
+
     public ExecutionEventConsumer(
             WorkflowRepository workflowRepository,
             WorkflowTaskRepository workflowTaskRepository,
@@ -448,6 +455,14 @@ public class ExecutionEventConsumer {
                 log.warn("Execution record not found for workflow {}", event.getWorkflowId());
             }
             if (targetStatus == TaskStatus.COMPLETED && execution != null) {
+                if (taskMemoryWriteBackService != null) {
+                    try {
+                        taskMemoryWriteBackService.applyWriteBacks(workflowOptional.orElse(null), execution, task, event);
+                    } catch (Exception ex) {
+                        log.warn("Non-fatal error applying task memory write-backs for workflow {} task {}: {}",
+                                event.getWorkflowId(), task.getTaskKey(), ex.getMessage());
+                    }
+                }
                 emitAgentHandoffsIfApplicable(workflowOptional.orElse(null), execution, task, event);
             }
         }

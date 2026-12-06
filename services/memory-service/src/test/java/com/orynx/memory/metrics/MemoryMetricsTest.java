@@ -4,6 +4,7 @@ import com.orynx.memory.domain.MemoryEntry;
 import com.orynx.memory.domain.MemoryScope;
 import com.orynx.memory.dto.ExecutionMemoryBundleResponse;
 import com.orynx.memory.dto.ExecutionSnapshotRequest;
+import com.orynx.memory.dto.InternalUpsertMemoryRequest;
 import com.orynx.memory.dto.UpsertMemoryRequest;
 import com.orynx.memory.dto.UpsertMemoryResult;
 import com.orynx.memory.exception.MemoryNotFoundException;
@@ -100,6 +101,25 @@ class MemoryMetricsTest {
         assertThat(registry.get("orynx.memory.operation.duration")
                 .tag("operation", "upsert").timer().count()).isEqualTo(1L);
         assertThat(registry.get("orynx.memory.snapshot.entries").summary().totalAmount()).isEqualTo(1.0);
+
+        // Internal upsert path records metrics with bounded tags as well
+        when(memoryRepository.findByUserIdAndScopeAndScopeKeyAndMemoryKey(
+                101L, MemoryScope.EXECUTION, "777", "internal_key"
+        )).thenReturn(Optional.empty());
+        when(ownershipVerifier.ownsExecution(101L, 777L, null, null)).thenReturn(true);
+        InternalUpsertMemoryRequest internalReq = InternalUpsertMemoryRequest.builder()
+                .userId(101L)
+                .scope(MemoryScope.EXECUTION)
+                .scopeKey("777")
+                .memoryKey("internal_key")
+                .value("ok")
+                .build();
+        UpsertMemoryResult internalRes = service.upsertInternal(internalReq, null);
+        assertThat(internalRes.created()).isTrue();
+        assertThat(registry.get("orynx.memory.operations.total")
+                .tag("operation", "upsert").tag("outcome", "created").counter().count()).isEqualTo(2.0);
+        assertThat(registry.get("orynx.memory.operation.duration")
+                .tag("operation", "upsert").timer().count()).isEqualTo(2L);
 
         Set<String> forbiddenTags = Set.of("userId", "workflowId", "executionId", "taskId", "requestId", "scopeKey", "memoryKey");
         for (Meter meter : registry.getMeters()) {
