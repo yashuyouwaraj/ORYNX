@@ -125,6 +125,12 @@ class Step66OrganizationalMemoryPostgreSqlTest {
     @Autowired
     private WorkflowService workflowService;
 
+    @Autowired
+    private com.orynx.orchestrator.execution.ExecutionEventConsumer executionEventConsumer;
+
+    @Autowired
+    private com.orynx.orchestrator.workflow.task.WorkflowTaskRepository workflowTaskRepository;
+
     @MockBean
     private KafkaProducer kafkaProducer;
 
@@ -546,5 +552,51 @@ class Step66OrganizationalMemoryPostgreSqlTest {
         assertThat(memPayload.get("executionId").asLong()).isEqualTo(execMem.getId());
         assertThat(memPayload.get("memory").get("env").get("region").asText()).isEqualTo("eu-central-1");
         assertThat(memPayload.get("memory").get("env").get("wfOnly").asText()).isEqualTo("yes");
+    }
+
+    @Test
+    void postTaskMemoryWriteBackIsolatesFailuresWithoutRollingBackCompletedTask() throws Exception {
+        long userId = 6610L;
+        CreateWorkflowRequest createReq = new CreateWorkflowRequest();
+        createReq.setName("wf-writeback-isolation");
+        createReq.setGoal("Test write-back isolation");
+        createReq.setTasks(List.of(
+                CreateWorkflowTaskRequest.builder()
+                        .taskKey("step1")
+                        .name("Step 1")
+                        .taskType("ECHO")
+                        .config(Map.of(
+                                "message", "ok",
+                                "memoryWrites", List.of(
+                                        Map.of("scope", "EXECUTION", "memoryKey", "valid_note", "sourcePath", "output.note"),
+                                        Map.of("scope", "EXECUTION", "memoryKey", "bad_secret", "sourcePath", "output.secret")
+                                )
+                        ))
+                        .build()
+        ));
+
+        Workflow wf = workflowService.createWorkflow(createReq, userId);
+        WorkflowExecutionResponse exec = workflowService.startExecution(wf.getId(), null, userId);
+
+        executionEventConsumer.consumeTaskCompleted(
+                com.orynx.orchestrator.execution.event.TaskCompletedEvent.builder()
+                        .workflowId(wf.getId())
+                        .executionId(exec.getId())
+                        .taskKey("step1")
+                        .taskName("Step 1")
+                        .executionOrder(1)
+                        .generation(1L)
+                        .success(true)
+                        .outputJson("{\"note\":\"persisted-safely\",\"secret\":\"Bearer secret-tok-12345\"}")
+                        .build()
+        );
+
+        var savedTask = workflowTaskRepository.findByWorkflowIdAndTaskKey(wf.getId(), "step1").orElseThrow();
+        assertThat(savedTask.getStatus()).isEqualTo(com.orynx.orchestrator.workflow.task.TaskStatus.COMPLETED);
+
+        assertThat(memoryRepository.findByUserIdAndScopeAndScopeKeyAndMemoryKey(
+                userId, MemoryScope.EXECUTION, String.valueOf(exec.getId()), "valid_note")).isPresent();
+        assertThat(memoryRepository.findByUserIdAndScopeAndScopeKeyAndMemoryKey(
+                userId, MemoryScope.EXECUTION, String.valueOf(exec.getId()), "bad_secret")).isEmpty();
     }
 }

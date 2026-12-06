@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.orynx.orchestrator.common.security.UserContext;
+import com.orynx.orchestrator.memory.dto.UpsertMemoryRequest;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -32,6 +33,7 @@ public class MemoryServiceClient {
 
     public static final String SERVICE_AUTH_HEADER = "X-Service-Auth";
     public static final String SNAPSHOT_PATH = "/api/v1/memory/internal/snapshots";
+    public static final String INTERNAL_ENTRIES_PATH = "/api/v1/memory/internal/entries";
 
     private final boolean enabled;
     private final boolean failOpen;
@@ -176,6 +178,75 @@ public class MemoryServiceClient {
                             + ", executionId=" + executionId + ": " + ex.getMessage(),
                     ex
             );
+        }
+    }
+
+    public void upsertInternal(Long userId, UpsertMemoryRequest request) {
+        if (userId == null || userId <= 0 || request == null) {
+            throw new MemoryValidationException("Valid userId and request are required for internal memory upsert");
+        }
+        if (serviceAuthToken.isEmpty()) {
+            throw new MemoryServiceUnavailableException("orynx.internal.service-auth-token is not configured for memory-service upsert call");
+        }
+        try {
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("userId", userId);
+            payload.put("scope", request.getScope() != null ? request.getScope().name() : null);
+            payload.put("scopeKey", request.getScopeKey());
+            payload.put("memoryKey", request.getMemoryKey());
+            payload.put("value", request.getValue());
+            if (request.getTags() != null) {
+                payload.put("tags", request.getTags());
+            }
+            if (request.getSourceAgentKey() != null) {
+                payload.put("sourceAgentKey", request.getSourceAgentKey());
+            }
+            if (request.getSourceExecutionId() != null) {
+                payload.put("sourceExecutionId", request.getSourceExecutionId());
+            }
+            if (request.getTtlSeconds() != null) {
+                payload.put("ttlSeconds", request.getTtlSeconds());
+            }
+            if (request.getExpiresAt() != null) {
+                payload.put("expiresAt", request.getExpiresAt());
+            }
+            if (request.getExpectedVersion() != null) {
+                payload.put("expectedVersion", request.getExpectedVersion());
+            }
+
+            String body = objectMapper.writeValueAsString(payload);
+            HttpRequest.Builder reqBuilder = HttpRequest.newBuilder(URI.create(baseUrl + INTERNAL_ENTRIES_PATH))
+                    .PUT(HttpRequest.BodyPublishers.ofString(body))
+                    .timeout(timeout)
+                    .header("Content-Type", "application/json")
+                    .header("Accept", "application/json")
+                    .header(SERVICE_AUTH_HEADER, serviceAuthToken);
+
+            Long contextUserId = UserContext.getUserId();
+            String userToken = UserContext.getBearerToken();
+            if (contextUserId != null && contextUserId.equals(userId) && userToken != null && !userToken.isBlank()) {
+                reqBuilder.header("Authorization", "Bearer " + userToken.trim());
+            }
+
+            HttpResponse<String> response = httpClient.send(reqBuilder.build(), HttpResponse.BodyHandlers.ofString());
+            int status = response.statusCode();
+            if (status == 200 || status == 201) {
+                return;
+            }
+            if (status == 400) {
+                throw new MemoryValidationException("memory-service rejected internal upsert (HTTP 400)");
+            }
+            if (status == 409) {
+                throw new MemoryConflictException("memory-service reported conflict on internal upsert (HTTP 409)");
+            }
+            throw new MemoryServiceUnavailableException("memory-service internal upsert returned HTTP " + status);
+        } catch (MemoryValidationException | MemoryConflictException | MemoryServiceUnavailableException ex) {
+            throw ex;
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new MemoryServiceUnavailableException("memory-service internal upsert interrupted: " + ex.getMessage(), ex);
+        } catch (Exception ex) {
+            throw new MemoryServiceUnavailableException("memory-service internal upsert failed: " + ex.getMessage(), ex);
         }
     }
 

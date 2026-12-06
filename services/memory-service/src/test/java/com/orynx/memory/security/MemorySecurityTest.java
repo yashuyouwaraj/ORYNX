@@ -180,6 +180,20 @@ class MemorySecurityTest {
         filter.doFilter(goodInternal, goodResp, chain);
         verify(chain).doFilter(goodInternal, goodResp);
 
+        // Internal entries PUT endpoint also enforces X-Service-Auth
+        MockHttpServletRequest badInternalPut = new MockHttpServletRequest("PUT", "/api/v1/memory/internal/entries");
+        MockHttpServletResponse badPutResp = new MockHttpServletResponse();
+        FilterChain putChain = mock(FilterChain.class);
+        filter.doFilter(badInternalPut, badPutResp, putChain);
+        assertEquals(401, badPutResp.getStatus());
+        verifyNoInteractions(putChain);
+
+        MockHttpServletRequest goodInternalPut = new MockHttpServletRequest("PUT", "/api/v1/memory/internal/entries");
+        goodInternalPut.addHeader("X-Service-Auth", "expected-secret");
+        MockHttpServletResponse goodPutResp = new MockHttpServletResponse();
+        filter.doFilter(goodInternalPut, goodPutResp, putChain);
+        verify(putChain).doFilter(goodInternalPut, goodPutResp);
+
         // Blank configured service token always fails closed
         MemoryAuthFilter unconfiguredFilter = new MemoryAuthFilter(jwtService, "");
         MockHttpServletResponse unconfResp = new MockHttpServletResponse();
