@@ -19,6 +19,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 
@@ -32,6 +33,28 @@ public class ObservabilityService {
     private final boolean tracingAgentEnabled;
     private final String otlpProtocol;
     private final String samplingStrategy;
+    private final ObservabilityLiveHealthProbeService liveHealthProbeService;
+
+    public ObservabilityService(
+            WorkflowRepository workflowRepository,
+            ExecutionEventRepository executionEventRepository,
+            MeterRegistry meterRegistry,
+            String environment,
+            boolean tracingAgentEnabled,
+            String otlpProtocol,
+            String samplingStrategy
+    ) {
+        this(
+                workflowRepository,
+                executionEventRepository,
+                meterRegistry,
+                environment,
+                tracingAgentEnabled,
+                otlpProtocol,
+                samplingStrategy,
+                null
+        );
+    }
 
     @Autowired
     public ObservabilityService(
@@ -41,7 +64,8 @@ public class ObservabilityService {
             @Value("${orynx.observability.environment:local}") String environment,
             @Value("${OTEL_JAVAAGENT_ENABLED:false}") boolean tracingAgentEnabled,
             @Value("${OTEL_EXPORTER_OTLP_PROTOCOL:grpc}") String otlpProtocol,
-            @Value("${OTEL_TRACES_SAMPLER:parentbased_traceidratio}") String samplingStrategy
+            @Value("${OTEL_TRACES_SAMPLER:parentbased_traceidratio}") String samplingStrategy,
+            @Autowired(required = false) ObservabilityLiveHealthProbeService liveHealthProbeService
     ) {
         this.workflowRepository = workflowRepository;
         this.executionEventRepository = executionEventRepository;
@@ -50,6 +74,7 @@ public class ObservabilityService {
         this.tracingAgentEnabled = tracingAgentEnabled;
         this.otlpProtocol = otlpProtocol;
         this.samplingStrategy = samplingStrategy;
+        this.liveHealthProbeService = liveHealthProbeService;
     }
 
     @Transactional(readOnly = true)
@@ -65,56 +90,19 @@ public class ObservabilityService {
             long tracedEvents = executionEventRepository.countTracedByWorkflowUserId(userId);
             long failureEvents = executionEventRepository.countFailuresByWorkflowUserId(userId);
 
+            Map<String, ObservabilityLiveHealthProbeService.ProbeResult> liveResults =
+                    (liveHealthProbeService != null && liveHealthProbeService.isEnabled())
+                            ? liveHealthProbeService.probeReachableServices()
+                            : Map.of();
+
             List<ObservabilityOverviewResponse.ServiceObservabilityStatus> services = List.of(
-                    ObservabilityOverviewResponse.ServiceObservabilityStatus.builder()
-                            .name("gateway-service")
-                            .role("API Edge, Rate Limit & JWT Verification")
-                            .telemetryStatus("INSTRUMENTED")
-                            .statusSource("STATIC_INVENTORY")
-                            .liveHealthChecked(false)
-                            .build(),
-                    ObservabilityOverviewResponse.ServiceObservabilityStatus.builder()
-                            .name("auth-service")
-                            .role("RS256 Identity, JWKS & Revocation")
-                            .telemetryStatus("INSTRUMENTED")
-                            .statusSource("STATIC_INVENTORY")
-                            .liveHealthChecked(false)
-                            .build(),
-                    ObservabilityOverviewResponse.ServiceObservabilityStatus.builder()
-                            .name("orchestrator-service")
-                            .role("Workflow Control Plane, DAG & Timeline")
-                            .telemetryStatus("INSTRUMENTED")
-                            .statusSource("STATIC_INVENTORY")
-                            .liveHealthChecked(false)
-                            .build(),
-                    ObservabilityOverviewResponse.ServiceObservabilityStatus.builder()
-                            .name("planning-service")
-                            .role("AI Workflow Plan Generation")
-                            .telemetryStatus("INSTRUMENTED")
-                            .statusSource("STATIC_INVENTORY")
-                            .liveHealthChecked(false)
-                            .build(),
-                    ObservabilityOverviewResponse.ServiceObservabilityStatus.builder()
-                            .name("execution-service")
-                            .role("Distributed Task Execution & Leases")
-                            .telemetryStatus("INSTRUMENTED")
-                            .statusSource("STATIC_INVENTORY")
-                            .liveHealthChecked(false)
-                            .build(),
-                    ObservabilityOverviewResponse.ServiceObservabilityStatus.builder()
-                            .name("memory-service")
-                            .role("Durable Organizational Memory & Execution Snapshots")
-                            .telemetryStatus("INSTRUMENTED")
-                            .statusSource("STATIC_INVENTORY")
-                            .liveHealthChecked(false)
-                            .build(),
-                    ObservabilityOverviewResponse.ServiceObservabilityStatus.builder()
-                            .name("realtime-service")
-                            .role("Kafka-to-WebSocket/STOMP Realtime Fan-Out")
-                            .telemetryStatus("INSTRUMENTED")
-                            .statusSource("STATIC_INVENTORY")
-                            .liveHealthChecked(false)
-                            .build()
+                    buildServiceStatus("gateway-service", "API Edge, Rate Limit & JWT Verification", liveResults),
+                    buildServiceStatus("auth-service", "RS256 Identity, JWKS & Revocation", liveResults),
+                    buildServiceStatus("orchestrator-service", "Workflow Control Plane, DAG & Timeline", liveResults),
+                    buildServiceStatus("planning-service", "AI Workflow Plan Generation", liveResults),
+                    buildServiceStatus("execution-service", "Distributed Task Execution & Leases", liveResults),
+                    buildServiceStatus("memory-service", "Durable Organizational Memory & Execution Snapshots", liveResults),
+                    buildServiceStatus("realtime-service", "Kafka-to-WebSocket/STOMP Realtime Fan-Out", liveResults)
             );
 
             return ObservabilityOverviewResponse.builder()
@@ -211,6 +199,30 @@ public class ObservabilityService {
         } finally {
             recordTimer("orynx.observability.trace.lookup.latency", startNanos);
         }
+    }
+
+    private ObservabilityOverviewResponse.ServiceObservabilityStatus buildServiceStatus(
+            String name,
+            String role,
+            Map<String, ObservabilityLiveHealthProbeService.ProbeResult> liveResults
+    ) {
+        ObservabilityLiveHealthProbeService.ProbeResult liveResult = liveResults.get(name);
+        if (liveResult != null) {
+            return ObservabilityOverviewResponse.ServiceObservabilityStatus.builder()
+                    .name(name)
+                    .role(role)
+                    .telemetryStatus(liveResult.telemetryStatus())
+                    .statusSource(liveResult.statusSource())
+                    .liveHealthChecked(liveResult.liveHealthChecked())
+                    .build();
+        }
+        return ObservabilityOverviewResponse.ServiceObservabilityStatus.builder()
+                .name(name)
+                .role(role)
+                .telemetryStatus("INSTRUMENTED")
+                .statusSource("STATIC_INVENTORY")
+                .liveHealthChecked(false)
+                .build();
     }
 
     private Long requireAuthenticatedUserId() {
