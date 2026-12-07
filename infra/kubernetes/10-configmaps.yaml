@@ -217,8 +217,9 @@ data:
   # Pre-cutover default targets orchestrator-service to match ORYNX_MEMORY_SERVICE_ENABLED=false;
   # switch to http://memory-service.orynx.svc.cluster.local:8086 alongside ORYNX_MEMORY_SERVICE_ENABLED=true at cutover.
   MEMORY_SERVICE_URL: "http://orchestrator-service.orynx.svc.cluster.local:8082"
-  # Pre-cutover default targets orchestrator-service; switch to http://realtime-service.orynx.svc.cluster.local:8085 in Slice 3C cutover.
-  REALTIME_WS_SERVICE_URL: "http://orchestrator-service.orynx.svc.cluster.local:8082"
+  # Slice 3C-1 reversible cutover routes /ws/** to realtime-service;
+  # config-only rollback: restore http://orchestrator-service.orynx.svc.cluster.local:8082 and restart gateway-service.
+  REALTIME_WS_SERVICE_URL: "http://realtime-service.orynx.svc.cluster.local:8085"
   OTEL_INSTRUMENTATION_LOGBACK_APPENDER_EXPERIMENTAL_CAPTURE_MDC_ATTRIBUTES: "correlationId,requestId"
   JAVA_OPTS: "-XX:+UseContainerSupport -XX:MaxRAMPercentage=75.0"
 ---

@@ -181,10 +181,13 @@ class Step41ObservabilityPostgreSqlTest {
                 .andExpect(header().string("X-Trace-Id", TRACE_ID))
                 .andExpect(jsonPath("$.totalWorkflows").value(1))
                 .andExpect(jsonPath("$.tracedEvents").value(2))
-                .andExpect(jsonPath("$.services", hasSize(6)))
+                .andExpect(jsonPath("$.services", hasSize(7)))
                 .andExpect(jsonPath("$.services[5].name").value("memory-service"))
                 .andExpect(jsonPath("$.services[5].statusSource").value("STATIC_INVENTORY"))
-                .andExpect(jsonPath("$.services[5].liveHealthChecked").value(false));
+                .andExpect(jsonPath("$.services[5].liveHealthChecked").value(false))
+                .andExpect(jsonPath("$.services[6].name").value("realtime-service"))
+                .andExpect(jsonPath("$.services[6].statusSource").value("STATIC_INVENTORY"))
+                .andExpect(jsonPath("$.services[6].liveHealthChecked").value(false));
 
         // Trace correlation returns ordered events for owner
         mockMvc.perform(get("/api/v1/observability/traces/" + TRACE_ID)

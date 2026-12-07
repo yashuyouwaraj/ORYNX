@@ -613,13 +613,15 @@ services:
         condition: service_healthy
       memory-service:
         condition: service_healthy
+      realtime-service:
+        condition: service_healthy
     environment:
       AUTH_SERVICE_URL: http://auth-service:8081
       ORCHESTRATOR_SERVICE_URL: http://orchestrator-service:8082
       PLANNING_SERVICE_URL: http://planning-service:8083
       EXECUTION_SERVICE_URL: http://execution-service:8084
       MEMORY_SERVICE_URL: ${MEMORY_SERVICE_URL:-http://orchestrator-service:8082}
-      REALTIME_WS_SERVICE_URL: ${REALTIME_WS_SERVICE_URL:-http://orchestrator-service:8082}
+      REALTIME_WS_SERVICE_URL: ${REALTIME_WS_SERVICE_URL:-http://realtime-service:8085}
       SPRING_DATA_REDIS_HOST: redis
       SPRING_DATA_REDIS_PORT: "6379"
       JWT_SECRET: ${JWT_SECRET:-}
