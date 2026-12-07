@@ -127,6 +127,59 @@ spec:
       ports:
         - protocol: TCP
           port: 8082
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: realtime-service-netpol
+  namespace: orynx
+  labels:
+    app.kubernetes.io/part-of: orynx
+    app.kubernetes.io/name: realtime-service
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: realtime-service
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: gateway-service
+      ports:
+        - protocol: TCP
+          port: 8085
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: auth-service
+      ports:
+        - protocol: TCP
+          port: 8081
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: orchestrator-service
+      ports:
+        - protocol: TCP
+          port: 8082
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: redis
+      ports:
+        - protocol: TCP
+          port: 6379
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: kafka
+      ports:
+        - protocol: TCP
+          port: 9092
     - to:
         - podSelector:
             matchLabels:
@@ -148,6 +201,13 @@ spec:
       ports:
         - protocol: TCP
           port: 8086
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: realtime-service
+      ports:
+        - protocol: TCP
+          port: 8085
     - to:
         - podSelector:
             matchLabels:
@@ -188,6 +248,9 @@ spec:
         - podSelector:
             matchLabels:
               app.kubernetes.io/name: memory-service
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: realtime-service
       ports:
         - protocol: TCP
           port: 8081
@@ -237,6 +300,9 @@ spec:
         - podSelector:
             matchLabels:
               app.kubernetes.io/name: memory-service
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: realtime-service
       ports:
         - protocol: TCP
           port: 8082
@@ -283,6 +349,13 @@ spec:
       ports:
         - protocol: TCP
           port: 8086
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: realtime-service
+      ports:
+        - protocol: TCP
+          port: 8085
     - ports:
         - protocol: TCP
           port: 443
@@ -461,6 +534,9 @@ spec:
         - podSelector:
             matchLabels:
               app.kubernetes.io/name: memory-service
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: realtime-service
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: monitoring
@@ -493,6 +569,9 @@ spec:
         - podSelector:
             matchLabels:
               app.kubernetes.io/name: execution-service
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: realtime-service
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: monitoring
@@ -555,3 +634,56 @@ spec:
       ports:
         - protocol: TCP
           port: 8082
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: realtime-service-netpol
+  namespace: orynx
+  labels:
+    app.kubernetes.io/part-of: orynx
+    app.kubernetes.io/name: realtime-service
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: realtime-service
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: gateway-service
+      ports:
+        - protocol: TCP
+          port: 8085
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: auth-service
+      ports:
+        - protocol: TCP
+          port: 8081
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: orchestrator-service
+      ports:
+        - protocol: TCP
+          port: 8082
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: redis
+      ports:
+        - protocol: TCP
+          port: 6379
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: kafka
+      ports:
+        - protocol: TCP
+          port: 9092
