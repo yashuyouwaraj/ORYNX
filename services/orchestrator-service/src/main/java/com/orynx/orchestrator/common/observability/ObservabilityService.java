@@ -107,6 +107,13 @@ public class ObservabilityService {
                             .telemetryStatus("INSTRUMENTED")
                             .statusSource("STATIC_INVENTORY")
                             .liveHealthChecked(false)
+                            .build(),
+                    ObservabilityOverviewResponse.ServiceObservabilityStatus.builder()
+                            .name("realtime-service")
+                            .role("Kafka-to-WebSocket/STOMP Realtime Fan-Out")
+                            .telemetryStatus("INSTRUMENTED")
+                            .statusSource("STATIC_INVENTORY")
+                            .liveHealthChecked(false)
                             .build()
             );
 
