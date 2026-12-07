@@ -19,17 +19,49 @@
 
 ---
 
-## 2. Requirements for Safe Cutover from `orchestrator-service`
-`orchestrator-service` still serves `/ws` today; **no cutover has been performed yet**. Complete these prerequisites before switching traffic:
+## 2. Cutover Status & Slice Progression
 
-1. **Event-producer coverage parity:**
-   - Currently `orchestrator-service` pushes several lifecycle transitions directly via `WorkflowEventPublisher` without publishing to `workflow-events` (e.g., pause/resume/cancel/completion updates) and `TaskExecutionEvent` / `WorkflowRealtimeEvent` on Kafka do not yet carry `userId` for `/user/queue/*` delivery.
-   - Ensure `orchestrator-service` publishes all workflow status transitions to `workflow-events` (with `userId` for `/user/queue/workflows` routing) and `task-execution-events` includes `userId` (or resolve workflow owner in `realtime-service`) before removing orchestrator STOMP push.
-2. **Packaging & deployment wiring:**
-   - Add `services/realtime-service/Dockerfile` (matching the pinned Temurin 21 + OTel agent + non-root `orynx` pattern).
-   - Add `realtime-service` to `docker-compose.yml`, `infra/kubernetes/30-services/realtime-service.yaml`, `50-hpa.yaml`, `60-network-policies.yaml`, and `.github/workflows/ci.yml`.
-3. **Gateway cutover (`gateway-service`):**
-   - Point route `orchestrator-websocket` (`Path=/ws/**,/ws`) from `${ORCHESTRATOR_SERVICE_URL:http://localhost:8082}` to `${REALTIME_SERVICE_URL:http://localhost:8085}`.
-   - Verify end-to-end with `scripts/e2e/step67-phase2-agents-memory.e2e.test.mjs` and live frontend WebSocket reconnect/handoff tests.
-4. **Post-cutover cleanup & orchestrator HPA:**
-   - Remove `WebSocketConfig` and STOMP push from `orchestrator-service`, then add an `orchestrator-service` HPA in `infra/kubernetes/50-hpa.yaml`.
+### Completed on `main`
+1. **Slice 3A — `realtime-service` Foundation:**
+   - Standalone WebSocket/STOMP relay on port `8085`, JWT/session authentication & tenant authorization parity, Kafka consumer (`realtime-service`), and Redis Pub/Sub fan-out (`orynx:realtime:fanout`).
+2. **Slice 3B-1 — Kafka Event Wiring & Contract Parity:**
+   - Post-commit Kafka event publishing from `orchestrator-service` for workflow/task lifecycle transitions, `userId` routing/privacy parity, executor rejection/shutdown handling, and W3C trace-context propagation.
+3. **Slice 3B-2 — Packaging & Runtime Readiness:**
+   - Added `services/realtime-service/Dockerfile`, restricted `:9100` metrics endpoint, `logback-spring.xml`, gateway `REALTIME_WS_SERVICE_URL` parameterization, Compose/Kubernetes/NetworkPolicy/Prometheus wiring, and CI container-build coverage.
+
+### Slice 3C-1 — Reversible `/ws/**` Traffic Cutover (Current)
+- **Docker Compose (`docker-compose.yml`):** `gateway-service` defaults `REALTIME_WS_SERVICE_URL` to `${REALTIME_WS_SERVICE_URL:-http://realtime-service:8085}` and depends on `realtime-service` (`condition: service_healthy`).
+- **Kubernetes (`infra/kubernetes/10-configmaps.yaml`):** `gateway-service-config` sets `REALTIME_WS_SERVICE_URL` to `http://realtime-service.orynx.svc.cluster.local:8085` (with `gateway-service-netpol` -> `realtime-service:8085` already permitted in `infra/kubernetes/60-network-policies.yaml`).
+- **Local Development (`services/gateway-service/src/main/resources/application.properties`):** Keeps `${REALTIME_WS_SERVICE_URL:${ORCHESTRATOR_SERVICE_URL:http://localhost:8082}}` so single-service local development continues working without running `realtime-service`.
+- **Observability Inventory (`ObservabilityService`):** Updated static service inventory to 7 services including `realtime-service`.
+- **Rollback Target Preserved:** `orchestrator-service` retains `WebSocketConfig` and STOMP push paths (`WorkflowEventPublisher`) intact during Slice 3C-1 so rollback requires configuration changes only.
+
+---
+
+## 3. Config-Only Rollback Procedure
+No code deployment or schema rollback is needed to revert `/ws/**` traffic back to `orchestrator-service`:
+
+- **Docker Compose:**
+  Set `REALTIME_WS_SERVICE_URL=http://orchestrator-service:8082` in the environment (or revert `docker-compose.yml`) and recreate/restart `gateway-service`:
+  ```bash
+  REALTIME_WS_SERVICE_URL=http://orchestrator-service:8082 docker compose up -d --no-deps gateway-service
+  ```
+- **Kubernetes (`orynx` namespace):**
+  Update `gateway-service-config` `REALTIME_WS_SERVICE_URL` to `http://orchestrator-service.orynx.svc.cluster.local:8082` and roll `gateway-service`:
+  ```bash
+  kubectl -n orynx patch configmap gateway-service-config --type merge \
+    -p '{"data":{"REALTIME_WS_SERVICE_URL":"http://orchestrator-service.orynx.svc.cluster.local:8082"}}'
+  kubectl -n orynx rollout restart deployment/gateway-service
+  ```
+
+---
+
+## 4. Slice 3C-2 — Post-Soak Cleanup & Retirement (Deferred)
+Do **not** retire orchestrator STOMP or enable orchestrator HPA until all post-cutover verification gates pass:
+1. **Live Verification & Soak Gates:**
+   - Build and boot the containerized stack (`realtime-service`, `gateway-service`, `orchestrator-service`, Kafka, Redis).
+   - Run live end-to-end verification (`scripts/e2e/step67-phase2-agents-memory.e2e.test.mjs`) and frontend WebSocket reconnect/fan-out checks.
+   - Confirm stable production/staging soak with zero missed events or auth regressions.
+2. **Cleanup Scope:**
+   - Remove `WebSocketConfig` and STOMP push from `orchestrator-service`.
+   - Add HPA resources in `infra/kubernetes/50-hpa.yaml` for `orchestrator-service` (and `realtime-service` if needed).
