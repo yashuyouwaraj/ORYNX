@@ -524,6 +524,74 @@ services:
       retries: 5
       start_period: 35s
 
+  realtime-service:
+    build:
+      context: ./services/realtime-service
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    stop_grace_period: 30s
+    mem_limit: ${REALTIME_SERVICE_MEM_LIMIT:-512m}
+    cpus: ${REALTIME_SERVICE_CPU_LIMIT:-1.0}
+    depends_on:
+      kafka:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      auth-service:
+        condition: service_healthy
+      orchestrator-service:
+        condition: service_healthy
+    environment:
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PORT: "6379"
+      ORYNX_REALTIME_REDIS_FANOUT_ENABLED: ${ORYNX_REALTIME_REDIS_FANOUT_ENABLED:-true}
+      JWT_SECRET: ${JWT_SECRET:-}
+      ORYNX_JWT_JWKS_URI: ${ORYNX_JWT_JWKS_URI:-http://auth-service:8081/.well-known/jwks.json}
+      ORYNX_JWT_JWKS_ALLOWED_HOSTS: ${ORYNX_JWT_JWKS_ALLOWED_HOSTS:-auth-service,localhost,127.0.0.1}
+      ORYNX_JWT_ISSUER: ${ORYNX_AUTH_JWT_ISSUER:-orynx-auth}
+      ORYNX_JWT_AUDIENCE: ${ORYNX_AUTH_JWT_AUDIENCE:-orynx-platform}
+      ORYNX_JWT_LEGACY_HS256_ENABLED: ${ORYNX_JWT_LEGACY_HS256_ENABLED:-false}
+      ORYNX_JWT_REVOCATION_ENABLED: ${ORYNX_JWT_REVOCATION_ENABLED:-true}
+      ORYNX_JWT_REVOCATION_FAIL_CLOSED: ${ORYNX_JWT_REVOCATION_FAIL_CLOSED:-true}
+      ORCHESTRATOR_SERVICE_URL: http://orchestrator-service:8082
+      ORYNX_REALTIME_OWNERSHIP_TIMEOUT_MS: ${ORYNX_REALTIME_OWNERSHIP_TIMEOUT_MS:-2000}
+      ORYNX_WEBSOCKET_ALLOWED_ORIGINS: ${WEBSOCKET_ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
+      SPRING_PROFILES_ACTIVE: docker
+      ORYNX_OBSERVABILITY_METRICS_ENABLED: "true"
+      ORYNX_OBSERVABILITY_METRICS_PORT: "9100"
+      ORYNX_OBSERVABILITY_METRICS_NETWORK_PREFIX: ${ORYNX_MONITORING_NETWORK_PREFIX:-172.29.22.}
+      OTEL_JAVAAGENT_ENABLED: ${OTEL_JAVAAGENT_ENABLED:-true}
+      OTEL_SERVICE_NAME: realtime-service
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      OTEL_EXPORTER_OTLP_PROTOCOL: grpc
+      OTEL_TRACES_SAMPLER: parentbased_traceidratio
+      OTEL_TRACES_SAMPLER_ARG: ${OTEL_TRACES_SAMPLER_ARG:-1.0}
+      OTEL_METRICS_EXPORTER: none
+      OTEL_LOGS_EXPORTER: ${OTEL_LOGS_EXPORTER:-otlp}
+      OTEL_INSTRUMENTATION_LOGBACK_APPENDER_EXPERIMENTAL_CAPTURE_MDC_ATTRIBUTES: correlationId,workflowId,executionId,eventId
+      OTEL_RESOURCE_ATTRIBUTES: deployment.environment=${ORYNX_ENVIRONMENT:-docker}
+      OTEL_BSP_SCHEDULE_DELAY: ${OTEL_BSP_SCHEDULE_DELAY:-2000}
+      OTEL_BSP_MAX_QUEUE_SIZE: ${OTEL_BSP_MAX_QUEUE_SIZE:-2048}
+      OTEL_BSP_EXPORT_TIMEOUT: ${OTEL_BSP_EXPORT_TIMEOUT:-5000}
+      OTEL_BLRP_SCHEDULE_DELAY: ${OTEL_BLRP_SCHEDULE_DELAY:-2000}
+      OTEL_BLRP_MAX_QUEUE_SIZE: ${OTEL_BLRP_MAX_QUEUE_SIZE:-2048}
+      OTEL_BLRP_EXPORT_TIMEOUT: ${OTEL_BLRP_EXPORT_TIMEOUT:-5000}
+      OTEL_INSTRUMENTATION_SPRING_SCHEDULING_ENABLED: "false"
+      JAVA_OPTS: ${JAVA_OPTS:--XX:+UseContainerSupport -XX:MaxRAMPercentage=75.0}
+    expose:
+      - "8085"
+      - "9100"
+    networks:
+      - orynx-backend
+      - orynx-monitoring
+    healthcheck:
+      test: [ "CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8085/actuator/health/readiness" ]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 35s
+
   gateway-service:
     build:
       context: ./services/gateway-service
@@ -551,6 +619,7 @@ services:
       PLANNING_SERVICE_URL: http://planning-service:8083
       EXECUTION_SERVICE_URL: http://execution-service:8084
       MEMORY_SERVICE_URL: ${MEMORY_SERVICE_URL:-http://orchestrator-service:8082}
+      REALTIME_WS_SERVICE_URL: ${REALTIME_WS_SERVICE_URL:-http://orchestrator-service:8082}
       SPRING_DATA_REDIS_HOST: redis
       SPRING_DATA_REDIS_PORT: "6379"
       JWT_SECRET: ${JWT_SECRET:-}

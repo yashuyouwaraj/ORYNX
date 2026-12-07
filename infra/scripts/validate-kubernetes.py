@@ -29,6 +29,7 @@ SERVICE_DOCKERFILES = {
     "orchestrator-service": ROOT / "services" / "orchestrator-service" / "Dockerfile",
     "execution-service": ROOT / "services" / "execution-service" / "Dockerfile",
     "gateway-service": ROOT / "services" / "gateway-service" / "Dockerfile",
+    "realtime-service": ROOT / "services" / "realtime-service" / "Dockerfile",
     "frontend": ROOT / "frontend" / "Dockerfile",
 }
 FORBIDDEN_SECRET_PATTERNS = [

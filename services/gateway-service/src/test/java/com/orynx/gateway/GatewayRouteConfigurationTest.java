@@ -40,5 +40,11 @@ class GatewayRouteConfigurationTest {
                 "orchestrator-agents",
                 "memory-service"
         );
+
+        Route wsRoute = routes.stream()
+                .filter(r -> "orchestrator-websocket".equals(r.getId()))
+                .findFirst()
+                .orElseThrow();
+        assertThat(wsRoute.getUri().toString()).isEqualTo("http://localhost:8082");
     }
 }

@@ -202,6 +202,32 @@ jobs:
           path: services/memory-service/target/surefire-reports/
           retention-days: 14
 
+  backend-realtime:
+    name: Backend — realtime-service
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - name: Compile & test realtime-service
+        working-directory: services/realtime-service
+        env:
+          JWT_SECRET: ci-realtime-service-test-secret-at-least-32-bytes!!
+        run: |
+          chmod +x mvnw
+          ./mvnw -B test
+      - name: Upload realtime-service Surefire reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: surefire-realtime-service
+          path: services/realtime-service/target/surefire-reports/
+          retention-days: 14
+
   frontend:
     name: Frontend — Lint, Typecheck, Test & Build
     runs-on: ubuntu-latest
@@ -263,6 +289,8 @@ jobs:
             context: ./services/execution-service
           - service: memory-service
             context: ./services/memory-service
+          - service: realtime-service
+            context: ./services/realtime-service
           - service: frontend
             context: ./frontend
     steps:
