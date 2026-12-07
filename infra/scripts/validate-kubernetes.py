@@ -29,6 +29,7 @@ SERVICE_DOCKERFILES = {
     "orchestrator-service": ROOT / "services" / "orchestrator-service" / "Dockerfile",
     "execution-service": ROOT / "services" / "execution-service" / "Dockerfile",
     "gateway-service": ROOT / "services" / "gateway-service" / "Dockerfile",
+    "realtime-service": ROOT / "services" / "realtime-service" / "Dockerfile",
     "frontend": ROOT / "frontend" / "Dockerfile",
 }
 FORBIDDEN_SECRET_PATTERNS = [
@@ -75,6 +76,7 @@ def main() -> int:
     hpas: list[tuple[pathlib.Path, dict[str, Any]]] = []
     ingresses: list[tuple[pathlib.Path, dict[str, Any]]] = []
     netpols: list[tuple[pathlib.Path, dict[str, Any]]] = []
+    seen_resources: dict[tuple[str, str], pathlib.Path] = {}
 
     for path, doc in docs:
         rel = path.relative_to(ROOT)
@@ -87,6 +89,13 @@ def main() -> int:
         if not api_version or not kind or not name:
             errors.append(f"{rel}: missing apiVersion, kind, or metadata.name")
             continue
+
+        resource_key = (str(kind), str(name))
+        if resource_key in seen_resources:
+            first_rel = seen_resources[resource_key].relative_to(ROOT)
+            errors.append(f"{rel} ({kind}/{name}): duplicate resource already defined in {first_rel}")
+            continue
+        seen_resources[resource_key] = path
 
         if kind == "Namespace":
             namespaces.add(name)
