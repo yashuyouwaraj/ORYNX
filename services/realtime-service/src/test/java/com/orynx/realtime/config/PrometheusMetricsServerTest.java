@@ -7,7 +7,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 import java.net.HttpURLConnection;
 import java.net.InetAddress;
-import java.net.URL;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -29,7 +29,7 @@ class PrometheusMetricsServerTest {
             int port = server.getBoundPort();
             assertThat(port).isPositive();
 
-            HttpURLConnection getConn = (HttpURLConnection) new URL("http://127.0.0.1:" + port + "/metrics").openConnection();
+            HttpURLConnection getConn = (HttpURLConnection) URI.create("http://127.0.0.1:" + port + "/metrics").toURL().openConnection();
             getConn.setRequestMethod("GET");
             assertThat(getConn.getResponseCode()).isEqualTo(200);
             assertThat(getConn.getContentType()).contains("text/plain");
@@ -37,7 +37,7 @@ class PrometheusMetricsServerTest {
             assertThat(body).contains("orynx_realtime_test_counter_total");
             getConn.disconnect();
 
-            HttpURLConnection postConn = (HttpURLConnection) new URL("http://127.0.0.1:" + port + "/metrics").openConnection();
+            HttpURLConnection postConn = (HttpURLConnection) URI.create("http://127.0.0.1:" + port + "/metrics").toURL().openConnection();
             postConn.setRequestMethod("POST");
             assertThat(postConn.getResponseCode()).isEqualTo(405);
             postConn.disconnect();
