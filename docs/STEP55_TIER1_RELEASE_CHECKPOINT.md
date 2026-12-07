@@ -17,7 +17,7 @@
 | `planning-service` | Spring Boot + WebClient | `8083` | AI-assisted workflow plan generation via NVIDIA NIM API (`NVIDIA_API_KEY`) |
 | `execution-service` | Spring Boot + PostgreSQL + Kafka | `8084` | Worker pool, task handlers (`NOOP`, `ECHO`, `TRANSFORM`, `SIMULATED`, `HTTP_CALL`), SSRF guard, secret resolution, lease/heartbeat + generation fencing, outbox relay |
 
-> **Repository Note:** `services/` also contains `memory-service`, `observability-service`, `realtime-service`, and `task-engine-service` directories which are inactive/not wired into `docker-compose.yml` or `.github/workflows/ci.yml`.
+> **Repository Note:** At this Tier 1 checkpoint, `services/` also contained `memory-service`, `observability-service`, `realtime-service`, and `task-engine-service` directories which were inactive/not wired into `docker-compose.yml` or `.github/workflows/ci.yml` (`task-engine-service` has since been retired as an empty placeholder, not an active or planned deployable service: `orchestrator-service` owns task lifecycle, assignment, and dispatch, and `execution-service` owns DAG task execution, handlers, leases/fencing, retries, and runtime behavior).
 
 ---
 

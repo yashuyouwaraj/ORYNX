@@ -3,6 +3,11 @@
 ## 1. Overview
 Step 28 upgrades OrynX from a sequential simulated loop to a **bounded, deterministic, parallel Directed Acyclic Graph (DAG) workflow execution engine** with durable task-level checkpointing, crash recovery, pluggable task handlers, and DAG visualization.
 
+### Service Ownership
+- **`orchestrator-service`**: Owns task lifecycle, assignment, and dispatch.
+- **`execution-service`**: Owns DAG task execution, handlers, leases/fencing, retries, and runtime behavior.
+- **`task-engine-service`**: Retired as an empty placeholder; not an active or planned deployable service.
+
 ---
 
 ## 2. DAG Domain Model & Validation (`orchestrator-service`)

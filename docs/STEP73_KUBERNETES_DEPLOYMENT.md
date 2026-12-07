@@ -18,7 +18,7 @@ Step 73 adds plain, additive Kubernetes manifests under `infra/kubernetes/` for 
 
 > **Why `orchestrator-service` omits an HPA:** `orchestrator-service` currently uses Spring's in-memory STOMP `SimpleBroker`. Keep `replicas: 1` until an external STOMP broker relay or Redis pub/sub fan-out is added.
 > **Why `runAsNonRoot: true` is omitted on Deployments:** All 6 Dockerfiles already run as non-root (`USER orynx:orynx` or `USER nextjs`), but Kubernetes kubelet rejects `runAsNonRoot: true` when an image specifies a non-numeric `USER` without `runAsUser`. Pin numeric UIDs in the Dockerfiles before enabling `runAsNonRoot: true` and `PodSecurity: restricted`.
-> **Why `memory-service`, `realtime-service`, `observability-service`, and `task-engine-service` are omitted:** Those directories contain no deployable service builds; memory and STOMP live inside `orchestrator-service`.
+> **Why `observability-service` and `task-engine-service` are omitted:** `task-engine-service` is retired as an empty placeholder, not an active or planned deployable service (`orchestrator-service` owns task lifecycle, assignment, and dispatch; `execution-service` owns DAG task execution, handlers, leases/fencing, retries, and runtime behavior). `observability-service` remains an inactive placeholder (telemetry is handled via OTel/Micrometer and `monitoring/`). Note: `memory-service` and `realtime-service` were subsequently added as deployable Kubernetes workloads after Step 73.
 
 ---
 
