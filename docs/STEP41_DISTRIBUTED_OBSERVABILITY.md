@@ -5,12 +5,12 @@
 
 ---
 
-## 1. Architecture Overview & Dormant `observability-service` Decision
+## 1. Architecture Overview & Retired `observability-service` Placeholder
 
 OrynX uses an **in-process OpenTelemetry + Prometheus/Actuator + OTLP Collector + Tempo/Loki/Grafana** architecture rather than activating `services/observability-service`:
-- All 5 active services (`gateway-service`, `auth-service`, `orchestrator-service`, `planning-service`, `execution-service`) bundle `opentelemetry-javaagent-2.11.0.jar` in their container images and export OTLP telemetry to `otel-collector` (`4317`/`4318`) with bounded queues and timeouts.
+- All 7 active services (`gateway-service`, `auth-service`, `orchestrator-service`, `planning-service`, `execution-service`, `memory-service`, `realtime-service`) bundle `opentelemetry-javaagent-2.11.0.jar` in their container images and export OTLP telemetry to `otel-collector` (`4317`/`4318`) with bounded queues and timeouts.
 - `otel-collector` redacts sensitive headers/tokens/secrets and routes traces to **Tempo** and logs to **Loki**, while **Prometheus** scrapes Actuator/Micrometer metrics and **Grafana** correlates metrics, traces, and logs.
-- `services/observability-service` remains **dormant** because telemetry collection, storage, and visualization are already handled by OpenTelemetry, Tempo, Loki, Prometheus, and Grafana, while user-scoped workflow trace correlation belongs in `orchestrator-service` alongside `execution_events`.
+- `services/observability-service` is **retired as a placeholder** (not an active or planned deployable service): `monitoring/` and in-process OpenTelemetry/Micrometer/Actuator handle telemetry collection, storage, alerting, and dashboards, while `orchestrator-service` owns the user-scoped observability API (`/api/v1/observability/**`) and tenant-scoped trace correlation over `execution_events`.
 
 ```mermaid
 flowchart LR
@@ -37,7 +37,7 @@ flowchart LR
 
 ### HTTP & W3C Trace Context (`traceparent`)
 - `TraceContextSupport` (`orchestrator-service`) parses and validates W3C `traceparent` (`00-<32-hex-traceId>-<16-hex-spanId>-<flags>`), rejecting `ff` versions and all-zero `traceId`/`spanId`.
-- Servlet/WebFlux filters across all 5 services (`CorrelationIdFilter`, `RequestLoggingFilter`, `RequestCorrelationFilter`) resolve `trace_id` and `span_id` from `Span.current()` when valid or from validated incoming `traceparent`, populate MDC for structured logging, emit `X-Trace-Id` on responses, and clean up MDC in `finally`.
+- Servlet/WebFlux filters across HTTP backend services (`CorrelationIdFilter`, `RequestLoggingFilter`, `RequestCorrelationFilter`) resolve `trace_id` and `span_id` from `Span.current()` when valid or from validated incoming `traceparent`, populate MDC for structured logging, emit `X-Trace-Id` on responses, and clean up MDC in `finally`.
 - `PlanningClient` (`orchestrator-service`) injects `traceparent`, `X-Request-ID`, and `X-Correlation-ID` on outgoing `WebClient` requests to `planning-service`.
 
 ### Async & Kafka Propagation
@@ -60,7 +60,7 @@ flowchart LR
 ## 4. Frontend Observability & Grafana
 
 - **Frontend (`/observability`)**:
-  - `ObservabilityConsole.tsx` + `src/app/observability/page.tsx` provide Platform & Telemetry Overview, 5-service status table, W3C `traceId` search, correlated workflow/execution/task event timeline, and optional Grafana Tempo deep-links (`NEXT_PUBLIC_GRAFANA_URL`).
+  - `ObservabilityConsole.tsx` + `src/app/observability/page.tsx` provide Platform & Telemetry Overview, 7-service status table, W3C `traceId` search, correlated workflow/execution/task event timeline, and optional Grafana Tempo deep-links (`NEXT_PUBLIC_GRAFANA_URL`).
   - `WorkflowTimeline.tsx` links events with `traceId` directly to `/observability?traceId=...`.
 - **Grafana (`monitoring/grafana/dashboards/orynx-trace-correlation.json`)**:
   - Provisioned dashboard tracking `orynx_workflows_started_total`, `orynx_workflows_completed_total`, `orynx_workflows_retried_total`, `orynx_workflows_duration_seconds_*`, and cross-service `http_server_requests_seconds_*` latency/5xx rates, validated by `DistributedObservabilityTest`.
