@@ -15,7 +15,7 @@ RUN addgroup -S orynx && adduser -S -G orynx orynx
 
 WORKDIR /app
 
-ADD --chown=orynx:orynx https://repo1.maven.org/maven2/io/opentelemetry/javaagent/opentelemetry-javaagent/2.11.0/opentelemetry-javaagent.jar /app/opentelemetry-javaagent.jar
+ADD --chown=orynx:orynx https://repo1.maven.org/maven2/io/opentelemetry/javaagent/opentelemetry-javaagent/2.11.0/opentelemetry-javaagent-2.11.0.jar /app/opentelemetry-javaagent.jar
 RUN echo "4cff4ab46179260a61fc0d884f3f170cfbd9d2962dd260be2cff31262d0c7618  /app/opentelemetry-javaagent.jar" | sha256sum -c -
 COPY --from=builder --chown=orynx:orynx /build/app.jar /app/app.jar
 
