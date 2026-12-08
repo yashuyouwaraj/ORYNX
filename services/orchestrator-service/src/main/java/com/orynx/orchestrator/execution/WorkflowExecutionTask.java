@@ -45,6 +45,10 @@ public class WorkflowExecutionTask {
     @Column(name = "agent_key", length = 64)
     private String agentKey;
 
+    @Column(name = "priority", nullable = false, length = 16)
+    @Builder.Default
+    private String priority = "NORMAL";
+
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 32)
     private TaskStatus status;
@@ -90,4 +94,12 @@ public class WorkflowExecutionTask {
     @Column(name = "max_retries")
     @Builder.Default
     private Integer maxRetries = 3;
+
+    @PrePersist
+    @PostLoad
+    void initDefaults() {
+        if (priority == null || priority.isBlank()) {
+            priority = "NORMAL";
+        }
+    }
 }
