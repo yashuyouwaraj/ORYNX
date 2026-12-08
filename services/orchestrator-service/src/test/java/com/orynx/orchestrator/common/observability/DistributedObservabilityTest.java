@@ -336,7 +336,11 @@ class DistributedObservabilityTest {
                 "orynx_execution_kafka_assigned_partitions",
                 "orynx_execution_kafka_rebalances_total",
                 "orynx_execution_lease_acquisitions_total",
-                "orynx_execution_lease_heartbeats_total"
+                "orynx_execution_lease_heartbeats_total",
+                "orynx_dag_tasks_total",
+                "orynx_dag_active_tasks",
+                "orynx_dag_task_timeouts_total",
+                "orynx_dag_recoveries_total"
         );
 
         // Verify Redis coordination histogram and admission counter in real PrometheusMeterRegistry

@@ -4,16 +4,19 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
+import jakarta.annotation.PreDestroy;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.actuate.health.HealthEndpoint;
 import org.springframework.boot.actuate.health.Status;
 import org.springframework.stereotype.Service;
 
+import java.io.InputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -21,6 +24,10 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Opt-in, bounded, non-blocking live readiness probe aggregator for services
@@ -41,6 +48,8 @@ public class ObservabilityLiveHealthProbeService {
 
     static final String SOURCE_LIVE_HEALTH_PROBE = "LIVE_HEALTH_PROBE";
     private static final String READINESS_PATH = "/actuator/health/readiness";
+    private static final int PROBE_POOL_THREADS = 3;
+    static final int MAX_RESPONSE_BODY_BYTES = 4096;
 
     private final boolean enabled;
     private final int timeoutMs;
@@ -51,6 +60,8 @@ public class ObservabilityLiveHealthProbeService {
     private final ObjectMapper objectMapper;
     private final Clock clock;
     private final HttpClient httpClient;
+    private final ExecutorService probeExecutor;
+    private final AtomicReference<CompletableFuture<Map<String, ProbeResult>>> inFlightProbe = new AtomicReference<>();
 
     private volatile CachedSnapshot cachedSnapshot;
 
@@ -102,6 +113,21 @@ public class ObservabilityLiveHealthProbeService {
                 .connectTimeout(Duration.ofMillis(this.timeoutMs))
                 .followRedirects(HttpClient.Redirect.NEVER)
                 .build();
+        AtomicInteger threadCounter = new AtomicInteger(1);
+        this.probeExecutor = Executors.newFixedThreadPool(PROBE_POOL_THREADS, runnable -> {
+            Thread thread = new Thread(runnable, "orynx-obs-health-probe-" + threadCounter.getAndIncrement());
+            thread.setDaemon(true);
+            return thread;
+        });
+    }
+
+    @PreDestroy
+    public void shutdown() {
+        probeExecutor.shutdownNow();
+    }
+
+    boolean isExecutorShutdown() {
+        return probeExecutor.isShutdown();
     }
 
     public boolean isEnabled() {
@@ -118,11 +144,35 @@ public class ObservabilityLiveHealthProbeService {
             return snapshot.results();
         }
 
+        CompletableFuture<Map<String, ProbeResult>> existing = inFlightProbe.get();
+        if (existing != null) {
+            return existing.join();
+        }
+
+        CompletableFuture<Map<String, ProbeResult>> newFuture = new CompletableFuture<>();
+        if (!inFlightProbe.compareAndSet(null, newFuture)) {
+            CompletableFuture<Map<String, ProbeResult>> winner = inFlightProbe.get();
+            return winner != null ? winner.join() : executeProbeFanOut(clock.instant());
+        }
+
+        try {
+            Map<String, ProbeResult> results = executeProbeFanOut(now);
+            newFuture.complete(results);
+            return results;
+        } catch (Throwable ex) {
+            newFuture.completeExceptionally(ex);
+            throw ex;
+        } finally {
+            inFlightProbe.compareAndSet(newFuture, null);
+        }
+    }
+
+    private Map<String, ProbeResult> executeProbeFanOut(Instant now) {
         Map<String, CompletableFuture<ProbeResult>> futures = new LinkedHashMap<>();
         for (Map.Entry<String, String> entry : remoteServiceBaseUrls.entrySet()) {
             String serviceName = entry.getKey();
             String baseUrl = entry.getValue();
-            futures.put(serviceName, CompletableFuture.supplyAsync(() -> probeRemote(serviceName, baseUrl)));
+            futures.put(serviceName, CompletableFuture.supplyAsync(() -> probeRemote(serviceName, baseUrl), probeExecutor));
         }
 
         Map<String, ProbeResult> results = new LinkedHashMap<>();
@@ -172,8 +222,13 @@ public class ObservabilityLiveHealthProbeService {
                     .header("Accept", "application/json")
                     .GET()
                     .build();
-            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
-            if (response.statusCode() == 200 && isStatusUp(response.body())) {
+            HttpResponse<InputStream> response = httpClient.send(request, HttpResponse.BodyHandlers.ofInputStream());
+            String body;
+            try (InputStream is = response.body()) {
+                byte[] bounded = is != null ? is.readNBytes(MAX_RESPONSE_BODY_BYTES) : new byte[0];
+                body = new String(bounded, StandardCharsets.UTF_8);
+            }
+            if (response.statusCode() == 200 && isStatusUp(body)) {
                 recordProbeMetric(serviceName, "UP");
                 return new ProbeResult("UP", SOURCE_LIVE_HEALTH_PROBE, true);
             }
