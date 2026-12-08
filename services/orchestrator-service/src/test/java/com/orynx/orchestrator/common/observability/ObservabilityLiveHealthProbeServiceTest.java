@@ -22,8 +22,16 @@ import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -199,6 +207,91 @@ class ObservabilityLiveHealthProbeServiceTest {
             assertThat(byName.get(staticService).getStatusSource()).isEqualTo("STATIC_INVENTORY");
             assertThat(byName.get(staticService).getTelemetryStatus()).isEqualTo("INSTRUMENTED");
         }
+    }
+
+    @Test
+    void concurrentCacheMissesCoalesceIntoSingleFlightProbe() throws Exception {
+        AtomicInteger authRequests = new AtomicInteger(0);
+        CountDownLatch requestEntered = new CountDownLatch(1);
+        CountDownLatch releaseResponse = new CountDownLatch(1);
+
+        authServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        authServer.createContext("/actuator/health/readiness", exchange -> {
+            authRequests.incrementAndGet();
+            requestEntered.countDown();
+            try {
+                releaseResponse.await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            }
+            byte[] bytes = "{\"status\":\"UP\"}".getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, bytes.length);
+            try (OutputStream os = exchange.getResponseBody()) {
+                os.write(bytes);
+            }
+        });
+        authServer.start();
+
+        ObservabilityLiveHealthProbeService probeService = new ObservabilityLiveHealthProbeService(
+                true,
+                2000,
+                10_000,
+                Map.of("auth-service", "http://127.0.0.1:" + authServer.getAddress().getPort()),
+                null,
+                new SimpleMeterRegistry(),
+                new ObjectMapper(),
+                Clock.systemUTC()
+        );
+
+        ExecutorService callers = Executors.newFixedThreadPool(4);
+        try {
+            List<Future<Map<String, ObservabilityLiveHealthProbeService.ProbeResult>>> futures = new ArrayList<>();
+            Callable<Map<String, ObservabilityLiveHealthProbeService.ProbeResult>> task = probeService::probeReachableServices;
+            futures.add(callers.submit(task));
+            assertThat(requestEntered.await(5, TimeUnit.SECONDS)).isTrue();
+            for (int i = 0; i < 3; i++) {
+                futures.add(callers.submit(task));
+            }
+            Thread.sleep(50);
+            releaseResponse.countDown();
+
+            for (Future<Map<String, ObservabilityLiveHealthProbeService.ProbeResult>> future : futures) {
+                Map<String, ObservabilityLiveHealthProbeService.ProbeResult> res = future.get(5, TimeUnit.SECONDS);
+                assertThat(res.get("auth-service").telemetryStatus()).isEqualTo("UP");
+            }
+            assertThat(authRequests.get()).isEqualTo(1);
+        } finally {
+            callers.shutdownNow();
+            probeService.shutdown();
+        }
+    }
+
+    @Test
+    void oversizedResponseBodyIsSafelyBoundedAndShutdownTerminatesExecutor() throws IOException {
+        AtomicInteger authRequests = new AtomicInteger(0);
+        String oversizedBody = "{\"status\":\"UP\",\"padding\":\"" + "x".repeat(16_384) + "\"}";
+        authServer = startHealthServer(200, oversizedBody, authRequests);
+
+        ObservabilityLiveHealthProbeService probeService = new ObservabilityLiveHealthProbeService(
+                true,
+                1000,
+                0,
+                Map.of("auth-service", "http://127.0.0.1:" + authServer.getAddress().getPort()),
+                null,
+                new SimpleMeterRegistry(),
+                new ObjectMapper(),
+                Clock.systemUTC()
+        );
+
+        Map<String, ObservabilityLiveHealthProbeService.ProbeResult> results = probeService.probeReachableServices();
+        assertThat(authRequests.get()).isEqualTo(1);
+        assertThat(results.get("auth-service").telemetryStatus()).isEqualTo("DOWN");
+        assertThat(results.get("auth-service").liveHealthChecked()).isTrue();
+
+        assertThat(probeService.isExecutorShutdown()).isFalse();
+        probeService.shutdown();
+        assertThat(probeService.isExecutorShutdown()).isTrue();
     }
 
     private static HttpServer startHealthServer(int statusCode, String body, AtomicInteger counter) throws IOException {
