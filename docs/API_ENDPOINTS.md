@@ -68,7 +68,7 @@ Create workflow request body:
 
 `GET /api/v1/workflows` supports Spring pagination parameters such as `?page=0&size=20&sort=id,desc`.
 
-When `POST /api/v1/workflows` or `PUT /api/v1/workflows/{id}` includes a `tasks` array, each task accepts an optional `priority` (`LOW`, `NORMAL`, `HIGH`, or `CRITICAL`; defaults to `NORMAL` when omitted or blank). Task priority is returned on workflow/execution task responses and orders ready tasks non-preemptively within an execution while preserving DAG dependencies and bounded concurrency.
+When `POST /api/v1/workflows` or `PUT /api/v1/workflows/{id}` includes a `tasks` array, each task accepts an optional `priority` (`LOW`, `NORMAL`, `HIGH`, or `CRITICAL`; defaults to `NORMAL` when omitted or blank). Clients read `priority` back from `GET /api/v1/workflows/{id}/tasks`, `GET /api/v1/workflows/{id}/executions/{executionId}/tasks`, and `GET /api/v1/workflows/{id}/versions/{versionNumber}` (legacy versions without stored priority normalize to `NORMAL`). Task priority is immutable on existing workflow versions and in-flight/historical executions; future runs can change task priority by creating a new workflow version via `PUT /api/v1/workflows/{id}`. Task priority orders ready tasks non-preemptively within an execution while preserving DAG dependencies and bounded concurrency.
 
 ### AI Workflow Endpoints
 

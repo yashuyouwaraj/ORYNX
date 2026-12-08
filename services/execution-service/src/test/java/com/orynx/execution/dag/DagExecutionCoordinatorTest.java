@@ -421,4 +421,104 @@ class DagExecutionCoordinatorTest {
             serialCoord.shutdownTimeoutScheduler();
         }
     }
+
+    @Test
+    void priorityOrderingPreservesBoundedConcurrencyGreaterThanOne() {
+        AtomicInteger concurrent = new AtomicInteger(0);
+        AtomicInteger maxObserved = new AtomicInteger(0);
+        CountDownLatch initialPairStarted = new CountDownLatch(2);
+        CountDownLatch releaseInitCrit = new CountDownLatch(1);
+        CountDownLatch waitHighStarted = new CountDownLatch(1);
+        CountDownLatch releaseInitHigh = new CountDownLatch(1);
+        CountDownLatch waitNormalStarted = new CountDownLatch(1);
+        List<String> startOrder = Collections.synchronizedList(new ArrayList<>());
+
+        TaskHandler barrierHandler = new TaskHandler() {
+            @Override
+            public String getTaskType() {
+                return "NOOP";
+            }
+
+            @Override
+            public TaskHandlerResult execute(TaskHandlerContext ctx) throws Exception {
+                int now = concurrent.incrementAndGet();
+                maxObserved.accumulateAndGet(now, Math::max);
+                startOrder.add(ctx.getTaskKey());
+                try {
+                    switch (ctx.getTaskKey()) {
+                        case "init-crit" -> {
+                            initialPairStarted.countDown();
+                            releaseInitCrit.await(5, TimeUnit.SECONDS);
+                        }
+                        case "init-high" -> {
+                            initialPairStarted.countDown();
+                            releaseInitHigh.await(5, TimeUnit.SECONDS);
+                        }
+                        case "wait-high" -> {
+                            waitHighStarted.countDown();
+                            releaseInitHigh.await(5, TimeUnit.SECONDS);
+                        }
+                        case "wait-normal" -> waitNormalStarted.countDown();
+                        default -> {}
+                    }
+                    return TaskHandlerResult.ok(Map.of("key", ctx.getTaskKey()));
+                } finally {
+                    concurrent.decrementAndGet();
+                }
+            }
+        };
+
+        TaskHandlerRegistry customRegistry = new TaskHandlerRegistry(List.of(barrierHandler));
+        DagExecutionProperties props = new DagExecutionProperties();
+        props.setMaxPerWorkflowConcurrency(2);
+        DagExecutionCoordinator boundedCoord = new DagExecutionCoordinator(
+                executor, props, customRegistry, null, producer,
+                cancellationRegistry, pauseRegistry, coordinationService, tracker, new ObjectMapper()
+        );
+
+        try {
+            List<TaskExecutionRequest> tasks = List.of(
+                    TaskExecutionRequest.builder().taskKey("wait-low").name("WaitLow").taskType("NOOP")
+                            .priority("LOW").executionOrder(1).dependsOn(List.of()).build(),
+                    TaskExecutionRequest.builder().taskKey("wait-normal").name("WaitNormal").taskType("NOOP")
+                            .priority("NORMAL").executionOrder(2).dependsOn(List.of()).build(),
+                    TaskExecutionRequest.builder().taskKey("wait-high").name("WaitHigh").taskType("NOOP")
+                            .priority("HIGH").executionOrder(3).dependsOn(List.of()).build(),
+                    TaskExecutionRequest.builder().taskKey("init-high").name("InitHigh").taskType("NOOP")
+                            .priority("HIGH").executionOrder(1).dependsOn(List.of()).build(),
+                    TaskExecutionRequest.builder().taskKey("init-crit").name("InitCrit").taskType("NOOP")
+                            .priority("CRITICAL").executionOrder(5).dependsOn(List.of()).build()
+            );
+
+            WorkflowExecutionRequestEvent event = WorkflowExecutionRequestEvent.builder()
+                    .workflowId(106L).workflowName("Bounded-Priority-DAG").generation(1L).tasks(tasks).build();
+
+            Thread runner = new Thread(() -> boundedCoord.executeDag(event, 1L, "worker-1"));
+            runner.start();
+
+            assertThat(initialPairStarted.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(startOrder).containsExactlyInAnyOrder("init-crit", "init-high");
+
+            // Free 1 slot -> wait-high must take it while init-high still holds the 2nd slot
+            releaseInitCrit.countDown();
+            assertThat(waitHighStarted.await(5, TimeUnit.SECONDS)).isTrue();
+
+            // Free remaining slots -> wait-normal must start before wait-low
+            releaseInitHigh.countDown();
+            assertThat(waitNormalStarted.await(5, TimeUnit.SECONDS)).isTrue();
+
+            runner.join(5_000);
+            assertThat(runner.isAlive()).isFalse();
+
+            assertThat(maxObserved.get()).isEqualTo(2);
+            assertThat(startOrder.subList(2, 5)).containsExactly("wait-high", "wait-normal", "wait-low");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError(e);
+        } finally {
+            releaseInitCrit.countDown();
+            releaseInitHigh.countDown();
+            boundedCoord.shutdownTimeoutScheduler();
+        }
+    }
 }

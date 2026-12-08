@@ -129,6 +129,23 @@ class Step32OrchestratorFlywayPostgreSqlTest {
                 .workflow(wf)
                 .build());
         assertThat(task.getId()).isNotNull();
+        assertThat(task.getPriority()).isEqualTo("NORMAL");
+
+        Integer v14Count = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM flyway_schema_history_orchestrator WHERE version = '14' AND success = true",
+                Integer.class
+        );
+        assertThat(v14Count).isEqualTo(1);
+
+        assertThatThrownBy(() -> jdbcTemplate.update(
+                "INSERT INTO workflow_tasks (name, status, execution_order, workflow_id, priority) VALUES (?, ?, ?, ?, ?)",
+                "bad-priority-task", "PENDING", 2, wf.getId(), "URGENT"
+        )).isInstanceOf(Exception.class);
+
+        assertThatThrownBy(() -> jdbcTemplate.update(
+                "INSERT INTO workflow_execution_tasks (execution_id, workflow_id, task_key, name, status, execution_order, priority) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                999L, wf.getId(), "bad-key", "Bad", "PENDING", 1, "URGENT"
+        )).isInstanceOf(Exception.class);
     }
 
     @Test
@@ -171,6 +188,11 @@ class Step32OrchestratorFlywayPostgreSqlTest {
         // Updated CHECK constraints accept PAUSED/CANCELLED and SKIPPED
         legacyJdbc.update("UPDATE workflows SET status = 'PAUSED' WHERE id = ?", wfId);
         legacyJdbc.update("UPDATE workflow_tasks SET status = 'SKIPPED' WHERE workflow_id = ?", wfId);
+        assertThat(legacyJdbc.queryForObject("SELECT priority FROM workflow_tasks WHERE workflow_id = ?", String.class, wfId))
+                .isEqualTo("NORMAL");
+        legacyJdbc.update("UPDATE workflow_tasks SET priority = 'CRITICAL' WHERE workflow_id = ?", wfId);
+        assertThatThrownBy(() -> legacyJdbc.update("UPDATE workflow_tasks SET priority = 'URGENT' WHERE workflow_id = ?", wfId))
+                .isInstanceOf(Exception.class);
 
         // Catalog verifier passes on converged legacy schema
         new OrchestratorSchemaInvariantVerifier(legacyJdbc).verify();
