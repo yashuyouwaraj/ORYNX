@@ -700,7 +700,7 @@ export default function SchedulesView() {
       >
         <form
           onSubmit={(e) => void handleCreate(e)}
-          className="space-y-4 bg-[#0f172a] p-6 text-slate-100"
+          className="space-y-4 bg-[#0C1628] p-6 text-slate-100"
         >
           <div className="flex items-center justify-between border-b border-white/10 pb-3">
             <div className="flex items-center gap-2">
@@ -940,7 +940,7 @@ export default function SchedulesView() {
         fullWidth
       >
         {confirmDelete && (
-          <div className="space-y-4 bg-[#0f172a] p-5 text-slate-100">
+          <div className="space-y-4 bg-[#0C1628] p-5 text-slate-100">
             <h3 className="text-base font-semibold">Delete Schedule?</h3>
             <p className="text-sm text-slate-300">
               Delete recurring schedule <strong>{confirmDelete.name}</strong>?

@@ -8,12 +8,12 @@ interface AnalyticsStatusChartProps {
 }
 
 const STATUS_SEGMENTS = [
-  { key: "completedWorkflows", label: "Completed", color: "#2F8F83" },
+  { key: "completedWorkflows", label: "Completed", color: "#F59E3F" },
   { key: "failedWorkflows", label: "Failed", color: "#D96C6C" },
-  { key: "runningWorkflows", label: "Running", color: "#4FB8A9" },
+  { key: "runningWorkflows", label: "Running", color: "#F7B267" },
   { key: "pausedWorkflows", label: "Paused", color: "#D6A35D" },
-  { key: "createdWorkflows", label: "Created", color: "#737D88" },
-  { key: "cancelledWorkflows", label: "Cancelled", color: "#414850" },
+  { key: "createdWorkflows", label: "Created", color: "#7489A8" },
+  { key: "cancelledWorkflows", label: "Cancelled", color: "#344D78" },
 ] as const;
 
 export default function AnalyticsStatusChart({
@@ -23,7 +23,7 @@ export default function AnalyticsStatusChart({
 
   if (!summary || total === 0) {
     return (
-      <div className="rounded-md border border-[#30363D] bg-[#20252B] p-4 text-xs text-[#737D88]">
+      <div className="rounded-md border border-[#243656] bg-[#12203A] p-4 text-xs text-[#7489A8]">
         No workflow status distribution available yet.
       </div>
     );
@@ -32,7 +32,7 @@ export default function AnalyticsStatusChart({
   return (
     <div className="space-y-3">
       <div
-        className="flex h-3 w-full overflow-hidden rounded-full border border-[#30363D] bg-[#111418]"
+        className="flex h-3 w-full overflow-hidden rounded-full border border-[#243656] bg-[#070E1B]"
         role="img"
         aria-label={`Workflow status distribution across ${total} workflows`}
       >
@@ -60,18 +60,18 @@ export default function AnalyticsStatusChart({
           return (
             <div
               key={seg.key}
-              className="flex items-center justify-between rounded border border-[#30363D] bg-[#20252B] px-2.5 py-1.5 text-xs"
+              className="flex items-center justify-between rounded border border-[#243656] bg-[#12203A] px-2.5 py-1.5 text-xs"
             >
-              <span className="flex items-center gap-1.5 text-[#9AA3AD]">
+              <span className="flex items-center gap-1.5 text-[#9FB1CA]">
                 <span
                   className="h-2 w-2 shrink-0 rounded-full"
                   style={{ backgroundColor: seg.color }}
                 />
                 {seg.label}
               </span>
-              <span className="font-mono text-[11px] tabular-nums text-[#E6E8EB]">
+              <span className="font-mono text-[11px] tabular-nums text-[#F1F5FA]">
                 {count}{" "}
-                <span className="text-[#737D88]">
+                <span className="text-[#7489A8]">
                   ({formatRatePercent(pct)})
                 </span>
               </span>

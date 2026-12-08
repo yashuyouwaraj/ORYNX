@@ -222,7 +222,7 @@ export default function WorkflowTimeline({
               setLoadingKey(`${workflowId}|${nextCat}|${outcome}|${taskId}`);
             }
           }}
-          className="h-8 rounded-md border border-[#30363D] bg-[#111418] px-2 text-xs text-zinc-200 focus:border-[#2F8F83] focus:outline-none"
+          className="h-8 rounded-md border border-[#243656] bg-[#070E1B] px-2 text-xs text-zinc-200 focus:border-[#F59E3F] focus:outline-none"
         >
           {CATEGORIES.map((item) => (
             <option key={item.label} value={item.value}>
@@ -241,7 +241,7 @@ export default function WorkflowTimeline({
               setLoadingKey(`${workflowId}|${category}|${nextOutcome}|${taskId}`);
             }
           }}
-          className="h-8 rounded-md border border-[#30363D] bg-[#111418] px-2 text-xs text-zinc-200 focus:border-[#2F8F83] focus:outline-none"
+          className="h-8 rounded-md border border-[#243656] bg-[#070E1B] px-2 text-xs text-zinc-200 focus:border-[#F59E3F] focus:outline-none"
         >
           {OUTCOMES.map((item) => (
             <option key={item.label} value={item.value}>
@@ -260,7 +260,7 @@ export default function WorkflowTimeline({
               setLoadingKey(`${workflowId}|${category}|${outcome}|${nextTask}`);
             }
           }}
-          className="h-8 rounded-md border border-[#30363D] bg-[#111418] px-2 text-xs text-zinc-200 focus:border-[#2F8F83] focus:outline-none"
+          className="h-8 rounded-md border border-[#243656] bg-[#070E1B] px-2 text-xs text-zinc-200 focus:border-[#F59E3F] focus:outline-none"
         >
           <option value="">All tasks</option>
           {tasks.map((task) => (
@@ -311,16 +311,16 @@ export default function WorkflowTimeline({
             return (
               <div
                 key={key}
-                className="rounded-md border border-[#30363D] bg-[#111418] p-3"
+                className="rounded-md border border-[#243656] bg-[#070E1B] p-3"
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <p className="truncate text-xs font-medium text-[#E6E8EB]">
+                    <p className="truncate text-xs font-medium text-[#F1F5FA]">
                       {formatEventTitle(event)}
                     </p>
                     {handoff ? (
                       <div className="mt-1 flex flex-wrap items-center gap-1.5 font-mono text-[11px]">
-                        <span className="rounded border border-[#2F8F83]/45 bg-[#2F8F83]/15 px-1.5 py-0.5 text-[#4FB8A9]">
+                        <span className="rounded border border-[#F59E3F]/45 bg-[#F59E3F]/15 px-1.5 py-0.5 text-[#F7B267]">
                           {handoff.fromAgentKey}
                         </span>
                         <span className="text-zinc-500">→</span>
@@ -358,14 +358,14 @@ export default function WorkflowTimeline({
                     type="button"
                     aria-expanded={expanded}
                     onClick={() => toggleExpanded(key)}
-                    className="font-sans text-[11px] font-medium text-[#4FB8A9] transition-colors hover:text-[#66CBB8]"
+                    className="font-sans text-[11px] font-medium text-[#F7B267] transition-colors hover:text-[#66CBB8]"
                   >
                     {expanded ? "Hide details" : "Details"}
                   </button>
                 </div>
 
                 {expanded && (
-                  <div className="mt-2.5 space-y-1 border-t border-[#252A31] pt-2 text-[11px] text-zinc-400">
+                  <div className="mt-2.5 space-y-1 border-t border-[#1B2B48] pt-2 text-[11px] text-zinc-400">
                     {event.eventCategory && (
                       <p>Category: {event.eventCategory}</p>
                     )}
@@ -415,7 +415,7 @@ export default function WorkflowTimeline({
                       </p>
                     )}
                     {metadata && (
-                      <pre className="mt-1 overflow-x-auto rounded border border-[#252A31] bg-[#161A1F] p-2 font-mono text-[10px] text-zinc-300">
+                      <pre className="mt-1 overflow-x-auto rounded border border-[#1B2B48] bg-[#0C1628] p-2 font-mono text-[10px] text-zinc-300">
                         {JSON.stringify(metadata, null, 2)}
                       </pre>
                     )}

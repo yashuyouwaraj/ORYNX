@@ -14,9 +14,9 @@ import {
 } from "../src/lib/motion.ts";
 
 test("orynxTokens defines dark-first canvas, surface hierarchy, and semantic tokens", () => {
-  assert.equal(orynxTokens.color.canvas, "#111418");
-  assert.equal(orynxTokens.color.surface, "#161A1F");
-  assert.equal(orynxTokens.color.accent, "#2F8F83");
+  assert.equal(orynxTokens.color.canvas, "#070E1B");
+  assert.equal(orynxTokens.color.surface, "#0C1628");
+  assert.equal(orynxTokens.color.accent, "#F59E3F");
   assert.ok(orynxTokens.spacing.sidebarExpanded > orynxTokens.spacing.sidebarCollapsed);
   assert.ok(orynxTokens.motion.durationFast < orynxTokens.motion.durationNormal);
 });

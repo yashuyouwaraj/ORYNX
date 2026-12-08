@@ -80,7 +80,7 @@ export default function LiveHandoffFeedPanel({
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[#30363D] bg-[#111418] px-3 py-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[#243656] bg-[#070E1B] px-3 py-2">
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <span
             className={`inline-flex items-center gap-1.5 rounded border px-2 py-0.5 font-mono text-[11px] font-medium ${badge.className}`}
@@ -92,7 +92,7 @@ export default function LiveHandoffFeedPanel({
             )}
             {badge.label}
           </span>
-          <span className="font-mono text-[11px] text-[#9AA3AD]">
+          <span className="font-mono text-[11px] text-[#9FB1CA]">
             {executionId !== null
               ? `Execution #${executionId}`
               : "Listening for workflow handoffs"}
@@ -131,7 +131,7 @@ export default function LiveHandoffFeedPanel({
         <LoadingSkeleton rows={3} height={68} />
       ) : messages.length === 0 ? (
         <EmptyState
-          icon={<Bot className="h-6 w-6 text-[#9AA3AD]" />}
+          icon={<Bot className="h-6 w-6 text-[#9FB1CA]" />}
           title="No agent handoffs recorded"
           description={
             executionId !== null
@@ -146,25 +146,25 @@ export default function LiveHandoffFeedPanel({
             return (
               <div
                 key={msg.idempotencyKey || String(msg.id)}
-                className="space-y-2 rounded-lg border border-[#30363D] bg-[#111418] p-3.5"
+                className="space-y-2 rounded-lg border border-[#243656] bg-[#070E1B] p-3.5"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-1.5 font-mono text-xs text-[#E6E8EB]">
-                    <span className="rounded border border-[#2F8F83]/45 bg-[#2F8F83]/15 px-2 py-0.5 text-[#4FB8A9]">
+                  <div className="flex flex-wrap items-center gap-1.5 font-mono text-xs text-[#F1F5FA]">
+                    <span className="rounded border border-[#F59E3F]/45 bg-[#F59E3F]/15 px-2 py-0.5 text-[#F7B267]">
                       {msg.fromAgentKey}
                     </span>
-                    <span className="text-[#9AA3AD]">({msg.sourceTaskKey})</span>
+                    <span className="text-[#9FB1CA]">({msg.sourceTaskKey})</span>
                     <ArrowRight
-                      className="h-3.5 w-3.5 text-[#9AA3AD]"
+                      className="h-3.5 w-3.5 text-[#9FB1CA]"
                       aria-hidden="true"
                     />
                     <span className="rounded border border-sky-500/40 bg-sky-500/12 px-2 py-0.5 text-sky-300">
                       {msg.toAgentKey}
                     </span>
-                    <span className="text-[#9AA3AD]">({msg.targetTaskKey})</span>
+                    <span className="text-[#9FB1CA]">({msg.targetTaskKey})</span>
                   </div>
-                  <div className="flex items-center gap-2 font-mono text-[10px] text-[#9AA3AD]">
-                    <span className="rounded border border-[#30363D] bg-[#161A1F] px-1.5 py-0.5 text-[#C9D1D9]">
+                  <div className="flex items-center gap-2 font-mono text-[10px] text-[#9FB1CA]">
+                    <span className="rounded border border-[#243656] bg-[#0C1628] px-1.5 py-0.5 text-[#C9D1D9]">
                       {msg.messageType}
                     </span>
                     <span>exec #{msg.executionId}</span>
@@ -174,17 +174,17 @@ export default function LiveHandoffFeedPanel({
                 </div>
 
                 {msg.correlationId && (
-                  <div className="font-mono text-[10px] text-[#9AA3AD]">
+                  <div className="font-mono text-[10px] text-[#9FB1CA]">
                     correlationId: {msg.correlationId}
                   </div>
                 )}
 
                 {payloadPreview && (
                   <div>
-                    <div className="mb-1 text-[10px] uppercase tracking-wider text-[#9AA3AD]">
+                    <div className="mb-1 text-[10px] uppercase tracking-wider text-[#9FB1CA]">
                       Sanitized Handoff Payload
                     </div>
-                    <pre className="max-h-40 overflow-auto rounded border border-[#30363D] bg-[#0B0E11] p-2.5 font-mono text-[11px] text-[#C9D1D9]">
+                    <pre className="max-h-40 overflow-auto rounded border border-[#243656] bg-[#0B0E11] p-2.5 font-mono text-[11px] text-[#C9D1D9]">
                       {payloadPreview}
                     </pre>
                   </div>

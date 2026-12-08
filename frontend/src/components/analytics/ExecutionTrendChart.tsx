@@ -13,10 +13,10 @@ export default function ExecutionTrendChart({
 }: ExecutionTrendChartProps) {
   if (buckets.length === 0) {
     return (
-      <div className="rounded-md border border-[#30363D] bg-[#20252B] p-4 text-xs text-[#737D88]">
+      <div className="rounded-md border border-[#243656] bg-[#12203A] p-4 text-xs text-[#7489A8]">
         No timestamped workflow runs match the current filter window.
         {untrackedTimestampCount > 0 && (
-          <span className="ml-1 text-[#9AA3AD]">
+          <span className="ml-1 text-[#9FB1CA]">
             ({untrackedTimestampCount} unstarted workflow
             {untrackedTimestampCount === 1 ? "" : "s"} lack start/completion
             timestamps.)
@@ -31,7 +31,7 @@ export default function ExecutionTrendChart({
   return (
     <div className="space-y-3">
       <div
-        className="flex h-40 items-end gap-2 rounded-md border border-[#30363D] bg-[#111418] px-3 pb-3 pt-4"
+        className="flex h-40 items-end gap-2 rounded-md border border-[#243656] bg-[#070E1B] px-3 pb-3 pt-4"
         role="img"
         aria-label="Execution volume trend over selected time buckets"
       >
@@ -45,10 +45,10 @@ export default function ExecutionTrendChart({
               className="flex h-full flex-1 flex-col items-center justify-end gap-1.5"
               title={`${bucket.label}: ${bucket.total} total (${bucket.completed} completed, ${bucket.failed} failed, ${bucket.other} other)`}
             >
-              <span className="font-mono text-[10px] tabular-nums text-[#737D88]">
+              <span className="font-mono text-[10px] tabular-nums text-[#7489A8]">
                 {bucket.total > 0 ? bucket.total : ""}
               </span>
-              <div className="flex h-full w-full max-w-[36px] flex-col justify-end overflow-hidden rounded-t bg-[#161A1F]">
+              <div className="flex h-full w-full max-w-[36px] flex-col justify-end overflow-hidden rounded-t bg-[#0C1628]">
                 {bucket.other > 0 && (
                   <div
                     style={{ height: `${otherPct}%` }}
@@ -64,11 +64,11 @@ export default function ExecutionTrendChart({
                 {bucket.completed > 0 && (
                   <div
                     style={{ height: `${completedPct}%` }}
-                    className="w-full bg-[#2F8F83]"
+                    className="w-full bg-[#F59E3F]"
                   />
                 )}
               </div>
-              <span className="max-w-full truncate font-mono text-[10px] text-[#9AA3AD]">
+              <span className="max-w-full truncate font-mono text-[10px] text-[#9FB1CA]">
                 {bucket.label}
               </span>
             </div>
@@ -76,10 +76,10 @@ export default function ExecutionTrendChart({
         })}
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#737D88]">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#7489A8]">
         <div className="flex flex-wrap items-center gap-3">
           <span className="flex items-center gap-1.5">
-            <span className="h-2 w-2 rounded-full bg-[#2F8F83]" />
+            <span className="h-2 w-2 rounded-full bg-[#F59E3F]" />
             Completed
           </span>
           <span className="flex items-center gap-1.5">
@@ -92,7 +92,7 @@ export default function ExecutionTrendChart({
           </span>
         </div>
         {untrackedTimestampCount > 0 && (
-          <span className="font-mono text-[10px] text-[#9AA3AD]">
+          <span className="font-mono text-[10px] text-[#9FB1CA]">
             {untrackedTimestampCount} unstarted workflow
             {untrackedTimestampCount === 1 ? "" : "s"} excluded (no timestamp)
           </span>

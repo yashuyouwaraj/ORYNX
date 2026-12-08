@@ -417,7 +417,7 @@ export default function WorkflowAnalyticsView() {
         actions={
           <div className="flex items-center gap-2">
             {lastUpdated && (
-              <span className="font-mono text-[11px] text-[#737D88]">
+              <span className="font-mono text-[11px] text-[#7489A8]">
                 Updated {lastUpdated.toLocaleTimeString()}
               </span>
             )}
@@ -454,16 +454,16 @@ export default function WorkflowAnalyticsView() {
       ) : (
         <>
           {/* Scope Disclosure & Partial Error Banner */}
-          <div className="flex items-start gap-2.5 rounded-lg border border-[#30363D] bg-[#161A1F] px-3.5 py-2.5 text-xs text-[#9AA3AD]">
-            <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#4FB8A9]" />
+          <div className="flex items-start gap-2.5 rounded-lg border border-[#243656] bg-[#0C1628] px-3.5 py-2.5 text-xs text-[#9FB1CA]">
+            <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#F7B267]" />
             <p className="leading-relaxed">
-              <span className="font-medium text-[#E6E8EB]">Data scope:</span>{" "}
+              <span className="font-medium text-[#F1F5FA]">Data scope:</span>{" "}
               Overview KPIs reflect all-time user totals from{" "}
-              <span className="font-mono text-[#E6E8EB]">
+              <span className="font-mono text-[#F1F5FA]">
                 /api/v1/analytics
               </span>{" "}
               and{" "}
-              <span className="font-mono text-[#E6E8EB]">
+              <span className="font-mono text-[#F1F5FA]">
                 /api/v1/workflows/dashboard/summary
               </span>
               . Time-range and status filters apply to the bounded fetched
@@ -495,7 +495,7 @@ export default function WorkflowAnalyticsView() {
           )}
 
           {/* Coordinated Filter Bar */}
-          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-[#30363D] bg-[#161A1F] p-3">
+          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-[#243656] bg-[#0C1628] p-3">
             <div className="flex flex-wrap items-center gap-1">
               {TIME_RANGES.map((tr) => (
                 <button
@@ -504,8 +504,8 @@ export default function WorkflowAnalyticsView() {
                   onClick={() => setTimeRange(tr.value)}
                   className={`rounded-md border px-2.5 py-1 text-xs transition-colors ${
                     timeRange === tr.value
-                      ? "border-[#2F8F83] bg-[#2F8F83]/15 font-medium text-[#4FB8A9]"
-                      : "border-[#30363D] bg-[#20252B] text-[#9AA3AD] hover:border-[#414850] hover:text-[#E6E8EB]"
+                      ? "border-[#F59E3F] bg-[#F59E3F]/15 font-medium text-[#F7B267]"
+                      : "border-[#243656] bg-[#12203A] text-[#9FB1CA] hover:border-[#344D78] hover:text-[#F1F5FA]"
                   }`}
                 >
                   {tr.label}
@@ -520,7 +520,7 @@ export default function WorkflowAnalyticsView() {
                 const v = e.target.value;
                 setSelectedWorkflowId(v === "ALL" ? "ALL" : Number(v));
               }}
-              className="h-8 min-w-[180px] flex-1 rounded-md border border-[#30363D] bg-[#20252B] px-2.5 text-xs text-[#E6E8EB] focus:border-[#2F8F83] focus:outline-none"
+              className="h-8 min-w-[180px] flex-1 rounded-md border border-[#243656] bg-[#12203A] px-2.5 text-xs text-[#F1F5FA] focus:border-[#F59E3F] focus:outline-none"
             >
               <option value="ALL">All workflows ({workflows.length})</option>
               {workflows.map((wf) => (
@@ -536,7 +536,7 @@ export default function WorkflowAnalyticsView() {
               onChange={(e) =>
                 setStatusFilter(e.target.value as AnalyticsStatusFilter)
               }
-              className="h-8 rounded-md border border-[#30363D] bg-[#20252B] px-2.5 text-xs text-[#E6E8EB] focus:border-[#2F8F83] focus:outline-none"
+              className="h-8 rounded-md border border-[#243656] bg-[#12203A] px-2.5 text-xs text-[#F1F5FA] focus:border-[#F59E3F] focus:outline-none"
             >
               {STATUS_FILTERS.map((st) => (
                 <option key={st} value={st}>
@@ -559,63 +559,63 @@ export default function WorkflowAnalyticsView() {
 
           {/* A. Execution Overview */}
           <section className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-            <div className="rounded-lg border border-[#30363D] bg-[#161A1F] p-3">
-              <p className="text-[11px] text-[#737D88]">Total Workflows</p>
-              <p className="mt-1 font-mono text-lg font-semibold tabular-nums text-[#E6E8EB]">
+            <div className="rounded-lg border border-[#243656] bg-[#0C1628] p-3">
+              <p className="text-[11px] text-[#7489A8]">Total Workflows</p>
+              <p className="mt-1 font-mono text-lg font-semibold tabular-nums text-[#F1F5FA]">
                 {totalCount}
               </p>
-              <p className="mt-0.5 font-mono text-[10px] text-[#9AA3AD]">
+              <p className="mt-0.5 font-mono text-[10px] text-[#9FB1CA]">
                 {analytics?.totalTasks ?? 0} tasks ·{" "}
                 {analytics?.eventCount ?? 0} events
               </p>
             </div>
 
-            <div className="rounded-lg border border-[#30363D] bg-[#161A1F] p-3">
-              <p className="text-[11px] text-[#737D88]">Completed</p>
-              <p className="mt-1 font-mono text-lg font-semibold tabular-nums text-[#4FB8A9]">
+            <div className="rounded-lg border border-[#243656] bg-[#0C1628] p-3">
+              <p className="text-[11px] text-[#7489A8]">Completed</p>
+              <p className="mt-1 font-mono text-lg font-semibold tabular-nums text-[#F7B267]">
                 {completedCount}
               </p>
-              <p className="mt-0.5 font-mono text-[10px] text-[#9AA3AD]">
+              <p className="mt-0.5 font-mono text-[10px] text-[#9FB1CA]">
                 Success rate: {formatRatePercent(successRate)}
               </p>
             </div>
 
-            <div className="rounded-lg border border-[#30363D] bg-[#161A1F] p-3">
-              <p className="text-[11px] text-[#737D88]">Failed</p>
+            <div className="rounded-lg border border-[#243656] bg-[#0C1628] p-3">
+              <p className="text-[11px] text-[#7489A8]">Failed</p>
               <p className="mt-1 font-mono text-lg font-semibold tabular-nums text-[#E88B8B]">
                 {failedCount}
               </p>
-              <p className="mt-0.5 font-mono text-[10px] text-[#9AA3AD]">
+              <p className="mt-0.5 font-mono text-[10px] text-[#9FB1CA]">
                 Failure rate: {formatRatePercent(failureRate)}
               </p>
             </div>
 
-            <div className="rounded-lg border border-[#30363D] bg-[#161A1F] p-3">
-              <p className="text-[11px] text-[#737D88]">Running</p>
-              <p className="mt-1 font-mono text-lg font-semibold tabular-nums text-[#E6E8EB]">
+            <div className="rounded-lg border border-[#243656] bg-[#0C1628] p-3">
+              <p className="text-[11px] text-[#7489A8]">Running</p>
+              <p className="mt-1 font-mono text-lg font-semibold tabular-nums text-[#F1F5FA]">
                 {runningCount}
               </p>
-              <p className="mt-0.5 font-mono text-[10px] text-[#9AA3AD]">
+              <p className="mt-0.5 font-mono text-[10px] text-[#9FB1CA]">
                 Active state
               </p>
             </div>
 
-            <div className="rounded-lg border border-[#30363D] bg-[#161A1F] p-3">
-              <p className="text-[11px] text-[#737D88]">Cancelled</p>
-              <p className="mt-1 font-mono text-lg font-semibold tabular-nums text-[#9AA3AD]">
+            <div className="rounded-lg border border-[#243656] bg-[#0C1628] p-3">
+              <p className="text-[11px] text-[#7489A8]">Cancelled</p>
+              <p className="mt-1 font-mono text-lg font-semibold tabular-nums text-[#9FB1CA]">
                 {cancelledCount}
               </p>
-              <p className="mt-0.5 font-mono text-[10px] text-[#737D88]">
+              <p className="mt-0.5 font-mono text-[10px] text-[#7489A8]">
                 Paused: {summary?.pausedWorkflows ?? 0}
               </p>
             </div>
 
-            <div className="rounded-lg border border-[#30363D] bg-[#161A1F] p-3">
-              <p className="text-[11px] text-[#737D88]">Avg Workflow Time</p>
-              <p className="mt-1 font-mono text-lg font-semibold tabular-nums text-[#E6E8EB]">
+            <div className="rounded-lg border border-[#243656] bg-[#0C1628] p-3">
+              <p className="text-[11px] text-[#7489A8]">Avg Workflow Time</p>
+              <p className="mt-1 font-mono text-lg font-semibold tabular-nums text-[#F1F5FA]">
                 {formatDurationSafe(perfSummary?.averageDuration)}
               </p>
-              <p className="mt-0.5 font-mono text-[10px] text-[#9AA3AD]">
+              <p className="mt-0.5 font-mono text-[10px] text-[#9FB1CA]">
                 Avg task:{" "}
                 {(analytics?.executedTaskCount ?? 0) > 0
                   ? formatDurationSafe(analytics?.averageExecutionTime)
@@ -626,14 +626,14 @@ export default function WorkflowAnalyticsView() {
 
           {/* Per-Workflow Execution Drilldown (when specific workflow selected) */}
           {selectedWorkflowId !== "ALL" && (
-            <section className="rounded-lg border border-[#2F8F83]/50 bg-[#161A1F] p-4">
+            <section className="rounded-lg border border-[#F59E3F]/50 bg-[#0C1628] p-4">
               <SectionHeader
                 title={`Execution Analytics · Workflow #${selectedWorkflowId}`}
                 subtitle="Authoritative execution-level metrics from GET /api/v1/workflows/{id}/analytics"
                 actions={
                   <Link
                     href={`/workflows/${selectedWorkflowId}`}
-                    className="inline-flex items-center gap-1 text-xs font-medium text-[#4FB8A9] hover:text-[#66CBB8]"
+                    className="inline-flex items-center gap-1 text-xs font-medium text-[#F7B267] hover:text-[#66CBB8]"
                   >
                     Open Workflow Detail
                     <ArrowUpRight className="h-3.5 w-3.5" />
@@ -641,7 +641,7 @@ export default function WorkflowAnalyticsView() {
                 }
               />
               {wfAnalyticsLoading ? (
-                <p className="mt-3 text-xs text-[#9AA3AD]">
+                <p className="mt-3 text-xs text-[#9FB1CA]">
                   Loading execution analytics…
                 </p>
               ) : wfAnalyticsError ? (
@@ -650,46 +650,46 @@ export default function WorkflowAnalyticsView() {
                 </p>
               ) : wfAnalytics ? (
                 <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
-                  <div className="rounded border border-[#30363D] bg-[#20252B] p-2.5">
-                    <p className="text-[10px] text-[#737D88]">Executions</p>
-                    <p className="mt-0.5 font-mono text-sm font-semibold text-[#E6E8EB]">
+                  <div className="rounded border border-[#243656] bg-[#12203A] p-2.5">
+                    <p className="text-[10px] text-[#7489A8]">Executions</p>
+                    <p className="mt-0.5 font-mono text-sm font-semibold text-[#F1F5FA]">
                       {wfAnalytics.totalExecutions}
                     </p>
                   </div>
-                  <div className="rounded border border-[#30363D] bg-[#20252B] p-2.5">
-                    <p className="text-[10px] text-[#737D88]">Succeeded</p>
-                    <p className="mt-0.5 font-mono text-sm font-semibold text-[#4FB8A9]">
+                  <div className="rounded border border-[#243656] bg-[#12203A] p-2.5">
+                    <p className="text-[10px] text-[#7489A8]">Succeeded</p>
+                    <p className="mt-0.5 font-mono text-sm font-semibold text-[#F7B267]">
                       {wfAnalytics.successfulExecutions}
                     </p>
                   </div>
-                  <div className="rounded border border-[#30363D] bg-[#20252B] p-2.5">
-                    <p className="text-[10px] text-[#737D88]">Failed</p>
+                  <div className="rounded border border-[#243656] bg-[#12203A] p-2.5">
+                    <p className="text-[10px] text-[#7489A8]">Failed</p>
                     <p className="mt-0.5 font-mono text-sm font-semibold text-[#E88B8B]">
                       {wfAnalytics.failedExecutions}
                     </p>
                   </div>
-                  <div className="rounded border border-[#30363D] bg-[#20252B] p-2.5">
-                    <p className="text-[10px] text-[#737D88]">Success Rate</p>
-                    <p className="mt-0.5 font-mono text-sm font-semibold text-[#E6E8EB]">
+                  <div className="rounded border border-[#243656] bg-[#12203A] p-2.5">
+                    <p className="text-[10px] text-[#7489A8]">Success Rate</p>
+                    <p className="mt-0.5 font-mono text-sm font-semibold text-[#F1F5FA]">
                       {wfAnalytics.totalExecutions > 0
                         ? formatRatePercent(wfAnalytics.successRate)
                         : "—"}
                     </p>
                   </div>
-                  <div className="rounded border border-[#30363D] bg-[#20252B] p-2.5">
-                    <p className="text-[10px] text-[#737D88]">Avg Duration</p>
-                    <p className="mt-0.5 font-mono text-sm font-semibold text-[#E6E8EB]">
+                  <div className="rounded border border-[#243656] bg-[#12203A] p-2.5">
+                    <p className="text-[10px] text-[#7489A8]">Avg Duration</p>
+                    <p className="mt-0.5 font-mono text-sm font-semibold text-[#F1F5FA]">
                       {formatDurationSafe(wfAnalytics.averageDurationMs)}
                     </p>
                   </div>
-                  <div className="rounded border border-[#30363D] bg-[#20252B] p-2.5">
-                    <p className="text-[10px] text-[#737D88]">Fastest</p>
-                    <p className="mt-0.5 font-mono text-sm font-semibold text-[#4FB8A9]">
+                  <div className="rounded border border-[#243656] bg-[#12203A] p-2.5">
+                    <p className="text-[10px] text-[#7489A8]">Fastest</p>
+                    <p className="mt-0.5 font-mono text-sm font-semibold text-[#F7B267]">
                       {formatDurationSafe(wfAnalytics.fastestExecutionMs)}
                     </p>
                   </div>
-                  <div className="rounded border border-[#30363D] bg-[#20252B] p-2.5">
-                    <p className="text-[10px] text-[#737D88]">Slowest</p>
+                  <div className="rounded border border-[#243656] bg-[#12203A] p-2.5">
+                    <p className="text-[10px] text-[#7489A8]">Slowest</p>
                     <p className="mt-0.5 font-mono text-sm font-semibold text-[#E4B87A]">
                       {formatDurationSafe(wfAnalytics.slowestExecutionMs)}
                     </p>
@@ -701,7 +701,7 @@ export default function WorkflowAnalyticsView() {
 
           {/* B. Status Distribution & Execution Trends */}
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-            <section className="rounded-lg border border-[#30363D] bg-[#161A1F] p-4 lg:col-span-5">
+            <section className="rounded-lg border border-[#243656] bg-[#0C1628] p-4 lg:col-span-5">
               <SectionHeader
                 title="Status Distribution"
                 subtitle="Current workflow state breakdown across user scope"
@@ -711,7 +711,7 @@ export default function WorkflowAnalyticsView() {
               </div>
             </section>
 
-            <section className="rounded-lg border border-[#30363D] bg-[#161A1F] p-4 lg:col-span-7">
+            <section className="rounded-lg border border-[#243656] bg-[#0C1628] p-4 lg:col-span-7">
               <SectionHeader
                 title="Execution Volume Trend"
                 count={filteredWorkflows.length}
@@ -729,7 +729,7 @@ export default function WorkflowAnalyticsView() {
           {/* C & E. Performance & Health Comparison + D. Failure Analysis */}
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
             {/* Performance */}
-            <section className="rounded-lg border border-[#30363D] bg-[#161A1F] p-4 lg:col-span-7">
+            <section className="rounded-lg border border-[#243656] bg-[#0C1628] p-4 lg:col-span-7">
               <SectionHeader
                 title="Workflow Performance & Duration Health"
                 count={mergedPerformance.length}
@@ -738,29 +738,29 @@ export default function WorkflowAnalyticsView() {
 
               {perfSummary && (perfSummary.completedWorkflowCount ?? 0) > 0 && (
                 <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
-                  <div className="rounded border border-[#30363D] bg-[#20252B] px-3 py-2 text-xs">
-                    <p className="text-[10px] text-[#737D88]">Fastest</p>
-                    <p className="truncate font-medium text-[#E6E8EB]">
+                  <div className="rounded border border-[#243656] bg-[#12203A] px-3 py-2 text-xs">
+                    <p className="text-[10px] text-[#7489A8]">Fastest</p>
+                    <p className="truncate font-medium text-[#F1F5FA]">
                       {perfSummary.fastestWorkflow
                         ? sanitizeDisplayText(perfSummary.fastestWorkflow)
                         : "—"}
                     </p>
-                    <p className="font-mono text-[11px] text-[#4FB8A9]">
+                    <p className="font-mono text-[11px] text-[#F7B267]">
                       {formatDurationSafe(perfSummary.fastestDuration)}
                     </p>
                   </div>
-                  <div className="rounded border border-[#30363D] bg-[#20252B] px-3 py-2 text-xs">
-                    <p className="text-[10px] text-[#737D88]">Average</p>
-                    <p className="font-medium text-[#E6E8EB]">
+                  <div className="rounded border border-[#243656] bg-[#12203A] px-3 py-2 text-xs">
+                    <p className="text-[10px] text-[#7489A8]">Average</p>
+                    <p className="font-medium text-[#F1F5FA]">
                       {perfSummary.completedWorkflowCount} completed
                     </p>
-                    <p className="font-mono text-[11px] text-[#9AA3AD]">
+                    <p className="font-mono text-[11px] text-[#9FB1CA]">
                       {formatDurationSafe(perfSummary.averageDuration)}
                     </p>
                   </div>
-                  <div className="rounded border border-[#30363D] bg-[#20252B] px-3 py-2 text-xs">
-                    <p className="text-[10px] text-[#737D88]">Slowest</p>
-                    <p className="truncate font-medium text-[#E6E8EB]">
+                  <div className="rounded border border-[#243656] bg-[#12203A] px-3 py-2 text-xs">
+                    <p className="text-[10px] text-[#7489A8]">Slowest</p>
+                    <p className="truncate font-medium text-[#F1F5FA]">
                       {perfSummary.slowestWorkflow
                         ? sanitizeDisplayText(perfSummary.slowestWorkflow)
                         : "—"}
@@ -780,25 +780,25 @@ export default function WorkflowAnalyticsView() {
                     description="Completed workflows with valid start and completion timestamps will appear here."
                   />
                 ) : (
-                  <div className="divide-y divide-[#30363D]/70 rounded-md border border-[#30363D] bg-[#20252B]">
+                  <div className="divide-y divide-[#243656]/70 rounded-md border border-[#243656] bg-[#12203A]">
                     {mergedPerformance.slice(0, 10).map((item, idx) => (
                       <div
                         key={`${item.workflowName}-${idx}`}
                         className="flex items-center justify-between gap-3 px-3 py-2 text-xs"
                       >
                         <div className="min-w-0">
-                          <p className="truncate font-medium text-[#E6E8EB]">
+                          <p className="truncate font-medium text-[#F1F5FA]">
                             {sanitizeDisplayText(item.workflowName)}
                           </p>
                           {item.reason && (
-                            <p className="truncate text-[11px] text-[#737D88]">
+                            <p className="truncate text-[11px] text-[#7489A8]">
                               {sanitizeDisplayText(item.reason)}
                             </p>
                           )}
                         </div>
                         <div className="flex shrink-0 items-center gap-2">
-                          <span className="flex items-center gap-1 font-mono text-[11px] tabular-nums text-[#E6E8EB]">
-                            <Clock className="h-3 w-3 text-[#737D88]" />
+                          <span className="flex items-center gap-1 font-mono text-[11px] tabular-nums text-[#F1F5FA]">
+                            <Clock className="h-3 w-3 text-[#7489A8]" />
                             {formatDurationSafe(item.durationMs)}
                           </span>
                           {item.health && (
@@ -813,13 +813,13 @@ export default function WorkflowAnalyticsView() {
             </section>
 
             {/* Failure Analysis */}
-            <section className="rounded-lg border border-[#30363D] bg-[#161A1F] p-4 lg:col-span-5">
+            <section className="rounded-lg border border-[#243656] bg-[#0C1628] p-4 lg:col-span-5">
               <SectionHeader
                 title="Failure Analysis"
                 count={failedWorkflows.length}
                 subtitle="Failed workflows in active filter window"
               />
-              <p className="mt-2 text-[11px] text-[#737D88]">
+              <p className="mt-2 text-[11px] text-[#7489A8]">
                 Backend does not aggregate failure categories globally; open a
                 failed workflow to inspect sanitized task errors and traces.
               </p>
@@ -840,17 +840,17 @@ export default function WorkflowAnalyticsView() {
                         className="flex items-center justify-between gap-2 rounded-md border border-[#D96C6C]/30 bg-[#D96C6C]/[0.06] px-3 py-2 text-xs transition-colors hover:border-[#D96C6C]/55"
                       >
                         <div className="min-w-0">
-                          <p className="truncate font-medium text-[#E6E8EB]">
+                          <p className="truncate font-medium text-[#F1F5FA]">
                             {sanitizeDisplayText(wf.name)}
                           </p>
-                          <p className="truncate font-mono text-[10px] text-[#9AA3AD]">
+                          <p className="truncate font-mono text-[10px] text-[#9FB1CA]">
                             #{wf.id} ·{" "}
                             {wf.completedAt
                               ? new Date(wf.completedAt).toLocaleString()
                               : "No completion timestamp"}
                           </p>
                         </div>
-                        <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-[#4FB8A9]">
+                        <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-[#F7B267]">
                           Inspect
                           <ArrowUpRight className="h-3 w-3" />
                         </span>
@@ -863,7 +863,7 @@ export default function WorkflowAnalyticsView() {
           </div>
 
           {/* F. Deterministic Operational Insights */}
-          <section className="rounded-lg border border-[#30363D] bg-[#161A1F] p-4">
+          <section className="rounded-lg border border-[#243656] bg-[#0C1628] p-4">
             <SectionHeader
               title="Operational Insights"
               count={insights.length}
@@ -878,7 +878,7 @@ export default function WorkflowAnalyticsView() {
                       ? "border-[#D96C6C]/40 bg-[#D96C6C]/[0.07]"
                       : ins.severity === "warning"
                         ? "border-[#D6A35D]/40 bg-[#D6A35D]/[0.07]"
-                        : "border-[#30363D] bg-[#20252B]"
+                        : "border-[#243656] bg-[#12203A]"
                   }`}
                 >
                   {ins.severity === "critical" ? (
@@ -886,19 +886,19 @@ export default function WorkflowAnalyticsView() {
                   ) : ins.severity === "warning" ? (
                     <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#E4B87A]" />
                   ) : (
-                    <Activity className="mt-0.5 h-4 w-4 shrink-0 text-[#4FB8A9]" />
+                    <Activity className="mt-0.5 h-4 w-4 shrink-0 text-[#F7B267]" />
                   )}
                   <div className="min-w-0 flex-1 space-y-1">
-                    <p className="font-medium text-[#E6E8EB]">
+                    <p className="font-medium text-[#F1F5FA]">
                       {sanitizeDisplayText(ins.title)}
                     </p>
-                    <p className="text-[11px] leading-relaxed text-[#9AA3AD]">
+                    <p className="text-[11px] leading-relaxed text-[#9FB1CA]">
                       {sanitizeDisplayText(ins.detail)}
                     </p>
                     {ins.workflowId && (
                       <Link
                         href={`/workflows/${ins.workflowId}`}
-                        className="inline-flex items-center gap-1 text-[11px] font-medium text-[#4FB8A9] hover:text-[#66CBB8]"
+                        className="inline-flex items-center gap-1 text-[11px] font-medium text-[#F7B267] hover:text-[#66CBB8]"
                       >
                         Inspect Workflow #{ins.workflowId}
                         <ArrowUpRight className="h-3 w-3" />

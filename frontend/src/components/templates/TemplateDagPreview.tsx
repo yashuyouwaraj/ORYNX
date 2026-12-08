@@ -29,19 +29,19 @@ function TemplateDagPreviewCanvas({ draft }: TemplateDagPreviewProps) {
         connectable: false,
         data: {
           label: (
-            <div className="min-w-[140px] rounded-md border border-[#414850] bg-[#20252B] px-2.5 py-2 text-left">
+            <div className="min-w-[140px] rounded-md border border-[#344D78] bg-[#12203A] px-2.5 py-2 text-left">
               <div className="flex items-center justify-between gap-2">
-                <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[#4FB8A9]">
+                <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[#F7B267]">
                   {n.taskType}
                 </span>
-                <span className="font-mono text-[10px] text-[#737D88]">
+                <span className="font-mono text-[10px] text-[#7489A8]">
                   {n.timeoutMs / 1000}s
                 </span>
               </div>
-              <p className="mt-1 truncate text-xs font-medium text-[#E6E8EB]">
+              <p className="mt-1 truncate text-xs font-medium text-[#F1F5FA]">
                 {n.name}
               </p>
-              <p className="truncate font-mono text-[10px] text-[#9AA3AD]">
+              <p className="truncate font-mono text-[10px] text-[#9FB1CA]">
                 {n.taskKey}
               </p>
             </div>
@@ -67,12 +67,12 @@ function TemplateDagPreviewCanvas({ draft }: TemplateDagPreviewProps) {
         animated: false,
         markerEnd: {
           type: MarkerType.ArrowClosed,
-          color: "#4FB8A9",
+          color: "#F7B267",
           width: 14,
           height: 14,
         },
         style: {
-          stroke: "#414850",
+          stroke: "#344D78",
           strokeWidth: 1.5,
         },
       })),
@@ -82,7 +82,7 @@ function TemplateDagPreviewCanvas({ draft }: TemplateDagPreviewProps) {
   if (draft.nodes.length === 0) {
     return (
       <div
-        className="flex h-[240px] w-full items-center justify-center rounded-md border border-[#30363D] bg-[#111418] text-xs text-[#737D88]"
+        className="flex h-[240px] w-full items-center justify-center rounded-md border border-[#243656] bg-[#070E1B] text-xs text-[#7489A8]"
         aria-label="Read-only template DAG preview"
       >
         No tasks defined in this template.
@@ -92,7 +92,7 @@ function TemplateDagPreviewCanvas({ draft }: TemplateDagPreviewProps) {
 
   return (
     <div
-      className="h-[240px] w-full overflow-hidden rounded-md border border-[#30363D] bg-[#111418]"
+      className="h-[240px] w-full overflow-hidden rounded-md border border-[#243656] bg-[#070E1B]"
       aria-label="Read-only template DAG preview"
     >
       <ReactFlow
@@ -119,7 +119,7 @@ function TemplateDagPreviewCanvas({ draft }: TemplateDagPreviewProps) {
           variant={BackgroundVariant.Dots}
           gap={16}
           size={1}
-          color="#272D34"
+          color="#182948"
         />
       </ReactFlow>
     </div>

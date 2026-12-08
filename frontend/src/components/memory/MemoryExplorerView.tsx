@@ -308,13 +308,13 @@ export default function MemoryExplorerView() {
           subtitle="Browse and manage tenant-isolated shared organizational memory across ORG, WORKFLOW, AGENT, and EXECUTION scopes."
         />
         <EmptyState
-          icon={<Database className="h-6 w-6 text-[#9AA3AD]" />}
+          icon={<Database className="h-6 w-6 text-[#9FB1CA]" />}
           title="Sign in required"
           description="Authenticate to browse and manage shared organizational memory."
           action={
             <Link
               href="/login"
-              className="inline-flex items-center rounded-md border border-[#2F8F83] bg-[#2F8F83]/15 px-3 py-1.5 text-xs font-medium text-[#4FB8A9] hover:bg-[#2F8F83]/25"
+              className="inline-flex items-center rounded-md border border-[#F59E3F] bg-[#F59E3F]/15 px-3 py-1.5 text-xs font-medium text-[#F7B267] hover:bg-[#F59E3F]/25"
             >
               Sign in
             </Link>
@@ -399,13 +399,13 @@ export default function MemoryExplorerView() {
       {showUpsertForm && (
         <form
           onSubmit={handleUpsert}
-          className="space-y-4 rounded-lg border border-[#30363D] bg-[#161A1F] p-5"
+          className="space-y-4 rounded-lg border border-[#243656] bg-[#0C1628] p-5"
         >
           <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-[#E6E8EB]">
+            <h2 className="text-sm font-semibold text-[#F1F5FA]">
               Upsert Memory Entry
             </h2>
-            <span className="font-mono text-[11px] text-[#9AA3AD]">
+            <span className="font-mono text-[11px] text-[#9FB1CA]">
               PUT /api/v1/memory
             </span>
           </div>
@@ -418,13 +418,13 @@ export default function MemoryExplorerView() {
 
           <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
             <div>
-              <label className="mb-1 block text-xs text-[#9AA3AD]">
+              <label className="mb-1 block text-xs text-[#9FB1CA]">
                 Scope *
               </label>
               <select
                 value={formScope}
                 onChange={(e) => setFormScope(e.target.value as MemoryScope)}
-                className="w-full rounded border border-[#30363D] bg-[#0F1317] px-3 py-1.5 font-mono text-xs text-[#E6E8EB] focus:border-[#4FB8A9] focus:outline-none"
+                className="w-full rounded border border-[#243656] bg-[#0F1317] px-3 py-1.5 font-mono text-xs text-[#F1F5FA] focus:border-[#F7B267] focus:outline-none"
               >
                 {SCOPES.map((s) => (
                   <option key={s} value={s}>
@@ -434,7 +434,7 @@ export default function MemoryExplorerView() {
               </select>
             </div>
             <div>
-              <label className="mb-1 block text-xs text-[#9AA3AD]">
+              <label className="mb-1 block text-xs text-[#9FB1CA]">
                 Scope Key {formScope === "ORG" ? "(defaults to 'default')" : "*"}
               </label>
               <input
@@ -448,11 +448,11 @@ export default function MemoryExplorerView() {
                       ? "agent-key"
                       : "numeric ID"
                 }
-                className="w-full rounded border border-[#30363D] bg-[#0F1317] px-3 py-1.5 font-mono text-xs text-[#E6E8EB] focus:border-[#4FB8A9] focus:outline-none"
+                className="w-full rounded border border-[#243656] bg-[#0F1317] px-3 py-1.5 font-mono text-xs text-[#F1F5FA] focus:border-[#F7B267] focus:outline-none"
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs text-[#9AA3AD]">
+              <label className="mb-1 block text-xs text-[#9FB1CA]">
                 Memory Key *
               </label>
               <input
@@ -460,7 +460,7 @@ export default function MemoryExplorerView() {
                 value={formMemoryKey}
                 onChange={(e) => setFormMemoryKey(e.target.value)}
                 placeholder="env"
-                className="w-full rounded border border-[#30363D] bg-[#0F1317] px-3 py-1.5 font-mono text-xs text-[#E6E8EB] focus:border-[#4FB8A9] focus:outline-none"
+                className="w-full rounded border border-[#243656] bg-[#0F1317] px-3 py-1.5 font-mono text-xs text-[#F1F5FA] focus:border-[#F7B267] focus:outline-none"
                 required
               />
             </div>
@@ -477,21 +477,21 @@ export default function MemoryExplorerView() {
           )}
 
           <div>
-            <label className="mb-1 block text-xs text-[#9AA3AD]">
+            <label className="mb-1 block text-xs text-[#9FB1CA]">
               Value JSON * (max 16 KB, secrets & sensitive keys rejected)
             </label>
             <textarea
               rows={4}
               value={formValueText}
               onChange={(e) => setFormValueText(e.target.value)}
-              className="w-full rounded border border-[#30363D] bg-[#0F1317] px-3 py-1.5 font-mono text-xs text-[#E6E8EB] focus:border-[#4FB8A9] focus:outline-none"
+              className="w-full rounded border border-[#243656] bg-[#0F1317] px-3 py-1.5 font-mono text-xs text-[#F1F5FA] focus:border-[#F7B267] focus:outline-none"
               required
             />
           </div>
 
           <div className="grid grid-cols-1 gap-4 md:grid-cols-4">
             <div>
-              <label className="mb-1 block text-xs text-[#9AA3AD]">
+              <label className="mb-1 block text-xs text-[#9FB1CA]">
                 Tags (comma-separated)
               </label>
               <input
@@ -499,11 +499,11 @@ export default function MemoryExplorerView() {
                 value={formTagsText}
                 onChange={(e) => setFormTagsText(e.target.value)}
                 placeholder="infra, prod"
-                className="w-full rounded border border-[#30363D] bg-[#0F1317] px-3 py-1.5 font-mono text-xs text-[#E6E8EB] focus:border-[#4FB8A9] focus:outline-none"
+                className="w-full rounded border border-[#243656] bg-[#0F1317] px-3 py-1.5 font-mono text-xs text-[#F1F5FA] focus:border-[#F7B267] focus:outline-none"
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs text-[#9AA3AD]">
+              <label className="mb-1 block text-xs text-[#9FB1CA]">
                 TTL Seconds (optional)
               </label>
               <input
@@ -512,11 +512,11 @@ export default function MemoryExplorerView() {
                 value={formTtlSeconds}
                 onChange={(e) => setFormTtlSeconds(e.target.value)}
                 placeholder="3600"
-                className="w-full rounded border border-[#30363D] bg-[#0F1317] px-3 py-1.5 font-mono text-xs text-[#E6E8EB] focus:border-[#4FB8A9] focus:outline-none"
+                className="w-full rounded border border-[#243656] bg-[#0F1317] px-3 py-1.5 font-mono text-xs text-[#F1F5FA] focus:border-[#F7B267] focus:outline-none"
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs text-[#9AA3AD]">
+              <label className="mb-1 block text-xs text-[#9FB1CA]">
                 Source Agent Key (optional)
               </label>
               <input
@@ -524,11 +524,11 @@ export default function MemoryExplorerView() {
                 value={formSourceAgentKey}
                 onChange={(e) => setFormSourceAgentKey(e.target.value)}
                 placeholder="research-agent"
-                className="w-full rounded border border-[#30363D] bg-[#0F1317] px-3 py-1.5 font-mono text-xs text-[#E6E8EB] focus:border-[#4FB8A9] focus:outline-none"
+                className="w-full rounded border border-[#243656] bg-[#0F1317] px-3 py-1.5 font-mono text-xs text-[#F1F5FA] focus:border-[#F7B267] focus:outline-none"
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs text-[#9AA3AD]">
+              <label className="mb-1 block text-xs text-[#9FB1CA]">
                 Expected Version (CAS, optional)
               </label>
               <input
@@ -537,7 +537,7 @@ export default function MemoryExplorerView() {
                 value={formExpectedVersion}
                 onChange={(e) => setFormExpectedVersion(e.target.value)}
                 placeholder="0"
-                className="w-full rounded border border-[#30363D] bg-[#0F1317] px-3 py-1.5 font-mono text-xs text-[#E6E8EB] focus:border-[#4FB8A9] focus:outline-none"
+                className="w-full rounded border border-[#243656] bg-[#0F1317] px-3 py-1.5 font-mono text-xs text-[#F1F5FA] focus:border-[#F7B267] focus:outline-none"
               />
             </div>
           </div>
@@ -563,9 +563,9 @@ export default function MemoryExplorerView() {
       )}
 
       {/* Filter & Direct Lookup Bar */}
-      <div className="space-y-3 rounded-lg border border-[#30363D] bg-[#161A1F] p-4">
+      <div className="space-y-3 rounded-lg border border-[#243656] bg-[#0C1628] p-4">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs text-[#9AA3AD]">Scope:</span>
+          <span className="text-xs text-[#9FB1CA]">Scope:</span>
           {(["ALL", ...SCOPES] as const).map((sc) => (
             <button
               key={sc}
@@ -576,8 +576,8 @@ export default function MemoryExplorerView() {
               }}
               className={`rounded px-2.5 py-1 text-xs font-medium transition ${
                 scopeFilter === sc
-                  ? "border border-[#2F8F83]/60 bg-[#2F8F83]/20 text-[#4FB8A9]"
-                  : "border border-transparent text-[#9AA3AD] hover:bg-[#1F242B] hover:text-[#E6E8EB]"
+                  ? "border border-[#F59E3F]/60 bg-[#F59E3F]/20 text-[#F7B267]"
+                  : "border border-transparent text-[#9FB1CA] hover:bg-[#1F242B] hover:text-[#F1F5FA]"
               }`}
             >
               {sc}
@@ -594,7 +594,7 @@ export default function MemoryExplorerView() {
               setPage(0);
             }}
             placeholder="Filter scopeKey (e.g. default or workflowId)"
-            className="rounded border border-[#30363D] bg-[#0F1317] px-3 py-1.5 font-mono text-xs text-[#E6E8EB] focus:border-[#4FB8A9] focus:outline-none"
+            className="rounded border border-[#243656] bg-[#0F1317] px-3 py-1.5 font-mono text-xs text-[#F1F5FA] focus:border-[#F7B267] focus:outline-none"
           />
           <input
             type="text"
@@ -604,7 +604,7 @@ export default function MemoryExplorerView() {
               setPage(0);
             }}
             placeholder="Filter keyPrefix"
-            className="rounded border border-[#30363D] bg-[#0F1317] px-3 py-1.5 font-mono text-xs text-[#E6E8EB] focus:border-[#4FB8A9] focus:outline-none"
+            className="rounded border border-[#243656] bg-[#0F1317] px-3 py-1.5 font-mono text-xs text-[#F1F5FA] focus:border-[#F7B267] focus:outline-none"
           />
           <input
             type="text"
@@ -614,7 +614,7 @@ export default function MemoryExplorerView() {
               setPage(0);
             }}
             placeholder="Filter tag"
-            className="rounded border border-[#30363D] bg-[#0F1317] px-3 py-1.5 font-mono text-xs text-[#E6E8EB] focus:border-[#4FB8A9] focus:outline-none"
+            className="rounded border border-[#243656] bg-[#0F1317] px-3 py-1.5 font-mono text-xs text-[#F1F5FA] focus:border-[#F7B267] focus:outline-none"
           />
           <input
             type="text"
@@ -624,22 +624,22 @@ export default function MemoryExplorerView() {
               setPage(0);
             }}
             placeholder="Filter sourceAgentKey"
-            className="rounded border border-[#30363D] bg-[#0F1317] px-3 py-1.5 font-mono text-xs text-[#E6E8EB] focus:border-[#4FB8A9] focus:outline-none"
+            className="rounded border border-[#243656] bg-[#0F1317] px-3 py-1.5 font-mono text-xs text-[#F1F5FA] focus:border-[#F7B267] focus:outline-none"
           />
         </div>
 
         {/* Exact Lookup */}
         <form
           onSubmit={handleLookup}
-          className="flex flex-wrap items-center gap-2 border-t border-[#30363D] pt-3"
+          className="flex flex-wrap items-center gap-2 border-t border-[#243656] pt-3"
         >
-          <span className="text-xs font-medium text-[#9AA3AD]">
+          <span className="text-xs font-medium text-[#9FB1CA]">
             Exact lookup:
           </span>
           <select
             value={lookupScope}
             onChange={(e) => setLookupScope(e.target.value as MemoryScope)}
-            className="rounded border border-[#30363D] bg-[#0F1317] px-2 py-1 font-mono text-xs text-[#E6E8EB]"
+            className="rounded border border-[#243656] bg-[#0F1317] px-2 py-1 font-mono text-xs text-[#F1F5FA]"
           >
             {SCOPES.map((s) => (
               <option key={s} value={s}>
@@ -652,14 +652,14 @@ export default function MemoryExplorerView() {
             value={lookupScopeKey}
             onChange={(e) => setLookupScopeKey(e.target.value)}
             placeholder="scopeKey (optional for ORG)"
-            className="w-44 rounded border border-[#30363D] bg-[#0F1317] px-2.5 py-1 font-mono text-xs text-[#E6E8EB]"
+            className="w-44 rounded border border-[#243656] bg-[#0F1317] px-2.5 py-1 font-mono text-xs text-[#F1F5FA]"
           />
           <input
             type="text"
             value={lookupKey}
             onChange={(e) => setLookupKey(e.target.value)}
             placeholder="memoryKey"
-            className="w-44 rounded border border-[#30363D] bg-[#0F1317] px-2.5 py-1 font-mono text-xs text-[#E6E8EB]"
+            className="w-44 rounded border border-[#243656] bg-[#0F1317] px-2.5 py-1 font-mono text-xs text-[#F1F5FA]"
           />
           <Button
             size="small"
@@ -678,12 +678,12 @@ export default function MemoryExplorerView() {
 
       {/* Master-Detail Content */}
       {loading && entries.length === 0 ? (
-        <div className="rounded-lg border border-[#30363D] bg-[#161A1F] p-8 text-center text-xs text-[#9AA3AD]">
+        <div className="rounded-lg border border-[#243656] bg-[#0C1628] p-8 text-center text-xs text-[#9FB1CA]">
           Loading organizational memory entries...
         </div>
       ) : entries.length === 0 && !lookupResult ? (
         <EmptyState
-          icon={<Database className="h-6 w-6 text-[#9AA3AD]" />}
+          icon={<Database className="h-6 w-6 text-[#9FB1CA]" />}
           title="No active memory entries"
           description="Upsert an ORG, WORKFLOW, AGENT, or EXECUTION memory entry to share structured context across workflows."
           action={
@@ -713,16 +713,16 @@ export default function MemoryExplorerView() {
                   }}
                   className={`w-full rounded-lg border p-3.5 text-left transition ${
                     selected
-                      ? "border-[#2F8F83] bg-[#1B2228]"
-                      : "border-[#30363D] bg-[#161A1F] hover:border-[#444C56] hover:bg-[#1B2026]"
+                      ? "border-[#F59E3F] bg-[#1B2228]"
+                      : "border-[#243656] bg-[#0C1628] hover:border-[#444C56] hover:bg-[#1B2026]"
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="truncate font-mono text-sm font-medium text-[#E6E8EB]">
+                      <div className="truncate font-mono text-sm font-medium text-[#F1F5FA]">
                         {entry.memoryKey}
                       </div>
-                      <div className="mt-0.5 truncate font-mono text-xs text-[#9AA3AD]">
+                      <div className="mt-0.5 truncate font-mono text-xs text-[#9FB1CA]">
                         scopeKey: {entry.scopeKey} · v{entry.version}
                       </div>
                     </div>
@@ -737,7 +737,7 @@ export default function MemoryExplorerView() {
                       {entry.tags.map((t) => (
                         <span
                           key={t}
-                          className="inline-flex items-center gap-1 rounded bg-[#0F1317] px-1.5 py-0.5 font-mono text-[10px] text-[#9AA3AD]"
+                          className="inline-flex items-center gap-1 rounded bg-[#0F1317] px-1.5 py-0.5 font-mono text-[10px] text-[#9FB1CA]"
                         >
                           <Tag className="h-2.5 w-2.5" />
                           {t}
@@ -750,7 +750,7 @@ export default function MemoryExplorerView() {
             })}
 
             {totalPages > 1 && (
-              <div className="flex items-center justify-between pt-2 text-xs text-[#9AA3AD]">
+              <div className="flex items-center justify-between pt-2 text-xs text-[#9FB1CA]">
                 <Button
                   size="small"
                   variant="outlined"
@@ -777,11 +777,11 @@ export default function MemoryExplorerView() {
           {/* Right: Entry Detail */}
           <div className="lg:col-span-7">
             {selectedEntry ? (
-              <div className="space-y-5 rounded-lg border border-[#30363D] bg-[#161A1F] p-5">
-                <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#30363D] pb-4">
+              <div className="space-y-5 rounded-lg border border-[#243656] bg-[#0C1628] p-5">
+                <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#243656] pb-4">
                   <div>
                     <div className="flex items-center gap-2">
-                      <h3 className="font-mono text-base font-semibold text-[#E6E8EB]">
+                      <h3 className="font-mono text-base font-semibold text-[#F1F5FA]">
                         {selectedEntry.memoryKey}
                       </h3>
                       <span
@@ -790,7 +790,7 @@ export default function MemoryExplorerView() {
                         {selectedEntry.scope}
                       </span>
                     </div>
-                    <p className="mt-1 font-mono text-xs text-[#9AA3AD]">
+                    <p className="mt-1 font-mono text-xs text-[#9FB1CA]">
                       scopeKey: {selectedEntry.scopeKey} · id: #{selectedEntry.id} ·
                       version: v{selectedEntry.version}
                     </p>
@@ -816,45 +816,45 @@ export default function MemoryExplorerView() {
                 </div>
 
                 <div>
-                  <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-[#9AA3AD]">
+                  <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-[#9FB1CA]">
                     Stored JSON Value
                   </h4>
-                  <pre className="max-h-72 overflow-auto rounded border border-[#30363D] bg-[#0F1317] p-3.5 font-mono text-xs text-[#C9D1D9]">
+                  <pre className="max-h-72 overflow-auto rounded border border-[#243656] bg-[#0F1317] p-3.5 font-mono text-xs text-[#C9D1D9]">
                     {formatMemoryValuePreview(selectedEntry.value)}
                   </pre>
                 </div>
 
                 <div className="grid grid-cols-2 gap-4 text-xs">
-                  <div className="rounded border border-[#30363D] bg-[#0F1317] p-3">
-                    <div className="text-[#9AA3AD]">Source Agent</div>
-                    <div className="mt-1 font-mono text-[#E6E8EB]">
+                  <div className="rounded border border-[#243656] bg-[#0F1317] p-3">
+                    <div className="text-[#9FB1CA]">Source Agent</div>
+                    <div className="mt-1 font-mono text-[#F1F5FA]">
                       {selectedEntry.sourceAgentKey ?? "—"}
                     </div>
                   </div>
-                  <div className="rounded border border-[#30363D] bg-[#0F1317] p-3">
-                    <div className="text-[#9AA3AD]">Source Execution</div>
-                    <div className="mt-1 font-mono text-[#E6E8EB]">
+                  <div className="rounded border border-[#243656] bg-[#0F1317] p-3">
+                    <div className="text-[#9FB1CA]">Source Execution</div>
+                    <div className="mt-1 font-mono text-[#F1F5FA]">
                       {selectedEntry.sourceExecutionId != null
                         ? `#${selectedEntry.sourceExecutionId}`
                         : "—"}
                     </div>
                   </div>
-                  <div className="rounded border border-[#30363D] bg-[#0F1317] p-3">
-                    <div className="text-[#9AA3AD]">Updated</div>
-                    <div className="mt-1 font-mono text-[#E6E8EB]">
+                  <div className="rounded border border-[#243656] bg-[#0F1317] p-3">
+                    <div className="text-[#9FB1CA]">Updated</div>
+                    <div className="mt-1 font-mono text-[#F1F5FA]">
                       {formatTs(selectedEntry.updatedAt)}
                     </div>
                   </div>
-                  <div className="rounded border border-[#30363D] bg-[#0F1317] p-3">
-                    <div className="text-[#9AA3AD]">Expires At</div>
-                    <div className="mt-1 font-mono text-[#E6E8EB]">
+                  <div className="rounded border border-[#243656] bg-[#0F1317] p-3">
+                    <div className="text-[#9FB1CA]">Expires At</div>
+                    <div className="mt-1 font-mono text-[#F1F5FA]">
                       {formatTs(selectedEntry.expiresAt)}
                     </div>
                   </div>
                 </div>
 
                 <div>
-                  <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-[#9AA3AD]">
+                  <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-[#9FB1CA]">
                     Tags
                   </h4>
                   {selectedEntry.tags?.length ? (
@@ -862,19 +862,19 @@ export default function MemoryExplorerView() {
                       {selectedEntry.tags.map((tag) => (
                         <span
                           key={tag}
-                          className="rounded border border-[#2F8F83]/40 bg-[#2F8F83]/10 px-2 py-0.5 font-mono text-xs text-[#4FB8A9]"
+                          className="rounded border border-[#F59E3F]/40 bg-[#F59E3F]/10 px-2 py-0.5 font-mono text-xs text-[#F7B267]"
                         >
                           {tag}
                         </span>
                       ))}
                     </div>
                   ) : (
-                    <p className="text-xs text-[#9AA3AD]">No tags assigned.</p>
+                    <p className="text-xs text-[#9FB1CA]">No tags assigned.</p>
                   )}
                 </div>
               </div>
             ) : (
-              <div className="rounded-lg border border-[#30363D] bg-[#161A1F] p-8 text-center text-xs text-[#9AA3AD]">
+              <div className="rounded-lg border border-[#243656] bg-[#0C1628] p-8 text-center text-xs text-[#9FB1CA]">
                 Select a memory entry to inspect details.
               </div>
             )}

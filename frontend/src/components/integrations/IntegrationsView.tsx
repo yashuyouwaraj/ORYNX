@@ -58,13 +58,13 @@ function availabilityBadgeClass(availability: IntegrationAvailability): string {
   switch (availability) {
     case "Available":
     case "Configurable":
-      return "border-[#2F8F83]/60 bg-[#2F8F83]/15 text-[#4FB8A9]";
+      return "border-[#F59E3F]/60 bg-[#F59E3F]/15 text-[#F7B267]";
     case "Supported via HTTP":
-      return "border-[#4FB8A9]/45 bg-[#20252B] text-[#4FB8A9]";
+      return "border-[#F7B267]/45 bg-[#12203A] text-[#F7B267]";
     case "Planned":
       return "border-[#D6A35D]/45 bg-[#D6A35D]/10 text-[#E4B87A]";
     case "Not implemented":
-      return "border-[#414850] bg-[#111418] text-[#9AA3AD]";
+      return "border-[#344D78] bg-[#070E1B] text-[#9FB1CA]";
   }
 }
 
@@ -197,13 +197,13 @@ export default function IntegrationsView() {
         subtitle="Verified external integration capabilities, HTTP_CALL execution boundaries, outbound webhooks, and connector roadmap"
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            <span className="rounded border border-[#2F8F83]/60 bg-[#2F8F83]/15 px-2.5 py-1 font-mono text-[11px] text-[#4FB8A9]">
+            <span className="rounded border border-[#F59E3F]/60 bg-[#F59E3F]/15 px-2.5 py-1 font-mono text-[11px] text-[#F7B267]">
               {summary.operational} operational
             </span>
             <span className="rounded border border-[#D6A35D]/45 bg-[#D6A35D]/10 px-2.5 py-1 font-mono text-[11px] text-[#E4B87A]">
               {summary.planned} planned
             </span>
-            <span className="rounded border border-[#30363D] bg-[#20252B] px-2.5 py-1 font-mono text-[11px] text-[#9AA3AD]">
+            <span className="rounded border border-[#243656] bg-[#12203A] px-2.5 py-1 font-mono text-[11px] text-[#9FB1CA]">
               {summary.notImplemented} not implemented
             </span>
           </div>
@@ -211,29 +211,29 @@ export default function IntegrationsView() {
       />
 
       {/* Architecture Disclosure Banner */}
-      <div className="flex items-start gap-2.5 rounded-lg border border-[#30363D] bg-[#161A1F] px-3.5 py-2.5 text-xs text-[#9AA3AD]">
-        <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#4FB8A9]" />
+      <div className="flex items-start gap-2.5 rounded-lg border border-[#243656] bg-[#0C1628] px-3.5 py-2.5 text-xs text-[#9FB1CA]">
+        <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#F7B267]" />
         <p className="leading-relaxed">
-          <span className="font-medium text-[#E6E8EB]">
+          <span className="font-medium text-[#F1F5FA]">
             Architecture transparency:
           </span>{" "}
           OrynX executes external integrations through SSRF-hardened{" "}
-          <span className="font-mono text-[#E6E8EB]">HTTP_CALL</span> workflow
+          <span className="font-mono text-[#F1F5FA]">HTTP_CALL</span> workflow
           tasks and tenant-scoped credentials in{" "}
-          <span className="font-mono text-[#E6E8EB]">/api/v1/secrets</span>.
+          <span className="font-mono text-[#F1F5FA]">/api/v1/secrets</span>.
           Native OAuth flows, third-party SDK connectors, and inbound webhook
           triggers are not implemented.
         </p>
       </div>
 
       {/* Tenant Secrets Readiness Bar (real metadata only, no values) */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#30363D] bg-[#161A1F] px-3.5 py-2.5 text-xs">
-        <div className="flex items-center gap-2 text-[#9AA3AD]">
-          <KeyRound className="h-3.5 w-3.5 shrink-0 text-[#4FB8A9]" />
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#243656] bg-[#0C1628] px-3.5 py-2.5 text-xs">
+        <div className="flex items-center gap-2 text-[#9FB1CA]">
+          <KeyRound className="h-3.5 w-3.5 shrink-0 text-[#F7B267]" />
           {!authToken ? (
             <span>
               Sign in to view configured{" "}
-              <span className="font-mono text-[#E6E8EB]">Tenant Secrets</span>{" "}
+              <span className="font-mono text-[#F1F5FA]">Tenant Secrets</span>{" "}
               key names.
             </span>
           ) : secretsLoading ? (
@@ -242,16 +242,16 @@ export default function IntegrationsView() {
             <span className="text-[#E4B87A]">{secretsError}</span>
           ) : (
             <span>
-              <span className="font-mono font-semibold text-[#E6E8EB]">
+              <span className="font-mono font-semibold text-[#F1F5FA]">
                 {secrets.length}
               </span>{" "}
               tenant secret{secrets.length === 1 ? "" : "s"} configured for{" "}
-              <span className="font-mono text-[#E6E8EB]">
+              <span className="font-mono text-[#F1F5FA]">
                 {"{{secret:KEY}}"}
               </span>{" "}
               resolution
               {secrets.length > 0 && (
-                <span className="ml-1.5 font-mono text-[11px] text-[#737D88]">
+                <span className="ml-1.5 font-mono text-[11px] text-[#7489A8]">
                   (
                   {secrets
                     .map((s) => sanitizeDisplayText(s.secretKey))
@@ -265,7 +265,7 @@ export default function IntegrationsView() {
         </div>
         <Link
           href="/organization"
-          className="inline-flex items-center gap-1 rounded border border-[#30363D] bg-[#20252B] px-2.5 py-1 text-[11px] font-medium text-[#4FB8A9] transition-colors hover:border-[#2F8F83] hover:text-[#E6E8EB]"
+          className="inline-flex items-center gap-1 rounded border border-[#243656] bg-[#12203A] px-2.5 py-1 text-[11px] font-medium text-[#F7B267] transition-colors hover:border-[#F59E3F] hover:text-[#F1F5FA]"
         >
           Manage Tenant Secrets
           <ArrowUpRight className="h-3 w-3" />
@@ -273,16 +273,16 @@ export default function IntegrationsView() {
       </div>
 
       {/* Search & Filters */}
-      <div className="flex flex-wrap items-center gap-2 rounded-lg border border-[#30363D] bg-[#161A1F] p-3">
+      <div className="flex flex-wrap items-center gap-2 rounded-lg border border-[#243656] bg-[#0C1628] p-3">
         <div className="relative min-w-[200px] flex-1">
-          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#737D88]" />
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#7489A8]" />
           <input
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search capabilities, services, or task types…"
             aria-label="Search integrations"
-            className="h-8 w-full rounded-md border border-[#30363D] bg-[#20252B] pl-8 pr-3 text-xs text-[#E6E8EB] placeholder:text-[#737D88] focus:border-[#2F8F83] focus:outline-none"
+            className="h-8 w-full rounded-md border border-[#243656] bg-[#12203A] pl-8 pr-3 text-xs text-[#F1F5FA] placeholder:text-[#7489A8] focus:border-[#F59E3F] focus:outline-none"
           />
         </div>
 
@@ -292,7 +292,7 @@ export default function IntegrationsView() {
           onChange={(e) =>
             setCategory(e.target.value as IntegrationCategory | "ALL")
           }
-          className="h-8 rounded-md border border-[#30363D] bg-[#20252B] px-2.5 text-xs text-[#E6E8EB] focus:border-[#2F8F83] focus:outline-none"
+          className="h-8 rounded-md border border-[#243656] bg-[#12203A] px-2.5 text-xs text-[#F1F5FA] focus:border-[#F59E3F] focus:outline-none"
         >
           <option value="ALL">All categories</option>
           {INTEGRATION_CATEGORIES.map((cat) => (
@@ -308,7 +308,7 @@ export default function IntegrationsView() {
           onChange={(e) =>
             setAvailability(e.target.value as IntegrationAvailability | "ALL")
           }
-          className="h-8 rounded-md border border-[#30363D] bg-[#20252B] px-2.5 text-xs text-[#E6E8EB] focus:border-[#2F8F83] focus:outline-none"
+          className="h-8 rounded-md border border-[#243656] bg-[#12203A] px-2.5 text-xs text-[#F1F5FA] focus:border-[#F59E3F] focus:outline-none"
         >
           <option value="ALL">All statuses</option>
           {INTEGRATION_AVAILABILITIES.map((avail) => (
@@ -355,16 +355,16 @@ export default function IntegrationsView() {
                   aria-pressed={isSelected}
                   className={`w-full rounded-lg border p-3.5 text-left transition-colors ${
                     isSelected
-                      ? "border-[#2F8F83] bg-[#20252B]"
-                      : "border-[#30363D] bg-[#161A1F] hover:border-[#414850] hover:bg-[#20252B]/60"
+                      ? "border-[#F59E3F] bg-[#12203A]"
+                      : "border-[#243656] bg-[#0C1628] hover:border-[#344D78] hover:bg-[#12203A]/60"
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <p className="truncate text-sm font-semibold text-[#E6E8EB]">
+                      <p className="truncate text-sm font-semibold text-[#F1F5FA]">
                         {item.name}
                       </p>
-                      <p className="mt-0.5 text-[11px] text-[#9AA3AD]">
+                      <p className="mt-0.5 text-[11px] text-[#9FB1CA]">
                         {item.category} · {item.capabilityType}
                       </p>
                     </div>
@@ -376,12 +376,12 @@ export default function IntegrationsView() {
                       {item.availability}
                     </span>
                   </div>
-                  <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-[#9AA3AD]">
+                  <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-[#9FB1CA]">
                     {item.description}
                   </p>
                   {item.taskType && (
                     <div className="mt-2.5 flex items-center gap-1.5">
-                      <span className="rounded border border-[#30363D] bg-[#111418] px-1.5 py-0.5 font-mono text-[10px] text-[#4FB8A9]">
+                      <span className="rounded border border-[#243656] bg-[#070E1B] px-1.5 py-0.5 font-mono text-[10px] text-[#F7B267]">
                         taskType: {item.taskType}
                       </span>
                     </div>
@@ -395,7 +395,7 @@ export default function IntegrationsView() {
         {/* Right: Integration Detail Panel */}
         <section className="lg:col-span-7">
           {selectedCapability ? (
-            <div className="space-y-4 rounded-lg border border-[#30363D] bg-[#161A1F] p-4">
+            <div className="space-y-4 rounded-lg border border-[#243656] bg-[#0C1628] p-4">
               <SectionHeader
                 title={selectedCapability.name}
                 subtitle={`${selectedCapability.category} · ${selectedCapability.capabilityType}`}
@@ -411,7 +411,7 @@ export default function IntegrationsView() {
                     {selectedCapability.primaryAction && (
                       <Link
                         href={selectedCapability.primaryAction.href}
-                        className="inline-flex items-center gap-1 rounded bg-[#2F8F83] px-2.5 py-1 text-xs font-medium text-[#111418] transition-colors hover:bg-[#3AA394]"
+                        className="inline-flex items-center gap-1 rounded bg-[#F59E3F] px-2.5 py-1 text-xs font-medium text-[#070E1B] transition-colors hover:bg-[#FFA94D]"
                       >
                         {selectedCapability.primaryAction.label}
                         <ArrowUpRight className="h-3.5 w-3.5" />
@@ -421,32 +421,32 @@ export default function IntegrationsView() {
                 }
               />
 
-              <p className="text-xs leading-relaxed text-[#9AA3AD]">
+              <p className="text-xs leading-relaxed text-[#9FB1CA]">
                 {selectedCapability.description}
               </p>
 
               {/* Configuration & Auth Metadata */}
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div className="rounded-md border border-[#30363D] bg-[#20252B] p-3">
-                  <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#737D88]">
+                <div className="rounded-md border border-[#243656] bg-[#12203A] p-3">
+                  <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#7489A8]">
                     {selectedCapability.category === "Webhooks" ? (
-                      <Webhook className="h-3.5 w-3.5 text-[#4FB8A9]" />
+                      <Webhook className="h-3.5 w-3.5 text-[#F7B267]" />
                     ) : (
-                      <Globe className="h-3.5 w-3.5 text-[#4FB8A9]" />
+                      <Globe className="h-3.5 w-3.5 text-[#F7B267]" />
                     )}
                     Configuration Method
                   </p>
-                  <p className="mt-1.5 text-xs text-[#E6E8EB]">
+                  <p className="mt-1.5 text-xs text-[#F1F5FA]">
                     {selectedCapability.configMethod}
                   </p>
                 </div>
 
-                <div className="rounded-md border border-[#30363D] bg-[#20252B] p-3">
-                  <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#737D88]">
-                    <KeyRound className="h-3.5 w-3.5 text-[#4FB8A9]" />
+                <div className="rounded-md border border-[#243656] bg-[#12203A] p-3">
+                  <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#7489A8]">
+                    <KeyRound className="h-3.5 w-3.5 text-[#F7B267]" />
                     Authentication
                   </p>
-                  <p className="mt-1.5 text-xs text-[#E6E8EB]">
+                  <p className="mt-1.5 text-xs text-[#F1F5FA]">
                     {selectedCapability.authRequirement}
                   </p>
                 </div>
@@ -455,16 +455,16 @@ export default function IntegrationsView() {
               {/* Supported Capabilities */}
               {selectedCapability.supportedFeatures.length > 0 && (
                 <div className="space-y-1.5">
-                  <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#737D88]">
-                    <CheckCircle2 className="h-3.5 w-3.5 text-[#4FB8A9]" />
+                  <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#7489A8]">
+                    <CheckCircle2 className="h-3.5 w-3.5 text-[#F7B267]" />
                     {isOperationalAvailability(selectedCapability.availability)
                       ? "Supported Capabilities"
                       : "Available Workarounds"}
                   </p>
-                  <ul className="space-y-1 rounded-md border border-[#30363D] bg-[#20252B] p-3 text-xs text-[#E6E8EB]">
+                  <ul className="space-y-1 rounded-md border border-[#243656] bg-[#12203A] p-3 text-xs text-[#F1F5FA]">
                     {selectedCapability.supportedFeatures.map((feat) => (
                       <li key={feat} className="flex items-start gap-2">
-                        <span className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-[#4FB8A9]" />
+                        <span className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-[#F7B267]" />
                         <span>{feat}</span>
                       </li>
                     ))}
@@ -475,14 +475,14 @@ export default function IntegrationsView() {
               {/* Security Boundaries */}
               {selectedCapability.securityNotes.length > 0 && (
                 <div className="space-y-1.5">
-                  <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#737D88]">
-                    <ShieldCheck className="h-3.5 w-3.5 text-[#4FB8A9]" />
+                  <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#7489A8]">
+                    <ShieldCheck className="h-3.5 w-3.5 text-[#F7B267]" />
                     Security Boundaries
                   </p>
-                  <ul className="space-y-1 rounded-md border border-[#30363D] bg-[#20252B] p-3 text-xs text-[#9AA3AD]">
+                  <ul className="space-y-1 rounded-md border border-[#243656] bg-[#12203A] p-3 text-xs text-[#9FB1CA]">
                     {selectedCapability.securityNotes.map((note) => (
                       <li key={note} className="flex items-start gap-2">
-                        <span className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-[#2F8F83]" />
+                        <span className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-[#F59E3F]" />
                         <span>{note}</span>
                       </li>
                     ))}
@@ -493,7 +493,7 @@ export default function IntegrationsView() {
               {/* Limitations */}
               {selectedCapability.limitations.length > 0 && (
                 <div className="space-y-1.5">
-                  <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#737D88]">
+                  <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#7489A8]">
                     <AlertTriangle className="h-3.5 w-3.5 text-[#E4B87A]" />
                     Limitations & Gaps
                   </p>
@@ -511,11 +511,11 @@ export default function IntegrationsView() {
               {/* Sanitized Example Config (only for supported capabilities) */}
               {selectedCapability.exampleConfig && (
                 <div className="space-y-1.5">
-                  <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#737D88]">
-                    <Layers className="h-3.5 w-3.5 text-[#4FB8A9]" />
+                  <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#7489A8]">
+                    <Layers className="h-3.5 w-3.5 text-[#F7B267]" />
                     {selectedCapability.exampleConfig.title}
                   </p>
-                  <pre className="overflow-x-auto rounded-md border border-[#30363D] bg-[#111418] p-3 font-mono text-[11px] leading-relaxed text-[#E6E8EB]">
+                  <pre className="overflow-x-auto rounded-md border border-[#243656] bg-[#070E1B] p-3 font-mono text-[11px] leading-relaxed text-[#F1F5FA]">
                     {JSON.stringify(
                       selectedCapability.exampleConfig.payload,
                       null,
@@ -536,7 +536,7 @@ export default function IntegrationsView() {
       </div>
 
       {/* Internal Infrastructure Boundary Reference */}
-      <section className="rounded-lg border border-[#30363D] bg-[#161A1F] p-4">
+      <section className="rounded-lg border border-[#243656] bg-[#0C1628] p-4">
         <SectionHeader
           title="Internal Platform Infrastructure (Not External Integrations)"
           subtitle="Core OrynX runtime dependencies — isolated from user workflow connectors"
@@ -545,18 +545,18 @@ export default function IntegrationsView() {
           {INTERNAL_INFRASTRUCTURE_NOTES.map((infra) => (
             <div
               key={infra.component}
-              className="rounded-md border border-[#30363D] bg-[#20252B] p-3"
+              className="rounded-md border border-[#243656] bg-[#12203A] p-3"
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="flex items-center gap-1.5 text-xs font-semibold text-[#E6E8EB]">
-                  <Server className="h-3.5 w-3.5 text-[#737D88]" />
+                <span className="flex items-center gap-1.5 text-xs font-semibold text-[#F1F5FA]">
+                  <Server className="h-3.5 w-3.5 text-[#7489A8]" />
                   {infra.component}
                 </span>
-                <span className="rounded border border-[#414850] bg-[#111418] px-1.5 py-0.5 font-mono text-[10px] text-[#737D88]">
+                <span className="rounded border border-[#344D78] bg-[#070E1B] px-1.5 py-0.5 font-mono text-[10px] text-[#7489A8]">
                   Internal
                 </span>
               </div>
-              <p className="mt-1.5 text-[11px] leading-relaxed text-[#9AA3AD]">
+              <p className="mt-1.5 text-[11px] leading-relaxed text-[#9FB1CA]">
                 {infra.role}
               </p>
             </div>

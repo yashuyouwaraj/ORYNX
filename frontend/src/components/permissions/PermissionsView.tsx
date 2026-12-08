@@ -435,7 +435,7 @@ export default function PermissionsView() {
         actions={
           <div className="flex flex-wrap items-center gap-2">
             {lastUpdatedMs !== null && (
-              <span className="font-mono text-[11px] text-[#737D88]">
+              <span className="font-mono text-[11px] text-[#7489A8]">
                 Updated: {formatFreshnessTime(lastUpdatedMs)}
               </span>
             )}
@@ -457,16 +457,16 @@ export default function PermissionsView() {
       />
 
       {/* Honest Backend RBAC Architecture Notice */}
-      <div className="flex items-start gap-2.5 rounded-lg border border-[#30363D] bg-[#161A1F] px-3.5 py-2.5 text-xs text-[#9AA3AD]">
-        <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#4FB8A9]" />
+      <div className="flex items-start gap-2.5 rounded-lg border border-[#243656] bg-[#0C1628] px-3.5 py-2.5 text-xs text-[#9FB1CA]">
+        <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#F7B267]" />
         <p className="leading-relaxed">
-          <span className="font-medium text-[#E6E8EB]">
+          <span className="font-medium text-[#F1F5FA]">
             Static two-role enforcement:
           </span>{" "}
-          OrynX enforces <span className="font-mono text-[#E6E8EB]">USER</span>{" "}
-          and <span className="font-mono text-[#E6E8EB]">ADMIN</span> roles via
+          OrynX enforces <span className="font-mono text-[#F1F5FA]">USER</span>{" "}
+          and <span className="font-mono text-[#F1F5FA]">ADMIN</span> roles via
           RS256 JWTs, Spring{" "}
-          <span className="font-mono text-[#E6E8EB]">@PreAuthorize</span>, and
+          <span className="font-mono text-[#F1F5FA]">@PreAuthorize</span>, and
           Redis token revocation. Custom role creation, granular permission
           strings, and full user directory listing are not supported by the
           backend.
@@ -524,7 +524,7 @@ export default function PermissionsView() {
       ) : null}
 
       {/* Section 1: Backend-Supported Roles */}
-      <section className="rounded-lg border border-[#30363D] bg-[#161A1F] p-4">
+      <section className="rounded-lg border border-[#243656] bg-[#0C1628] p-4">
         <SectionHeader
           title="Backend-Supported Roles"
           subtitle="Static roles recognized by auth-service, gateway-service, orchestrator-service, and execution-service"
@@ -534,14 +534,14 @@ export default function PermissionsView() {
           {BACKEND_ROLES.map((def) => (
             <div
               key={def.role}
-              className="rounded-md border border-[#30363D] bg-[#20252B] p-3.5"
+              className="rounded-md border border-[#243656] bg-[#12203A] p-3.5"
             >
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <span className="font-mono text-sm font-semibold text-[#E6E8EB]">
+                  <span className="font-mono text-sm font-semibold text-[#F1F5FA]">
                     {def.role}
                   </span>
-                  <span className="rounded border border-[#414850] bg-[#272D34] px-1.5 py-0.5 font-mono text-[10px] text-[#9AA3AD]">
+                  <span className="rounded border border-[#344D78] bg-[#182948] px-1.5 py-0.5 font-mono text-[10px] text-[#9FB1CA]">
                     {def.authority}
                   </span>
                 </div>
@@ -550,10 +550,10 @@ export default function PermissionsView() {
                   label={def.role === "ADMIN" ? "OPERATOR" : "STANDARD"}
                 />
               </div>
-              <p className="mt-2 text-xs leading-relaxed text-[#9AA3AD]">
+              <p className="mt-2 text-xs leading-relaxed text-[#9FB1CA]">
                 {def.summary}
               </p>
-              <ul className="mt-2.5 space-y-1 border-t border-[#30363D]/70 pt-2 text-[11px] text-[#737D88]">
+              <ul className="mt-2.5 space-y-1 border-t border-[#243656]/70 pt-2 text-[11px] text-[#7489A8]">
                 {def.restrictions.map((r) => (
                   <li key={r} className="flex items-start gap-1.5">
                     <span className="mt-1 h-1 w-1 shrink-0 rounded-full bg-[#D6A35D]" />
@@ -567,15 +567,15 @@ export default function PermissionsView() {
       </section>
 
       {/* Section 2: Honest Endpoint Capability Map */}
-      <section className="rounded-lg border border-[#30363D] bg-[#161A1F] p-4">
+      <section className="rounded-lg border border-[#243656] bg-[#0C1628] p-4">
         <SectionHeader
           title="Verified Endpoint Enforcement Map"
           subtitle="Actual backend route protection — OrynX does not implement granular permission strings or resource ACLs"
           count={BACKEND_CAPABILITY_MATRIX.length}
         />
-        <div className="mt-3 overflow-x-auto rounded-md border border-[#30363D]">
+        <div className="mt-3 overflow-x-auto rounded-md border border-[#243656]">
           <table className="w-full text-left text-xs">
-            <thead className="border-b border-[#30363D] bg-[#20252B] text-[11px] uppercase tracking-wider text-[#737D88]">
+            <thead className="border-b border-[#243656] bg-[#12203A] text-[11px] uppercase tracking-wider text-[#7489A8]">
               <tr>
                 <th className="px-3 py-2 font-medium">Resource Area</th>
                 <th className="px-3 py-2 font-medium">Backend Endpoints</th>
@@ -584,19 +584,19 @@ export default function PermissionsView() {
                 <th className="px-3 py-2 font-medium">ADMIN</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#30363D]/70 bg-[#161A1F]">
+            <tbody className="divide-y divide-[#243656]/70 bg-[#0C1628]">
               {BACKEND_CAPABILITY_MATRIX.map((row) => (
                 <tr
                   key={row.id}
-                  className="transition-colors hover:bg-[#20252B]/70"
+                  className="transition-colors hover:bg-[#12203A]/70"
                 >
-                  <td className="px-3 py-2 font-medium text-[#E6E8EB]">
+                  <td className="px-3 py-2 font-medium text-[#F1F5FA]">
                     {row.area}
                   </td>
-                  <td className="px-3 py-2 font-mono text-[11px] text-[#9AA3AD]">
+                  <td className="px-3 py-2 font-mono text-[11px] text-[#9FB1CA]">
                     {row.endpointPattern}
                   </td>
-                  <td className="px-3 py-2 font-mono text-[11px] text-[#737D88]">
+                  <td className="px-3 py-2 font-mono text-[11px] text-[#7489A8]">
                     {row.enforcement}
                   </td>
                   <td className="px-3 py-2">
@@ -604,13 +604,13 @@ export default function PermissionsView() {
                       className={`font-mono text-[11px] ${
                         row.userAccess.startsWith("Denied")
                           ? "text-[#E4B87A]"
-                          : "text-[#4FB8A9]"
+                          : "text-[#F7B267]"
                       }`}
                     >
                       {row.userAccess}
                     </span>
                   </td>
-                  <td className="px-3 py-2 font-mono text-[11px] text-[#4FB8A9]">
+                  <td className="px-3 py-2 font-mono text-[11px] text-[#F7B267]">
                     {row.adminAccess}
                   </td>
                 </tr>
@@ -621,7 +621,7 @@ export default function PermissionsView() {
       </section>
 
       {/* Section 3: User Access Management & Security Audit (Backend-Verified ADMIN) */}
-      <section className="rounded-lg border border-[#30363D] bg-[#161A1F] p-4">
+      <section className="rounded-lg border border-[#243656] bg-[#0C1628] p-4">
         <SectionHeader
           title="User Access Management & Audit"
           subtitle="Inspect role audit history, assign USER/ADMIN roles, and revoke active JWTs via /api/v1/admin/auth/users/**"
@@ -663,13 +663,13 @@ export default function PermissionsView() {
         />
 
         {actionBanner && (
-          <div className="mt-3 flex items-center justify-between rounded-md border border-[#2F8F83]/45 bg-[#2F8F83]/15 px-3 py-2 text-xs text-[#E6E8EB]">
+          <div className="mt-3 flex items-center justify-between rounded-md border border-[#F59E3F]/45 bg-[#F59E3F]/15 px-3 py-2 text-xs text-[#F1F5FA]">
             <span>{actionBanner}</span>
             <button
               type="button"
               aria-label="Dismiss access notice"
               onClick={() => setActionBanner(null)}
-              className="text-[#9AA3AD] hover:text-[#E6E8EB]"
+              className="text-[#9FB1CA] hover:text-[#F1F5FA]"
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -684,10 +684,10 @@ export default function PermissionsView() {
             />
           </div>
         ) : adminStatus !== "verified" ? (
-          <div className="mt-3 flex items-start gap-2.5 rounded-md border border-[#30363D] bg-[#20252B] p-3 text-xs text-[#9AA3AD]">
+          <div className="mt-3 flex items-start gap-2.5 rounded-md border border-[#243656] bg-[#12203A] p-3 text-xs text-[#9FB1CA]">
             <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-[#D6A35D]" />
             <div>
-              <p className="font-medium text-[#E6E8EB]">
+              <p className="font-medium text-[#F1F5FA]">
                 Administrator authorization required (verified by backend)
               </p>
               <p className="mt-0.5">
@@ -704,7 +704,7 @@ export default function PermissionsView() {
               className="flex flex-wrap items-center gap-2"
             >
               <div className="relative w-64">
-                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#737D88]" />
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#7489A8]" />
                 <input
                   type="text"
                   inputMode="numeric"
@@ -712,7 +712,7 @@ export default function PermissionsView() {
                   onChange={(e) => setLookupUserId(e.target.value)}
                   placeholder="Lookup User ID (e.g. 1)…"
                   aria-label="Lookup user role audit by User ID"
-                  className="h-8 w-full rounded-md border border-[#30363D] bg-[#20252B] pl-8 pr-3 text-xs text-[#E6E8EB] placeholder:text-[#737D88] focus:border-[#2F8F83] focus:outline-none"
+                  className="h-8 w-full rounded-md border border-[#243656] bg-[#12203A] pl-8 pr-3 text-xs text-[#F1F5FA] placeholder:text-[#7489A8] focus:border-[#F59E3F] focus:outline-none"
                 />
               </div>
               <Button
@@ -734,21 +734,21 @@ export default function PermissionsView() {
 
             {inspectedUserId !== null && !auditError && (
               <div className="space-y-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[#30363D] bg-[#20252B] px-3 py-2 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[#243656] bg-[#12203A] px-3 py-2 text-xs">
                   <div className="flex flex-wrap items-center gap-3">
-                    <span className="font-mono text-[#E6E8EB]">
+                    <span className="font-mono text-[#F1F5FA]">
                       Target User #{inspectedUserId}
                     </span>
                     {inferredTargetRole ? (
-                      <span className="text-[#9AA3AD]">
+                      <span className="text-[#9FB1CA]">
                         Latest audited role:{" "}
-                        <span className="font-mono text-[#4FB8A9]">
+                        <span className="font-mono text-[#F7B267]">
                           {sanitizeDisplayText(inferredTargetRole.role, 16)}
                         </span>{" "}
                         ({sanitizeDisplayText(inferredTargetRole.email, 48)})
                       </span>
                     ) : (
-                      <span className="text-[#737D88]">
+                      <span className="text-[#7489A8]">
                         No role transition audit records found
                       </span>
                     )}
@@ -761,9 +761,9 @@ export default function PermissionsView() {
                     description="No role changes have been recorded in auth_role_audit for this user ID."
                   />
                 ) : (
-                  <div className="overflow-x-auto rounded-md border border-[#30363D]">
+                  <div className="overflow-x-auto rounded-md border border-[#243656]">
                     <table className="w-full text-left text-xs">
-                      <thead className="border-b border-[#30363D] bg-[#20252B] text-[11px] uppercase tracking-wider text-[#737D88]">
+                      <thead className="border-b border-[#243656] bg-[#12203A] text-[11px] uppercase tracking-wider text-[#7489A8]">
                         <tr>
                           <th className="px-3 py-2 font-medium">Action</th>
                           <th className="px-3 py-2 font-medium">Transition</th>
@@ -772,23 +772,23 @@ export default function PermissionsView() {
                           <th className="px-3 py-2 font-medium">Timestamp</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-[#30363D]/70 bg-[#161A1F]">
+                      <tbody className="divide-y divide-[#243656]/70 bg-[#0C1628]">
                         {roleAuditRows.map((row) => (
                           <tr key={row.id}>
-                            <td className="px-3 py-2 font-mono text-[#E6E8EB]">
+                            <td className="px-3 py-2 font-mono text-[#F1F5FA]">
                               {sanitizeDisplayText(row.action, 32)}
                             </td>
-                            <td className="px-3 py-2 font-mono text-[#4FB8A9]">
+                            <td className="px-3 py-2 font-mono text-[#F7B267]">
                               {sanitizeDisplayText(row.previousRole ?? "NONE", 16)}{" "}
                               → {sanitizeDisplayText(row.newRole, 16)}
                             </td>
-                            <td className="px-3 py-2 font-mono text-[#9AA3AD]">
+                            <td className="px-3 py-2 font-mono text-[#9FB1CA]">
                               {sanitizeDisplayText(row.initiatedBy, 64)}
                             </td>
-                            <td className="px-3 py-2 text-[#9AA3AD]">
+                            <td className="px-3 py-2 text-[#9FB1CA]">
                               {sanitizeDisplayText(row.reason ?? "—", 120)}
                             </td>
-                            <td className="px-3 py-2 font-mono text-[#737D88]">
+                            <td className="px-3 py-2 font-mono text-[#7489A8]">
                               {formatEpochTimestamp(
                                 Date.parse(row.createdAt) || 0,
                               )}
@@ -814,14 +814,14 @@ export default function PermissionsView() {
       >
         <form
           onSubmit={(e) => void handleConfirmRoleChange(e)}
-          className="border border-[#30363D] bg-[#161A1F] p-5"
+          className="border border-[#243656] bg-[#0C1628] p-5"
         >
-          <h2 className="text-sm font-semibold text-[#E6E8EB]">
+          <h2 className="text-sm font-semibold text-[#F1F5FA]">
             Assign User Role (Audited)
           </h2>
-          <p className="mt-1 text-xs text-[#9AA3AD]">
+          <p className="mt-1 text-xs text-[#9FB1CA]">
             Enforced by{" "}
-            <span className="font-mono text-[#E6E8EB]">
+            <span className="font-mono text-[#F1F5FA]">
               AdminAuthController
             </span>
             . Immediately revokes existing JWTs for the target user.
@@ -830,7 +830,7 @@ export default function PermissionsView() {
             <div>
               <label
                 htmlFor="rbac-role-userid"
-                className="mb-1 block text-[11px] font-medium text-[#9AA3AD]"
+                className="mb-1 block text-[11px] font-medium text-[#9FB1CA]"
               >
                 Target User ID
               </label>
@@ -841,13 +841,13 @@ export default function PermissionsView() {
                 value={roleTargetUserId}
                 onChange={(e) => setRoleTargetUserId(e.target.value)}
                 placeholder="e.g. 2"
-                className="h-9 w-full rounded-md border border-[#30363D] bg-[#20252B] px-3 font-mono text-xs text-[#E6E8EB] focus:border-[#2F8F83] focus:outline-none"
+                className="h-9 w-full rounded-md border border-[#243656] bg-[#12203A] px-3 font-mono text-xs text-[#F1F5FA] focus:border-[#F59E3F] focus:outline-none"
               />
             </div>
             <div>
               <label
                 htmlFor="rbac-role-select"
-                className="mb-1 block text-[11px] font-medium text-[#9AA3AD]"
+                className="mb-1 block text-[11px] font-medium text-[#9FB1CA]"
               >
                 Target Role
               </label>
@@ -857,7 +857,7 @@ export default function PermissionsView() {
                 onChange={(e) =>
                   setRoleSelection(e.target.value as "USER" | "ADMIN")
                 }
-                className="h-9 w-full rounded-md border border-[#30363D] bg-[#20252B] px-3 text-xs text-[#E6E8EB] focus:border-[#2F8F83] focus:outline-none"
+                className="h-9 w-full rounded-md border border-[#243656] bg-[#12203A] px-3 text-xs text-[#F1F5FA] focus:border-[#F59E3F] focus:outline-none"
               >
                 <option value="USER">USER</option>
                 <option value="ADMIN">ADMIN</option>
@@ -876,7 +876,7 @@ export default function PermissionsView() {
             <div>
               <label
                 htmlFor="rbac-role-reason"
-                className="mb-1 block text-[11px] font-medium text-[#9AA3AD]"
+                className="mb-1 block text-[11px] font-medium text-[#9FB1CA]"
               >
                 Audit Reason (Required)
               </label>
@@ -886,15 +886,15 @@ export default function PermissionsView() {
                 value={roleReason}
                 onChange={(e) => setRoleReason(e.target.value)}
                 placeholder="Reason logged in auth_role_audit"
-                className="h-9 w-full rounded-md border border-[#30363D] bg-[#20252B] px-3 text-xs text-[#E6E8EB] focus:border-[#2F8F83] focus:outline-none"
+                className="h-9 w-full rounded-md border border-[#243656] bg-[#12203A] px-3 text-xs text-[#F1F5FA] focus:border-[#F59E3F] focus:outline-none"
               />
             </div>
-            <label className="flex items-start gap-2 text-[11px] text-[#9AA3AD]">
+            <label className="flex items-start gap-2 text-[11px] text-[#9FB1CA]">
               <input
                 type="checkbox"
                 checked={roleConfirmed}
                 onChange={(e) => setRoleConfirmed(e.target.checked)}
-                className="mt-0.5 accent-[#2F8F83]"
+                className="mt-0.5 accent-[#F59E3F]"
               />
               <span>
                 I confirm this role transition and understand it immediately
@@ -935,12 +935,12 @@ export default function PermissionsView() {
       >
         <form
           onSubmit={(e) => void handleConfirmRevocation(e)}
-          className="border border-[#30363D] bg-[#161A1F] p-5"
+          className="border border-[#243656] bg-[#0C1628] p-5"
         >
-          <h2 className="text-sm font-semibold text-[#E6E8EB]">
+          <h2 className="text-sm font-semibold text-[#F1F5FA]">
             Revoke All User Tokens
           </h2>
-          <p className="mt-1 text-xs text-[#9AA3AD]">
+          <p className="mt-1 text-xs text-[#9FB1CA]">
             Invalidates all active RS256 JWTs issued before now for the target
             user across Redis and PostgreSQL.
           </p>
@@ -948,7 +948,7 @@ export default function PermissionsView() {
             <div>
               <label
                 htmlFor="rbac-revoke-userid"
-                className="mb-1 block text-[11px] font-medium text-[#9AA3AD]"
+                className="mb-1 block text-[11px] font-medium text-[#9FB1CA]"
               >
                 Target User ID
               </label>
@@ -959,13 +959,13 @@ export default function PermissionsView() {
                 value={revokeTargetUserId}
                 onChange={(e) => setRevokeTargetUserId(e.target.value)}
                 placeholder="e.g. 2"
-                className="h-9 w-full rounded-md border border-[#30363D] bg-[#20252B] px-3 font-mono text-xs text-[#E6E8EB] focus:border-[#2F8F83] focus:outline-none"
+                className="h-9 w-full rounded-md border border-[#243656] bg-[#12203A] px-3 font-mono text-xs text-[#F1F5FA] focus:border-[#F59E3F] focus:outline-none"
               />
             </div>
             <div>
               <label
                 htmlFor="rbac-revoke-reason"
-                className="mb-1 block text-[11px] font-medium text-[#9AA3AD]"
+                className="mb-1 block text-[11px] font-medium text-[#9FB1CA]"
               >
                 Reason (Optional)
               </label>
@@ -975,10 +975,10 @@ export default function PermissionsView() {
                 value={revokeReason}
                 onChange={(e) => setRevokeReason(e.target.value)}
                 placeholder="e.g. Compromised credentials"
-                className="h-9 w-full rounded-md border border-[#30363D] bg-[#20252B] px-3 text-xs text-[#E6E8EB] focus:border-[#2F8F83] focus:outline-none"
+                className="h-9 w-full rounded-md border border-[#243656] bg-[#12203A] px-3 text-xs text-[#F1F5FA] focus:border-[#F59E3F] focus:outline-none"
               />
             </div>
-            <label className="flex items-start gap-2 text-[11px] text-[#9AA3AD]">
+            <label className="flex items-start gap-2 text-[11px] text-[#9FB1CA]">
               <input
                 type="checkbox"
                 checked={revokeConfirmed}

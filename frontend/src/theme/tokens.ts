@@ -1,65 +1,65 @@
 /**
  * OrynX Design System Tokens
  *
- * Graphite + Teal + Warm Amber infrastructure-oriented palette:
- * restrained neutral surfaces, crisp borders, high-contrast typography,
- * and semantically distinct operational statuses.
+ * Deep Navy + Warm Amber + Restrained Blue infrastructure palette:
+ * deep navy surfaces, crisp blue-slate borders, high-contrast off-white typography,
+ * warm amber primary actions/selection, and distinct semantic statuses.
  */
 
 export const orynxTokens = {
   color: {
-    // Canvas & Surfaces (Graphite)
-    canvas: "#111418",
-    surface: "#161A1F",
-    surfaceElevated: "#20252B",
-    surfaceOverlay: "#272D34",
-    surfaceHover: "#272D34",
-    surfaceActive: "#2D343C",
+    // Canvas & Surfaces (Deep Navy)
+    canvas: "#070E1B",
+    surface: "#0C1628",
+    surfaceElevated: "#12203A",
+    surfaceOverlay: "#182948",
+    surfaceHover: "#182948",
+    surfaceActive: "#1E3256",
 
     // Borders
-    borderSubtle: "#252A31",
-    borderDefault: "#30363D",
-    borderStrong: "#414850",
-    borderFocus: "rgba(58, 163, 148, 0.7)",
+    borderSubtle: "#1B2B48",
+    borderDefault: "#243656",
+    borderStrong: "#344D78",
+    borderFocus: "rgba(245, 158, 63, 0.7)",
 
     // Text Hierarchy
-    textPrimary: "#E6E8EB",
-    textSecondary: "#9AA3AD",
-    textMuted: "#737D88",
-    textDisabled: "#525B66",
+    textPrimary: "#F1F5FA",
+    textSecondary: "#9FB1CA",
+    textMuted: "#7489A8",
+    textDisabled: "#506382",
 
-    // Primary Brand Accent (Restrained Infrastructure Teal)
-    accent: "#2F8F83",
-    accentHover: "#3AA394",
-    accentText: "#4FB8A9",
-    accentMuted: "rgba(47, 143, 131, 0.14)",
-    accentBorder: "rgba(47, 143, 131, 0.42)",
+    // Primary Brand Accent (Warm Amber)
+    accent: "#F59E3F",
+    accentHover: "#FFA94D",
+    accentText: "#F7B267",
+    accentMuted: "rgba(245, 158, 63, 0.14)",
+    accentBorder: "rgba(245, 158, 63, 0.45)",
 
-    // Semantic Statuses
-    success: "#3D9970",
-    successText: "#5CC293",
-    successMuted: "rgba(61, 153, 112, 0.14)",
-    successBorder: "rgba(61, 153, 112, 0.35)",
+    // Semantic Statuses (kept distinct from brand amber)
+    success: "#2FA376",
+    successText: "#56CFA0",
+    successMuted: "rgba(47, 163, 118, 0.14)",
+    successBorder: "rgba(47, 163, 118, 0.38)",
 
-    info: "#5C85A6",
-    infoText: "#7BA6C9",
-    infoMuted: "rgba(92, 133, 166, 0.14)",
-    infoBorder: "rgba(92, 133, 166, 0.35)",
+    info: "#4C82D8",
+    infoText: "#7AA8F0",
+    infoMuted: "rgba(76, 130, 216, 0.14)",
+    infoBorder: "rgba(76, 130, 216, 0.38)",
 
-    warning: "#D6A35D",
-    warningText: "#E4B87A",
-    warningMuted: "rgba(214, 163, 93, 0.14)",
-    warningBorder: "rgba(214, 163, 93, 0.35)",
+    warning: "#E0A94B",
+    warningText: "#F0C674",
+    warningMuted: "rgba(224, 169, 75, 0.14)",
+    warningBorder: "rgba(224, 169, 75, 0.38)",
 
-    error: "#D96C6C",
-    errorText: "#E88B8B",
-    errorMuted: "rgba(217, 108, 108, 0.14)",
-    errorBorder: "rgba(217, 108, 108, 0.35)",
+    error: "#E06C75",
+    errorText: "#F28F97",
+    errorMuted: "rgba(224, 108, 117, 0.14)",
+    errorBorder: "rgba(224, 108, 117, 0.38)",
 
-    neutral: "#737D88",
-    neutralText: "#9AA3AD",
-    neutralMuted: "rgba(115, 125, 136, 0.14)",
-    neutralBorder: "#414850",
+    neutral: "#7489A8",
+    neutralText: "#9FB1CA",
+    neutralMuted: "rgba(116, 137, 168, 0.14)",
+    neutralBorder: "#344D78",
   },
 
   typography: {
@@ -93,8 +93,8 @@ export const orynxTokens = {
 
   shadow: {
     none: "none",
-    subtle: "0 1px 2px 0 rgba(0, 0, 0, 0.4)",
-    overlay: "0 16px 40px -8px rgba(0, 0, 0, 0.65), 0 0 0 1px #30363D",
+    subtle: "0 1px 2px 0 rgba(0, 0, 0, 0.45)",
+    overlay: "0 18px 44px -8px rgba(3, 7, 15, 0.72), 0 0 0 1px #243656",
   },
 
   motion: {

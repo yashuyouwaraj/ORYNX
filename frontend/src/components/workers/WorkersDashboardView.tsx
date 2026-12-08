@@ -360,7 +360,7 @@ export default function WorkersDashboardView() {
         ]}
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            <span className="font-mono text-[11px] text-[#9AA3AD]">
+            <span className="font-mono text-[11px] text-[#9FB1CA]">
               Updated: {formatFreshnessTime(lastUpdatedMs)}
               {partialFailures > 0 && (
                 <span className="ml-1.5 text-[#E4B87A]">
@@ -414,18 +414,18 @@ export default function WorkersDashboardView() {
 
       <div
         role="note"
-        className="flex items-start gap-2.5 rounded-lg border border-[#30363D] bg-[#161A1F] px-3.5 py-2.5 text-xs text-[#9AA3AD]"
+        className="flex items-start gap-2.5 rounded-lg border border-[#243656] bg-[#0C1628] px-3.5 py-2.5 text-xs text-[#9FB1CA]"
       >
         <Server
-          className="mt-0.5 h-4 w-4 shrink-0 text-[#4FB8A9]"
+          className="mt-0.5 h-4 w-4 shrink-0 text-[#F7B267]"
           aria-hidden="true"
         />
         <p className="leading-5">
-          <span className="font-medium text-[#E6E8EB]">
+          <span className="font-medium text-[#F1F5FA]">
             Backend capability scope:
           </span>{" "}
           OrynX does not expose a per-worker registry, worker heartbeat, or CPU/memory REST API. Worker pool concurrency and JVM/Redis metrics are exported to Prometheus/Grafana via{" "}
-          <Link href="/observability" className="text-[#4FB8A9] hover:underline">
+          <Link href="/observability" className="text-[#F7B267] hover:underline">
             Observability
           </Link>
           ; this view displays real platform service health, workflow workload distribution, and active executions.
@@ -500,7 +500,7 @@ export default function WorkersDashboardView() {
 
       {/* Platform Services & Workload Distribution */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-        <section className="rounded-lg border border-[#30363D] bg-[#161A1F] p-4">
+        <section className="rounded-lg border border-[#243656] bg-[#0C1628] p-4">
           <SectionHeader
             title="Platform Services & Telemetry"
             count={services.length}
@@ -519,17 +519,17 @@ export default function WorkersDashboardView() {
               />
             </div>
           ) : (
-            <div className="mt-3 divide-y divide-[#252A31] rounded-md border border-[#30363D] bg-[#111418]">
+            <div className="mt-3 divide-y divide-[#1B2B48] rounded-md border border-[#243656] bg-[#070E1B]">
               {services.map((svc) => (
                 <div
                   key={svc.id}
                   className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-xs"
                 >
                   <div className="min-w-0">
-                    <p className="font-mono font-medium text-[#E6E8EB]">
+                    <p className="font-mono font-medium text-[#F1F5FA]">
                       {svc.name}
                     </p>
-                    <p className="mt-0.5 text-[11px] text-[#9AA3AD]">
+                    <p className="mt-0.5 text-[11px] text-[#9FB1CA]">
                       {svc.role}
                     </p>
                   </div>
@@ -560,7 +560,7 @@ export default function WorkersDashboardView() {
           )}
         </section>
 
-        <section className="rounded-lg border border-[#30363D] bg-[#161A1F] p-4">
+        <section className="rounded-lg border border-[#243656] bg-[#0C1628] p-4">
           <SectionHeader
             title="Execution Workload Distribution"
             count={summary?.totalWorkflows ?? 0}
@@ -576,7 +576,7 @@ export default function WorkersDashboardView() {
             </div>
           ) : (
             <div className="mt-4 space-y-4">
-              <div className="flex h-3 w-full overflow-hidden rounded-full border border-[#30363D] bg-[#111418]">
+              <div className="flex h-3 w-full overflow-hidden rounded-full border border-[#243656] bg-[#070E1B]">
                 {distribution.map((seg) =>
                   seg.count > 0 ? (
                     <div
@@ -593,16 +593,16 @@ export default function WorkersDashboardView() {
                 {distribution.map((seg) => (
                   <div
                     key={seg.key}
-                    className="flex items-center justify-between rounded-md border border-[#30363D] bg-[#111418] px-2.5 py-2 text-xs"
+                    className="flex items-center justify-between rounded-md border border-[#243656] bg-[#070E1B] px-2.5 py-2 text-xs"
                   >
                     <div className="flex items-center gap-1.5">
                       <span
                         className={`h-2 w-2 rounded-full ${seg.dotClass}`}
                         aria-hidden="true"
                       />
-                      <span className="text-[#9AA3AD]">{seg.label}</span>
+                      <span className="text-[#9FB1CA]">{seg.label}</span>
                     </div>
-                    <span className="font-mono font-medium text-[#E6E8EB]">
+                    <span className="font-mono font-medium text-[#F1F5FA]">
                       {seg.count}
                     </span>
                   </div>
@@ -614,13 +614,13 @@ export default function WorkersDashboardView() {
       </div>
 
       {/* Active & Attention Execution Workload */}
-      <section className="space-y-3 rounded-lg border border-[#30363D] bg-[#161A1F] p-4">
+      <section className="space-y-3 rounded-lg border border-[#243656] bg-[#0C1628] p-4">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-sm font-semibold text-[#E6E8EB]">
+            <h2 className="text-sm font-semibold text-[#F1F5FA]">
               Workload Queue
             </h2>
-            <div className="inline-flex rounded-md border border-[#30363D] bg-[#111418] p-0.5 text-xs">
+            <div className="inline-flex rounded-md border border-[#243656] bg-[#070E1B] p-0.5 text-xs">
               {WORKLOAD_STATUS_TABS.map((tab) => (
                 <button
                   key={tab}
@@ -631,8 +631,8 @@ export default function WorkersDashboardView() {
                   }}
                   className={`rounded px-2.5 py-1 font-medium transition-colors ${
                     workloadTab === tab
-                      ? "bg-[#272D34] text-[#E6E8EB]"
-                      : "text-[#9AA3AD] hover:text-[#E6E8EB]"
+                      ? "bg-[#182948] text-[#F1F5FA]"
+                      : "text-[#9FB1CA] hover:text-[#F1F5FA]"
                   }`}
                 >
                   {tab}
@@ -644,7 +644,7 @@ export default function WorkersDashboardView() {
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative">
               <Search
-                className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#9AA3AD]"
+                className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#9FB1CA]"
                 aria-hidden="true"
               />
               <input
@@ -653,14 +653,14 @@ export default function WorkersDashboardView() {
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Filter workload..."
                 aria-label="Filter workload"
-                className="h-8 w-52 rounded-md border border-[#30363D] bg-[#111418] pl-8 pr-7 text-xs text-[#E6E8EB] placeholder:text-[#737D88] focus:border-[#2F8F83] focus:outline-none"
+                className="h-8 w-52 rounded-md border border-[#243656] bg-[#070E1B] pl-8 pr-7 text-xs text-[#F1F5FA] placeholder:text-[#7489A8] focus:border-[#F59E3F] focus:outline-none"
               />
               {searchQuery && (
                 <button
                   type="button"
                   onClick={() => setSearchQuery("")}
                   aria-label="Clear workload filter"
-                  className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[#9AA3AD] hover:text-[#E6E8EB]"
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[#9FB1CA] hover:text-[#F1F5FA]"
                 >
                   <X className="h-3 w-3" />
                 </button>
@@ -671,7 +671,7 @@ export default function WorkersDashboardView() {
               aria-label="Sort workload"
               value={sortKey}
               onChange={(e) => setSortKey(e.target.value as WorkloadSortKey)}
-              className="h-8 rounded-md border border-[#30363D] bg-[#111418] px-2.5 text-xs text-[#E6E8EB] focus:border-[#2F8F83] focus:outline-none"
+              className="h-8 rounded-md border border-[#243656] bg-[#070E1B] px-2.5 text-xs text-[#F1F5FA] focus:border-[#F59E3F] focus:outline-none"
             >
               <option value="id-desc">ID (Newest)</option>
               <option value="started-desc">Started (Recent)</option>
@@ -696,11 +696,11 @@ export default function WorkersDashboardView() {
             description={`There are currently no workflows in ${workloadTab} state matching your filter.`}
           />
         ) : (
-          <div className="overflow-hidden rounded-md border border-[#30363D] bg-[#111418]">
+          <div className="overflow-hidden rounded-md border border-[#243656] bg-[#070E1B]">
             <div className="overflow-x-auto">
               <table className="w-full border-collapse text-left text-xs">
                 <thead>
-                  <tr className="border-b border-[#30363D] bg-[#20252B] text-[11px] font-medium uppercase tracking-wider text-[#9AA3AD]">
+                  <tr className="border-b border-[#243656] bg-[#12203A] text-[11px] font-medium uppercase tracking-wider text-[#9FB1CA]">
                     <th className="px-4 py-2">Workflow</th>
                     <th className="px-3 py-2">Status</th>
                     <th className="px-3 py-2">Started</th>
@@ -708,20 +708,20 @@ export default function WorkersDashboardView() {
                     <th className="px-4 py-2 text-right">Inspect</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#252A31]">
+                <tbody className="divide-y divide-[#1B2B48]">
                   {visibleWorkload.map((wf) => (
                     <tr
                       key={wf.id}
-                      className="transition-colors hover:bg-[#161A1F]"
+                      className="transition-colors hover:bg-[#0C1628]"
                     >
                       <td className="max-w-[340px] px-4 py-2.5">
                         <div className="flex items-center gap-2">
-                          <span className="rounded border border-[#30363D] bg-[#161A1F] px-1.5 py-0.5 font-mono text-[11px] text-[#9AA3AD]">
+                          <span className="rounded border border-[#243656] bg-[#0C1628] px-1.5 py-0.5 font-mono text-[11px] text-[#9FB1CA]">
                             #{wf.id}
                           </span>
                           <Link
                             href={`/workflows/${wf.id}`}
-                            className="truncate font-medium text-[#E6E8EB] hover:text-[#4FB8A9]"
+                            className="truncate font-medium text-[#F1F5FA] hover:text-[#F7B267]"
                           >
                             {wf.name}
                           </Link>
@@ -730,16 +730,16 @@ export default function WorkersDashboardView() {
                       <td className="whitespace-nowrap px-3 py-2.5">
                         <StatusBadge status={wf.status} />
                       </td>
-                      <td className="whitespace-nowrap px-3 py-2.5 font-mono text-[11px] text-[#9AA3AD]">
+                      <td className="whitespace-nowrap px-3 py-2.5 font-mono text-[11px] text-[#9FB1CA]">
                         {formatEpochTimestamp(wf.startedAt)}
                       </td>
-                      <td className="whitespace-nowrap px-3 py-2.5 font-mono text-[11px] text-[#E6E8EB]">
+                      <td className="whitespace-nowrap px-3 py-2.5 font-mono text-[11px] text-[#F1F5FA]">
                         {formatDurationMs(wf.startedAt, wf.completedAt)}
                       </td>
                       <td className="whitespace-nowrap px-4 py-2.5 text-right">
                         <Link
                           href={`/workflows/${wf.id}`}
-                          className="inline-flex items-center gap-1 rounded border border-[#30363D] bg-[#161A1F] px-2.5 py-1 text-[11px] font-medium text-[#E6E8EB] hover:border-[#2F8F83] hover:text-[#4FB8A9]"
+                          className="inline-flex items-center gap-1 rounded border border-[#243656] bg-[#0C1628] px-2.5 py-1 text-[11px] font-medium text-[#F1F5FA] hover:border-[#F59E3F] hover:text-[#F7B267]"
                         >
                           Inspect
                           <ArrowRight className="h-3 w-3" aria-hidden="true" />
@@ -751,7 +751,7 @@ export default function WorkersDashboardView() {
               </table>
             </div>
 
-            <div className="flex items-center justify-between border-t border-[#30363D] bg-[#161A1F] px-4 py-2 text-[11px] text-[#9AA3AD]">
+            <div className="flex items-center justify-between border-t border-[#243656] bg-[#0C1628] px-4 py-2 text-[11px] text-[#9FB1CA]">
               <span>
                 Page {page + 1}
                 {totalPages > 0 ? ` of ${totalPages}` : ""} ({totalElements}{" "}
@@ -785,35 +785,35 @@ export default function WorkersDashboardView() {
 
       {/* Workflow Health Signals */}
       {healthSignals.length > 0 && (
-        <section className="space-y-3 rounded-lg border border-[#30363D] bg-[#161A1F] p-4">
+        <section className="space-y-3 rounded-lg border border-[#243656] bg-[#0C1628] p-4">
           <SectionHeader
             title="Workflow Health Signals"
             count={healthSignals.length}
             subtitle="Execution latency & health assessments from /api/v1/performance/health"
           />
-          <div className="overflow-x-auto rounded-md border border-[#30363D] bg-[#111418]">
+          <div className="overflow-x-auto rounded-md border border-[#243656] bg-[#070E1B]">
             <table className="w-full border-collapse text-left text-xs">
               <thead>
-                <tr className="border-b border-[#30363D] bg-[#20252B] text-[11px] font-medium uppercase tracking-wider text-[#9AA3AD]">
+                <tr className="border-b border-[#243656] bg-[#12203A] text-[11px] font-medium uppercase tracking-wider text-[#9FB1CA]">
                   <th className="px-4 py-2">Workflow</th>
                   <th className="px-3 py-2">Health</th>
                   <th className="px-3 py-2">Duration</th>
                   <th className="px-4 py-2">Reason</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#252A31]">
+              <tbody className="divide-y divide-[#1B2B48]">
                 {healthSignals.slice(0, 15).map((item, idx) => (
                   <tr key={`${item.workflowName}-${idx}`}>
-                    <td className="px-4 py-2 font-medium text-[#E6E8EB]">
+                    <td className="px-4 py-2 font-medium text-[#F1F5FA]">
                       {item.workflowName}
                     </td>
                     <td className="px-3 py-2">
                       <StatusBadge status={item.health} />
                     </td>
-                    <td className="px-3 py-2 font-mono text-[11px] text-[#9AA3AD]">
+                    <td className="px-3 py-2 font-mono text-[11px] text-[#9FB1CA]">
                       {item.durationMs}ms
                     </td>
-                    <td className="px-4 py-2 text-[11px] text-[#9AA3AD]">
+                    <td className="px-4 py-2 text-[11px] text-[#9FB1CA]">
                       {sanitizeHealthReason(item.reason)}
                     </td>
                   </tr>

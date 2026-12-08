@@ -92,7 +92,7 @@ export function resolveTaskVisualStyle(
     case "SKIPPED":
     case "CANCELLED":
       return {
-        borderClass: "border-[#30363D] opacity-85",
+        borderClass: "border-[#243656] opacity-85",
         minimapColor: "#636C76",
         accentHex: "#636C76",
       };
@@ -100,14 +100,14 @@ export function resolveTaskVisualStyle(
       return {
         borderClass: "border-amber-500/35",
         minimapColor: "#D6A35D",
-        accentHex: "#9AA3AD",
+        accentHex: "#9FB1CA",
       };
     case "PENDING":
     default:
       return {
-        borderClass: "border-[#30363D]",
+        borderClass: "border-[#243656]",
         minimapColor: "#4B535D",
-        accentHex: "#525B66",
+        accentHex: "#506382",
       };
   }
 }
@@ -132,7 +132,7 @@ export function resolveEdgeVisualStyle(
 
   if (inLineage) {
     return {
-      stroke: "#4FB8A9",
+      stroke: "#F7B267",
       strokeWidth: 2.25,
       animated: targetStatus === "RUNNING" || targetStatus === "RETRYING",
       dashed: targetStatus === "SKIPPED" || targetStatus === "CANCELLED",
@@ -180,7 +180,7 @@ export function resolveEdgeVisualStyle(
 
   if (sourceStatus === "COMPLETED" && targetStatus === "COMPLETED") {
     return {
-      stroke: hasHandoff ? "#4FB8A9" : "#3D9970",
+      stroke: hasHandoff ? "#F7B267" : "#3D9970",
       strokeWidth: hasHandoff ? 2 : 1.75,
       animated: false,
       dashed: false,
@@ -188,7 +188,7 @@ export function resolveEdgeVisualStyle(
   }
 
   return {
-    stroke: hasHandoff ? "#2F8F83" : "#414850",
+    stroke: hasHandoff ? "#F59E3F" : "#344D78",
     strokeWidth: hasHandoff ? 1.75 : 1.5,
     animated: false,
     dashed: false,
