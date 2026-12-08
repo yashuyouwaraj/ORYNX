@@ -74,6 +74,58 @@ export function decodeJwtProfile(token: string | null): {
   }
 }
 
+export function sanitizeRedirectPath(
+  nextPath: string | null | undefined,
+  fallback = "/",
+): string {
+  if (!nextPath) return fallback;
+  const trimmed = nextPath.trim();
+  if (
+    !trimmed.startsWith("/") ||
+    trimmed.startsWith("//") ||
+    trimmed.startsWith("/\\") ||
+    trimmed.includes("://") ||
+    /[\r\n\t]/.test(trimmed)
+  ) {
+    return fallback;
+  }
+  return trimmed;
+}
+
+export function isTokenExpired(
+  token: string | null,
+  nowSec = Math.floor(Date.now() / 1000),
+): boolean {
+  if (!token) return true;
+  try {
+    const parts = token.split(".");
+    if (parts.length < 2) return false;
+    const base64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    const padded = base64 + "=".repeat((4 - (base64.length % 4)) % 4);
+    const json =
+      typeof atob === "function"
+        ? atob(padded)
+        : Buffer.from(padded, "base64").toString("utf8");
+    const payload = JSON.parse(json) as { exp?: unknown };
+    if (typeof payload.exp === "number" && Number.isFinite(payload.exp)) {
+      return payload.exp <= nowSec;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+export function getActiveAuthToken(
+  token: string | null | undefined,
+  nowSec = Math.floor(Date.now() / 1000),
+): string | null {
+  if (!token || isTokenExpired(token, nowSec)) {
+    return null;
+  }
+  return token;
+}
+
 export function validateAuthCredentials(
   email: string,
   password: string,

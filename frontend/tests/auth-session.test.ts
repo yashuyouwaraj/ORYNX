@@ -49,6 +49,9 @@ registerHooks?.({
 
 import {
   decodeJwtProfile,
+  getActiveAuthToken,
+  isTokenExpired,
+  sanitizeRedirectPath,
   validateAuthCredentials,
 } from "../src/lib/auth/session.ts";
 
@@ -88,6 +91,27 @@ test("decodeJwtProfile extracts sub and role safely", () => {
     email: null,
     role: null,
   });
+});
+
+test("sanitizeRedirectPath prevents open redirects and isTokenExpired checks exp claim", () => {
+  assert.equal(sanitizeRedirectPath("/workflows"), "/workflows");
+  assert.equal(sanitizeRedirectPath("/designer?workflowId=4"), "/designer?workflowId=4");
+  assert.equal(sanitizeRedirectPath("https://evil.example"), "/");
+  assert.equal(sanitizeRedirectPath("//evil.example"), "/");
+  assert.equal(sanitizeRedirectPath(null), "/");
+
+  const expiredPayload = Buffer.from(JSON.stringify({ exp: 1000 })).toString("base64url");
+  const validPayload = Buffer.from(JSON.stringify({ exp: 9999999999 })).toString("base64url");
+  const expiredJwt = `h.${expiredPayload}.s`;
+  const validJwt = `h.${validPayload}.s`;
+  assert.equal(isTokenExpired(expiredJwt, 2000), true);
+  assert.equal(isTokenExpired(validJwt, 2000), false);
+  assert.equal(isTokenExpired(null, 2000), true);
+
+  assert.equal(getActiveAuthToken(null, 2000), null);
+  assert.equal(getActiveAuthToken(undefined, 2000), null);
+  assert.equal(getActiveAuthToken(expiredJwt, 2000), null);
+  assert.equal(getActiveAuthToken(validJwt, 2000), validJwt);
 });
 
 test("registerUser, loginUser, and logoutUser call backend auth endpoints with correlation headers", async () => {

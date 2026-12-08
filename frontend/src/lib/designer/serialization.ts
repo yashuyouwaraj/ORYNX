@@ -1,4 +1,5 @@
 import type {
+  WorkflowExecution,
   WorkflowVersionDefinition,
   WorkflowVersionDetail,
   WorkflowVersionTaskSpec,
@@ -12,6 +13,7 @@ import type {
   DesignerTaskType,
   HttpMethod,
   JoinPolicy,
+  TaskPriority,
 } from "./types";
 import { validateDesignerDraft, wouldCreateCycle } from "./validation.ts";
 import { sanitizeDisplayText } from "../../utils/workflowDetailHelpers.ts";
@@ -25,6 +27,13 @@ const ALLOWED_TASK_TYPES = new Set<DesignerTaskType>([
   "ECHO",
   "SIMULATED",
   "NOOP",
+]);
+
+const ALLOWED_PRIORITIES = new Set<TaskPriority>([
+  "LOW",
+  "NORMAL",
+  "HIGH",
+  "CRITICAL",
 ]);
 
 const ALLOWED_HTTP_METHODS = new Set<HttpMethod>([
@@ -131,6 +140,9 @@ export function definitionToDesignerDraft(
     const joinPolicy: JoinPolicy =
       task.joinPolicy === "ANY_SUCCESS" ? "ANY_SUCCESS" : "ALL_SUCCESS";
 
+    const rawPriority = String(task.priority ?? "NORMAL").toUpperCase() as TaskPriority;
+    const priority = ALLOWED_PRIORITIES.has(rawPriority) ? rawPriority : "NORMAL";
+
     return {
       id: nodeId,
       taskKey,
@@ -138,6 +150,7 @@ export function definitionToDesignerDraft(
       taskType,
       position: { x: 100 + depth * 280, y: 90 + row * 150 },
       joinPolicy,
+      ...(priority !== "NORMAL" ? { priority } : {}),
       timeoutMs: typeof task.timeoutMs === "number" ? task.timeoutMs : 30_000,
       maxRetries: typeof task.maxRetries === "number" ? task.maxRetries : 2,
       retryPolicy: task.retryPolicy ? { ...task.retryPolicy } : {},
@@ -321,6 +334,7 @@ export function exportWorkflowDraftToJson(draft: DesignerDraft): string {
       ...(config ? { config } : {}),
       ...(when ? { when } : {}),
       joinPolicy: node.joinPolicy,
+      ...(node.priority ? { priority: node.priority } : {}),
       timeoutMs: node.timeoutMs,
       maxRetries: node.maxRetries,
       ...(retryPolicy ? { retryPolicy } : {}),
@@ -430,6 +444,10 @@ export function parseAndValidateWorkflowImportJson(
           : undefined,
       joinPolicy:
         t.joinPolicy === "ANY_SUCCESS" ? "ANY_SUCCESS" : "ALL_SUCCESS",
+      ...(typeof t.priority === "string" &&
+      ALLOWED_PRIORITIES.has(t.priority.trim().toUpperCase() as TaskPriority)
+        ? { priority: t.priority.trim().toUpperCase() as TaskPriority }
+        : {}),
       timeoutMs: typeof t.timeoutMs === "number" ? t.timeoutMs : 30_000,
       maxRetries: typeof t.maxRetries === "number" ? t.maxRetries : 2,
       retryPolicy:
@@ -476,4 +494,22 @@ export function parseAndValidateWorkflowImportJson(
   }
 
   return { draft };
+}
+
+export interface ScopedWorkflowExecution {
+  workflowId: number;
+  execution: WorkflowExecution;
+}
+
+/**
+ * Ensures an execution summary is displayed only for the workflow that produced it.
+ */
+export function resolveScopedExecution(
+  scoped: ScopedWorkflowExecution | null,
+  activeWorkflowId: number | null,
+): WorkflowExecution | null {
+  if (!scoped || activeWorkflowId === null) {
+    return null;
+  }
+  return scoped.workflowId === activeWorkflowId ? scoped.execution : null;
 }

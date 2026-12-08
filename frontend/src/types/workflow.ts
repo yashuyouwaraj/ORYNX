@@ -37,6 +37,8 @@ export interface WorkflowExecution {
   outputJson?: string | null;
 }
 
+export type TaskPriority = "LOW" | "NORMAL" | "HIGH" | "CRITICAL";
+
 export interface WorkflowVersionTaskSpec {
   taskKey: string;
   name: string;
@@ -51,6 +53,7 @@ export interface WorkflowVersionTaskSpec {
   config?: Record<string, unknown> | null;
   when?: Record<string, unknown> | null;
   joinPolicy?: "ALL_SUCCESS" | "ANY_SUCCESS" | null;
+  priority?: TaskPriority | null;
   timeoutMs?: number | null;
   executionOrder?: number | null;
   maxRetries?: number | null;

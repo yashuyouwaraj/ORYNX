@@ -8,6 +8,10 @@ export type DesignerTaskType =
 
 export type JoinPolicy = "ALL_SUCCESS" | "ANY_SUCCESS";
 
+export type TaskPriority = "LOW" | "NORMAL" | "HIGH" | "CRITICAL";
+
+export type WorkflowTriggerMode = "MANUAL" | "SCHEDULE" | "WEBHOOK";
+
 export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
 export interface RetryPolicySpec {
@@ -42,6 +46,7 @@ export interface DesignerNode {
   taskType: DesignerTaskType;
   position: { x: number; y: number };
   joinPolicy: JoinPolicy;
+  priority?: TaskPriority;
   timeoutMs: number;
   maxRetries: number;
   retryPolicy: RetryPolicySpec;
@@ -91,6 +96,7 @@ export interface CreateWorkflowTaskPayload {
   config?: Record<string, unknown>;
   when?: Record<string, unknown>;
   joinPolicy: JoinPolicy;
+  priority?: TaskPriority;
   timeoutMs: number;
   maxRetries: number;
   retryPolicy?: RetryPolicySpec;

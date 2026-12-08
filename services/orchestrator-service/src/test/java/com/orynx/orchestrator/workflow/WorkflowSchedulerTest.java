@@ -8,9 +8,13 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.Collections;
 import java.util.List;
+import java.util.TimeZone;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.*;
@@ -132,5 +136,39 @@ class WorkflowSchedulerTest {
         verify(workflowRepository).claimScheduledWorkflow(501L);
         verify(workflowService).startWorkflow(501L);
         verify(workflowRepository).releaseScheduledWorkflow(501L);
+    }
+
+    @Test
+    @DisplayName("Should evaluate due workflows in UTC regardless of JVM default timezone and forward userId")
+    void shouldEvaluateInUtcAndForwardUserId() {
+        TimeZone previousTz = TimeZone.getDefault();
+        TimeZone.setDefault(TimeZone.getTimeZone("Asia/Kolkata"));
+        try {
+            Workflow wf = Workflow.builder()
+                    .id(601L)
+                    .userId(42L)
+                    .name("Timezone-Safe-Job")
+                    .status(WorkflowStatus.CREATED)
+                    .scheduled(true)
+                    .build();
+
+            org.mockito.ArgumentCaptor<LocalDateTime> nowCaptor = org.mockito.ArgumentCaptor.forClass(LocalDateTime.class);
+            when(workflowRepository.findDueScheduledWorkflows(nowCaptor.capture()))
+                    .thenReturn(List.of(wf));
+            when(workflowRepository.claimScheduledWorkflow(601L)).thenReturn(1);
+
+            LocalDateTime beforeUtc = LocalDateTime.now(ZoneOffset.UTC).minusSeconds(5);
+            workflowScheduler.executeScheduledWorkflows();
+            LocalDateTime afterUtc = LocalDateTime.now(ZoneOffset.UTC).plusSeconds(5);
+
+            LocalDateTime queried = nowCaptor.getValue();
+            assertThat(queried).isBetween(beforeUtc, afterUtc);
+            assertThat(ChronoUnit.MINUTES.between(queried, LocalDateTime.now(ZoneOffset.UTC))).isZero();
+
+            verify(workflowService).startWorkflow(601L, 42L);
+            verify(workflowService, never()).startWorkflow(601L);
+        } finally {
+            TimeZone.setDefault(previousTz);
+        }
     }
 }

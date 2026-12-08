@@ -7,9 +7,17 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Activity, RefreshCw } from "lucide-react";
 
+import PublicLandingView from "@/components/landing/PublicLandingView";
 import AppShell from "@/components/shell/AppShell";
 import WorkflowGraph from "@/components/WorkflowGraph";
 import WorkflowTimeline from "@/components/WorkflowTimeline";
+import {
+  AUTH_CHANGED_EVENT,
+  clearStoredAuthToken,
+  getStoredAuthToken,
+  isTokenExpired,
+} from "@/lib/auth/session";
+import { extractHttpStatus } from "@/utils/organizationHelpers";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { SectionHeader } from "@/components/ui/SectionHeader";
 import { StatStrip, StatTile } from "@/components/ui/StatTile";
@@ -48,11 +56,7 @@ import { createWorkflowSelectionGuard } from "@/utils/workflowSelectionGuard";
 type InspectorTab = "timeline" | "health" | "performance" | "activity";
 
 const getStoredToken = (): string | undefined =>
-  typeof window !== "undefined"
-    ? (localStorage.getItem("orynx_token") ??
-      localStorage.getItem("token") ??
-      undefined)
-    : undefined;
+  getStoredAuthToken() ?? undefined;
 
 export default function Home() {
   const [workflows, setWorkflows] = useState<Workflow[]>([]);
@@ -74,7 +78,11 @@ export default function Home() {
   const authToken = useSyncExternalStore(
     (onStoreChange) => {
       window.addEventListener("storage", onStoreChange);
-      return () => window.removeEventListener("storage", onStoreChange);
+      window.addEventListener(AUTH_CHANGED_EVENT, onStoreChange);
+      return () => {
+        window.removeEventListener("storage", onStoreChange);
+        window.removeEventListener(AUTH_CHANGED_EVENT, onStoreChange);
+      };
     },
     () => getStoredToken(),
     () => undefined,
@@ -96,6 +104,11 @@ export default function Home() {
 
   const loadData = useCallback(async () => {
     const token = getStoredToken();
+    if (!token) {
+      setLoading(false);
+      setLoadError(null);
+      return;
+    }
     setLoading(true);
     setLoadError(null);
 
@@ -151,6 +164,11 @@ export default function Home() {
         }
       }
     } catch (error) {
+      if (extractHttpStatus(error) === 401) {
+        clearStoredAuthToken();
+        setLoadError(null);
+        return;
+      }
       setLoadError(
         error instanceof Error
           ? error.message
@@ -162,15 +180,20 @@ export default function Home() {
   }, [setWorkspaceWorkflows]);
 
   useEffect(() => {
-    const token = getStoredToken();
+    if (!authToken || isTokenExpired(authToken)) {
+      if (authToken) {
+        clearStoredAuthToken();
+      }
+      setWsStatus("unauthenticated");
+      const idleTimer = window.setTimeout(() => {
+        setLoading(false);
+      }, 0);
+      return () => window.clearTimeout(idleTimer);
+    }
+
     const timer = window.setTimeout(() => {
       void loadData();
     }, 0);
-
-    if (!token) {
-      setWsStatus("unauthenticated");
-      return () => window.clearTimeout(timer);
-    }
 
     setWsStatus("connecting");
     const disconnect = connectWebSocket(
@@ -189,12 +212,12 @@ export default function Home() {
 
         try {
           if (event.status === "COMPLETED" || event.status === "FAILED") {
-            void getAnalytics(token).then(setAnalytics).catch(() => {});
-            void getPerformance(token).then(setPerformance).catch(() => {});
-            void getPerformanceSummary(token)
+            void getAnalytics(authToken).then(setAnalytics).catch(() => {});
+            void getPerformance(authToken).then(setPerformance).catch(() => {});
+            void getPerformanceSummary(authToken)
               .then(setPerformanceSummary)
               .catch(() => {});
-            void getWorkflowHealth(token)
+            void getWorkflowHealth(authToken)
               .then(setWorkflowHealth)
               .catch(() => {});
 
@@ -208,8 +231,8 @@ export default function Home() {
                 : null;
             if (fetchToken) {
               void Promise.all([
-                getTimeline(event.workflowId, token),
-                getWorkflowTasks(event.workflowId, token).catch(() => []),
+                getTimeline(event.workflowId, authToken),
+                getWorkflowTasks(event.workflowId, authToken).catch(() => []),
               ])
                 .then(([timelineData, tasksData]) => {
                   if (
@@ -231,7 +254,7 @@ export default function Home() {
         updateTaskStatus(taskEvent.taskId, taskEvent.status);
       },
       {
-        token,
+        token: authToken,
         onReconnect: () => {
           setWsStatus("reconnecting");
           void loadData();
@@ -244,7 +267,7 @@ export default function Home() {
       setWsStatus("idle");
       disconnect();
     };
-  }, [loadData, updateTaskStatus, setWsStatus, setWorkspaceWorkflows]);
+  }, [authToken, loadData, updateTaskStatus, setWsStatus, setWorkspaceWorkflows]);
 
   const handleSelectWorkflow = useCallback(async (workflowId: number) => {
     const fetchToken = selectionGuardRef.current.selectWorkflow(workflowId);
@@ -272,6 +295,10 @@ export default function Home() {
     taskStatuses,
   );
   const { nodes, connections } = resolvedGraph;
+
+  if (!authToken || isTokenExpired(authToken)) {
+    return <PublicLandingView />;
+  }
 
   return (
     <AppShell onSelectWorkflow={(id) => void handleSelectWorkflow(id)}>

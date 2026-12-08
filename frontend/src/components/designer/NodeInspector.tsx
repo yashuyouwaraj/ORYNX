@@ -23,6 +23,7 @@ import type {
   DesignerTaskType,
   HttpMethod,
   JoinPolicy,
+  TaskPriority,
   ValidationReport,
 } from "@/lib/designer/types";
 import { StatusBadge } from "@/components/ui/StatusBadge";
@@ -351,6 +352,30 @@ export default function NodeInspector({
                   <option value="ANY_SUCCESS">ANY_SUCCESS</option>
                 </select>
               </div>
+            </div>
+
+            <div>
+              <label
+                htmlFor="inspector-task-priority"
+                className="mb-1 block text-[11px] font-medium text-zinc-400"
+              >
+                Dispatch Priority
+              </label>
+              <select
+                id="inspector-task-priority"
+                value={selectedNode.priority ?? "NORMAL"}
+                onChange={(e) =>
+                  onUpdateNode(selectedNode.id, {
+                    priority: e.target.value as TaskPriority,
+                  })
+                }
+                className={inputClass}
+              >
+                <option value="LOW">LOW</option>
+                <option value="NORMAL">NORMAL (Default)</option>
+                <option value="HIGH">HIGH</option>
+                <option value="CRITICAL">CRITICAL</option>
+              </select>
             </div>
 
             {capabilities.length > 0 && (

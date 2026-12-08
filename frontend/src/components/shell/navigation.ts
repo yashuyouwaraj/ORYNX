@@ -1,9 +1,17 @@
+export type NavSectionId = "core" | "build" | "observe" | "admin";
+
 export interface NavItem {
   id: string;
   label: string;
   href: string;
   shortcut?: string;
   description: string;
+}
+
+export interface NavSection {
+  id: NavSectionId;
+  label: string;
+  items: NavItem[];
 }
 
 export const PRIMARY_NAV_ITEMS: NavItem[] = [
@@ -118,6 +126,45 @@ export const PRIMARY_NAV_ITEMS: NavItem[] = [
     href: "/permissions",
     shortcut: "G P",
     description: "RBAC roles, endpoint enforcement boundaries, and access audit",
+  },
+];
+
+const NAV_BY_ID = new Map(PRIMARY_NAV_ITEMS.map((item) => [item.id, item]));
+
+function pickNavItems(ids: string[]): NavItem[] {
+  return ids
+    .map((id) => NAV_BY_ID.get(id))
+    .filter((item): item is NavItem => Boolean(item));
+}
+
+export const NAV_SECTIONS: NavSection[] = [
+  {
+    id: "core",
+    label: "Core",
+    items: pickNavItems(["workspace", "workflows", "schedules", "approvals"]),
+  },
+  {
+    id: "build",
+    label: "Build",
+    items: pickNavItems([
+      "designer",
+      "templates",
+      "webhooks",
+      "integrations",
+      "capabilities",
+      "agents",
+      "memory",
+    ]),
+  },
+  {
+    id: "observe",
+    label: "Observe",
+    items: pickNavItems(["observability", "analytics", "workers"]),
+  },
+  {
+    id: "admin",
+    label: "Admin",
+    items: pickNavItems(["organization", "permissions"]),
   },
 ];
 

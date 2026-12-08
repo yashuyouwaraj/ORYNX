@@ -22,12 +22,15 @@ import {
   type OnNodesChange,
 } from "@xyflow/react";
 import {
+  CalendarClock,
   CheckCircle2,
   Download,
+  ExternalLink,
   History,
   Maximize2,
   PanelLeft,
   PanelRight,
+  Play,
   Plus,
   Redo2,
   RefreshCw,
@@ -36,6 +39,7 @@ import {
   SlidersHorizontal,
   Undo2,
   Upload,
+  Webhook,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
@@ -55,20 +59,28 @@ import TaskNode, { type TaskFlowNode } from "@/components/designer/TaskNode";
 import AppShell from "@/components/shell/AppShell";
 import { ErrorState } from "@/components/ui/StateViews";
 import { StatusBadge } from "@/components/ui/StatusBadge";
+import { getActiveAuthToken, getStoredAuthToken } from "@/lib/auth/session";
 import {
   exportWorkflowDraftToJson,
   parseAndValidateWorkflowImportJson,
+  resolveScopedExecution,
+  type ScopedWorkflowExecution,
 } from "@/lib/designer/serialization";
 import { useDesignerStore } from "@/lib/designer/store";
-import type { DesignerTaskType } from "@/lib/designer/types";
+import type {
+  DesignerTaskType,
+  WorkflowTriggerMode,
+} from "@/lib/designer/types";
 import { validateDesignerDraft } from "@/lib/designer/validation";
 import {
   createWorkflow,
   getAgentsPage,
   getCapabilitiesPage,
   getWorkflowById,
+  getWorkflowExecutionsPage,
   getWorkflowVersion,
   getWorkflowVersions,
+  startWorkflowExecution,
   updateWorkflow,
 } from "@/services/api";
 import type { Agent } from "@/types/agent";
@@ -136,13 +148,13 @@ function WorkflowDesignerInner() {
   const [agentsError, setAgentsError] = useState<string | null>(null);
   const [loadingWorkflow, setLoadingWorkflow] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [triggerMode, setTriggerMode] = useState<WorkflowTriggerMode>("MANUAL");
+  const [runningWorkflow, setRunningWorkflow] = useState(false);
+  const [scopedExecution, setScopedExecution] =
+    useState<ScopedWorkflowExecution | null>(null);
+  const latestExecution = resolveScopedExecution(scopedExecution, workflowId);
 
-  const readToken = () =>
-    typeof window !== "undefined"
-      ? (localStorage.getItem("orynx_token") ??
-        localStorage.getItem("token") ??
-        undefined)
-      : undefined;
+  const readToken = () => getActiveAuthToken(getStoredAuthToken()) ?? undefined;
 
   const loadExistingWorkflow = useCallback(
     async (targetId: number, targetVersion?: number) => {
@@ -232,6 +244,27 @@ function WorkflowDesignerInner() {
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (workflowId === null) {
+      return;
+    }
+    const token = readToken();
+    if (!token) return;
+    let active = true;
+    getWorkflowExecutionsPage(workflowId, token, 0, 1)
+      .then((res) => {
+        if (!active) return;
+        const first = res.content[0] ?? null;
+        setScopedExecution(first ? { workflowId, execution: first } : null);
+      })
+      .catch(() => {
+        // Non-fatal: execution history badge degrades silently
+      });
+    return () => {
+      active = false;
+    };
+  }, [workflowId]);
 
   const validation = useMemo(
     () =>
@@ -464,6 +497,39 @@ function WorkflowDesignerInner() {
     }
   };
 
+  const handleRunWorkflow = async () => {
+    if (workflowId === null) {
+      setFeedbackError("Save or create the workflow before running it.");
+      return;
+    }
+    const token = readToken();
+    if (!token) {
+      setFeedbackError(
+        "Authentication required: sign in before starting an execution.",
+      );
+      return;
+    }
+    setRunningWorkflow(true);
+    setFeedbackError(null);
+    setSavedNotice(null);
+    try {
+      const targetVersion = loadedVersion ?? savedVersion ?? undefined;
+      const exec = await startWorkflowExecution(workflowId, targetVersion, token);
+      setScopedExecution({ workflowId, execution: exec });
+      setSavedNotice(
+        `Started execution #${exec.id} for workflow #${workflowId} (${exec.status}).`,
+      );
+    } catch (err) {
+      setFeedbackError(
+        err instanceof Error
+          ? err.message
+          : "Failed to start workflow execution.",
+      );
+    } finally {
+      setRunningWorkflow(false);
+    }
+  };
+
   const handleExportJson = () => {
     const json = exportWorkflowDraftToJson(draft);
     const blob = new Blob([json], { type: "application/json" });
@@ -693,6 +759,21 @@ function WorkflowDesignerInner() {
                 : "Create Workflow"}
           </Button>
 
+          <Button
+            variant="outlined"
+            size="small"
+            disabled={workflowId === null || saving || runningWorkflow || loadingWorkflow}
+            onClick={() => void handleRunWorkflow()}
+            startIcon={<Play className="h-3.5 w-3.5 text-[#22C55E]" />}
+            title={
+              workflowId === null
+                ? "Create or load a workflow first to run it"
+                : "Start an execution of this workflow"
+            }
+          >
+            {runningWorkflow ? "Starting..." : "Run"}
+          </Button>
+
           <Tooltip title="Toggle inspector">
             <IconButton
               aria-label="Toggle inspector"
@@ -702,6 +783,92 @@ function WorkflowDesignerInner() {
               <PanelRight className="h-4 w-4" />
             </IconButton>
           </Tooltip>
+        </div>
+      </div>
+
+      {/* Trigger & Execution Flow Strip */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#252A31] bg-[#13171C] px-3 py-1.5 text-[11px]">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="font-mono uppercase tracking-wider text-zinc-500">
+            Trigger
+          </span>
+          {(
+            [
+              { id: "MANUAL", label: "Manual", icon: Play },
+              { id: "SCHEDULE", label: "Cron Schedule", icon: CalendarClock },
+              { id: "WEBHOOK", label: "Inbound Webhook", icon: Webhook },
+            ] as const
+          ).map((opt) => {
+            const Icon = opt.icon;
+            const selected = triggerMode === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setTriggerMode(opt.id)}
+                className={`inline-flex cursor-pointer items-center gap-1 rounded px-2 py-0.5 font-medium transition-colors ${
+                  selected
+                    ? "border border-[#2F8F83]/50 bg-[#2F8F83]/15 text-[#79D2C7]"
+                    : "border border-[#30363D] bg-[#161A1F] text-zinc-400 hover:text-zinc-200"
+                }`}
+              >
+                <Icon className="h-3 w-3" aria-hidden="true" />
+                <span>{opt.label}</span>
+              </button>
+            );
+          })}
+
+          {triggerMode === "SCHEDULE" && (
+            <Link
+              href="/schedules"
+              className="ml-1 inline-flex items-center gap-1 text-[#5CC2B6] hover:underline"
+            >
+              Configure in Schedules
+              <ExternalLink className="h-3 w-3" aria-hidden="true" />
+            </Link>
+          )}
+          {triggerMode === "WEBHOOK" && (
+            <Link
+              href="/webhooks"
+              className="ml-1 inline-flex items-center gap-1 text-[#5CC2B6] hover:underline"
+            >
+              Configure in Webhooks
+              <ExternalLink className="h-3 w-3" aria-hidden="true" />
+            </Link>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {workflowId !== null && latestExecution ? (
+            <>
+              <span className="text-zinc-500">Latest Run:</span>
+              <StatusBadge
+                status={latestExecution.status}
+                label={`#${latestExecution.id} · ${latestExecution.status}`}
+              />
+              {latestExecution.status === "PAUSED" && (
+                <Link
+                  href="/approvals"
+                  className="text-amber-300 hover:underline"
+                >
+                  Open Approvals
+                </Link>
+              )}
+              <Link
+                href={`/workflows/${workflowId}`}
+                className="inline-flex items-center gap-1 text-[#5CC2B6] hover:underline"
+              >
+                Execution History
+                <ExternalLink className="h-3 w-3" aria-hidden="true" />
+              </Link>
+            </>
+          ) : (
+            <span className="text-zinc-500">
+              {workflowId !== null
+                ? "No executions yet — click Run to start"
+                : "Save workflow to enable Run, Schedules, or Webhooks"}
+            </span>
+          )}
         </div>
       </div>
 

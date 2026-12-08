@@ -79,19 +79,28 @@ test("INTEGRATION_CAPABILITIES catalog has unique IDs, valid metadata, and zero 
   }
 });
 
-test("catalog accurately distinguishes operational HTTP/Secrets, unsupported inbound webhooks, and internal infra", () => {
+test("catalog accurately distinguishes operational HTTP/Secrets, inbound webhooks, honest planned connectors, and internal infra", () => {
   const http = INTEGRATION_CAPABILITIES.find((i) => i.id === "outbound-http-rest");
   const webhookOut = INTEGRATION_CAPABILITIES.find((i) => i.id === "outbound-webhooks");
   const webhookIn = INTEGRATION_CAPABILITIES.find((i) => i.id === "inbound-webhooks");
   const secrets = INTEGRATION_CAPABILITIES.find((i) => i.id === "tenant-secrets-vault");
   const github = INTEGRATION_CAPABILITIES.find((i) => i.id === "github-connector");
+  const gmail = INTEGRATION_CAPABILITIES.find((i) => i.id === "gmail-connector");
+  const excel = INTEGRATION_CAPABILITIES.find((i) => i.id === "excel-connector");
+  const sheets = INTEGRATION_CAPABILITIES.find((i) => i.id === "google-sheets-connector");
 
   assert.equal(http?.availability, "Available");
   assert.equal(http?.taskType, "HTTP_CALL");
   assert.equal(webhookOut?.availability, "Supported via HTTP");
-  assert.equal(webhookIn?.availability, "Not implemented");
+  assert.equal(webhookIn?.availability, "Available");
   assert.equal(secrets?.availability, "Configurable");
   assert.equal(github?.availability, "Planned");
+  assert.equal(gmail?.availability, "Planned");
+  assert.equal(gmail?.exampleConfig, undefined);
+  assert.equal(excel?.availability, "Planned");
+  assert.equal(excel?.exampleConfig, undefined);
+  assert.equal(sheets?.availability, "Planned");
+  assert.equal(sheets?.exampleConfig, undefined);
 
   assert.ok(INTERNAL_INFRASTRUCTURE_NOTES.length >= 4);
   for (const infra of INTERNAL_INFRASTRUCTURE_NOTES) {
@@ -106,8 +115,8 @@ test("filterIntegrations and summarizeIntegrationCatalog filter and count determ
     summary.operational + summary.planned + summary.notImplemented,
     summary.total,
   );
-  assert.equal(summary.operational, 3);
-  assert.equal(summary.notImplemented, 1);
+  assert.equal(summary.operational, 4);
+  assert.equal(summary.notImplemented, 0);
 
   const webhooks = filterIntegrations(
     INTEGRATION_CAPABILITIES,
@@ -123,8 +132,9 @@ test("filterIntegrations and summarizeIntegrationCatalog filter and count determ
     "ALL",
     "Available",
   );
-  assert.equal(availableOnly.length, 1);
-  assert.equal(availableOnly[0]?.id, "outbound-http-rest");
+  assert.equal(availableOnly.length, 2);
+  assert.ok(availableOnly.some((i) => i.id === "outbound-http-rest"));
+  assert.ok(availableOnly.some((i) => i.id === "inbound-webhooks"));
 
   const searchSsrf = filterIntegrations(
     INTEGRATION_CAPABILITIES,

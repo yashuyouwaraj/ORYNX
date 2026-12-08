@@ -28,6 +28,7 @@ import { StatusBadge } from "@/components/ui/StatusBadge";
 import {
   AUTH_CHANGED_EVENT,
   decodeJwtProfile,
+  getActiveAuthToken,
   getStoredAuthToken,
 } from "@/lib/auth/session";
 import {
@@ -114,7 +115,7 @@ export default function CapabilitiesView() {
 
   const loadCapabilities = useCallback(async () => {
     const requestId = ++requestIdRef.current;
-    const activeToken = token ?? getStoredAuthToken();
+    const activeToken = getActiveAuthToken(token ?? getStoredAuthToken());
 
     if (!activeToken) {
       setIsUnauthenticated(true);

@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 
 import AppShell from "@/components/shell/AppShell";
+import { getActiveAuthToken, getStoredAuthToken } from "@/lib/auth/session";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { StatStrip, StatTile } from "@/components/ui/StatTile";
 import { ErrorState, LoadingSkeleton } from "@/components/ui/StateViews";
@@ -42,12 +43,7 @@ import type {
 import { parseWorkflowIdParam } from "@/utils/workflowDetailHelpers";
 
 function readAuthToken(): string | undefined {
-  if (typeof window === "undefined") return undefined;
-  return (
-    localStorage.getItem("orynx_token") ??
-    localStorage.getItem("token") ??
-    undefined
-  );
+  return getActiveAuthToken(getStoredAuthToken()) ?? undefined;
 }
 
 function formatEpochInZone(
@@ -135,8 +131,12 @@ export default function ScheduleDetailView({
 
   const loadData = useCallback(async () => {
     if (scheduleId === null) return;
-    const gen = ++genRef.current;
     const token = readAuthToken();
+    if (!token) {
+      setLoading(false);
+      return;
+    }
+    const gen = ++genRef.current;
     setLoading(true);
     setError(null);
 
@@ -182,8 +182,14 @@ export default function ScheduleDetailView({
 
   useEffect(() => {
     if (scheduleId === null) return;
-    const gen = ++genRef.current;
     const token = readAuthToken();
+    if (!token) {
+      const idleTimer = window.setTimeout(() => {
+        setLoading(false);
+      }, 0);
+      return () => window.clearTimeout(idleTimer);
+    }
+    const gen = ++genRef.current;
 
     Promise.allSettled([
       getScheduleById(scheduleId, token),

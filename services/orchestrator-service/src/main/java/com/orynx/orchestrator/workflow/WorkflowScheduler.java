@@ -6,6 +6,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 
 @Component
@@ -21,7 +22,8 @@ public class WorkflowScheduler {
     @Scheduled(fixedDelay = 10000)
     public void executeScheduledWorkflows() {
 
-        LocalDateTime now = LocalDateTime.now();
+        // Evaluate due one-shot scheduledAt timestamps deterministically in UTC.
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
 
         List<Workflow> dueWorkflows =
                 workflowRepository.findDueScheduledWorkflows(now);
@@ -73,7 +75,11 @@ public class WorkflowScheduler {
                         .build());
             }
 
-            workflowService.startWorkflow(workflow.getId());
+            if (workflow.getUserId() != null) {
+                workflowService.startWorkflow(workflow.getId(), workflow.getUserId());
+            } else {
+                workflowService.startWorkflow(workflow.getId());
+            }
 
         } catch (com.orynx.orchestrator.coordination.admission.WorkflowAdmissionException wae) {
             log.warn(

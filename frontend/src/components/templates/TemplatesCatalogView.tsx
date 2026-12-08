@@ -33,6 +33,7 @@ import {
   extractHttpStatus,
   sanitizeDisplayText,
 } from "@/utils/organizationHelpers";
+import { convertLocalDateTimeToUtcIso } from "@/utils/schedulingHelpers";
 import {
   buildDraftFromTemplate,
   filterAndSortTemplates,
@@ -162,10 +163,13 @@ export default function TemplatesCatalogView() {
       return;
     }
 
-    const normalizedSchedule =
-      trimmedSchedule && trimmedSchedule.length === 16
-        ? `${trimmedSchedule}:00`
-        : trimmedSchedule || undefined;
+    const normalizedSchedule = trimmedSchedule
+      ? (convertLocalDateTimeToUtcIso(trimmedSchedule) ?? undefined)
+      : undefined;
+    if (trimmedSchedule && !normalizedSchedule) {
+      setFormError("Invalid scheduled date/time.");
+      return;
+    }
     const payload = serializeDraftToWorkflowPayload(
       built.draft,
       normalizedSchedule,
@@ -573,7 +577,7 @@ export default function TemplatesCatalogView() {
                     htmlFor="tpl-scheduled-at"
                     className="mb-1 block text-[11px] font-medium text-[#9AA3AD]"
                   >
-                    Schedule At (LocalDateTime, optional)
+                    Schedule At (your local time, stored in UTC — optional)
                   </label>
                   <input
                     id="tpl-scheduled-at"

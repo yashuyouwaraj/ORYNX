@@ -53,6 +53,7 @@ import type {
   Workflow,
   WorkflowSchedule,
 } from "@/types/workflow";
+import { AUTH_CHANGED_EVENT, getStoredAuthToken } from "@/lib/auth/session";
 import { getBrowserTimeZone } from "@/utils/schedulingHelpers";
 
 const PAGE_SIZE = 20;
@@ -78,12 +79,7 @@ const CRON_PRESETS = [
 type ScheduleFilterState = "ALL" | "ACTIVE" | "PAUSED" | "DISABLED";
 
 function readAuthToken(): string | undefined {
-  if (typeof window === "undefined") return undefined;
-  return (
-    localStorage.getItem("orynx_token") ??
-    localStorage.getItem("token") ??
-    undefined
-  );
+  return getStoredAuthToken() ?? undefined;
 }
 
 function formatEpochInZone(epochMs: number | null | undefined, tz: string): string {
@@ -171,7 +167,11 @@ export default function SchedulesView() {
   const hasAuthToken = useSyncExternalStore(
     (onStoreChange) => {
       window.addEventListener("storage", onStoreChange);
-      return () => window.removeEventListener("storage", onStoreChange);
+      window.addEventListener(AUTH_CHANGED_EVENT, onStoreChange);
+      return () => {
+        window.removeEventListener("storage", onStoreChange);
+        window.removeEventListener(AUTH_CHANGED_EVENT, onStoreChange);
+      };
     },
     () => Boolean(readAuthToken()),
     () => false,
@@ -248,7 +248,7 @@ export default function SchedulesView() {
           setLoading(false);
         }
       });
-  }, [page]);
+  }, [page, hasAuthToken]);
 
   const metrics = useMemo(() => {
     let active = 0;
@@ -710,17 +710,31 @@ export default function SchedulesView() {
           <div className="space-y-3 text-sm">
             <label className="block">
               <span className="mb-1 block text-xs text-slate-300">Workflow</span>
-              <select
-                value={workflowIdInput}
-                onChange={(e) => setWorkflowIdInput(e.target.value)}
-                className="w-full rounded-lg border border-white/15 bg-black/40 px-3 py-2 text-slate-100"
-              >
-                {workflows.map((wf) => (
-                  <option key={wf.id} value={wf.id}>
-                    #{wf.id} — {wf.name}
-                  </option>
-                ))}
-              </select>
+              {workflows.length === 0 ? (
+                <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+                  No workflows found for this account yet.{" "}
+                  <Link href="/designer" className="underline">
+                    Create a workflow in Designer
+                  </Link>{" "}
+                  or{" "}
+                  <Link href="/templates" className="underline">
+                    start from a template
+                  </Link>{" "}
+                  first.
+                </div>
+              ) : (
+                <select
+                  value={workflowIdInput}
+                  onChange={(e) => setWorkflowIdInput(e.target.value)}
+                  className="w-full rounded-lg border border-white/15 bg-black/40 px-3 py-2 text-slate-100"
+                >
+                  {workflows.map((wf) => (
+                    <option key={wf.id} value={wf.id}>
+                      #{wf.id} — {wf.name}
+                    </option>
+                  ))}
+                </select>
+              )}
             </label>
 
             <label className="block">
@@ -897,7 +911,7 @@ export default function SchedulesView() {
               type="submit"
               variant="contained"
               size="small"
-              disabled={creating}
+              disabled={creating || workflows.length === 0}
             >
               {creating ? "Creating..." : "Create Schedule"}
             </Button>
