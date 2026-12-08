@@ -344,4 +344,181 @@ class DagExecutionCoordinatorTest {
         assertThat(fail1.isSuccess()).isFalse();
         assertThat(ok2.isSuccess()).isTrue();
     }
+
+    @Test
+    void readyQueueOrdersByPriorityThenDeterministicOrderWithoutViolatingDependencies() {
+        List<String> observedOrder = Collections.synchronizedList(new ArrayList<>());
+        TaskHandler recordingHandler = new TaskHandler() {
+            @Override
+            public String getTaskType() {
+                return "NOOP";
+            }
+
+            @Override
+            public TaskHandlerResult execute(TaskHandlerContext ctx) {
+                observedOrder.add(ctx.getTaskKey());
+                return TaskHandlerResult.ok(Map.of("key", ctx.getTaskKey()));
+            }
+        };
+
+        TaskHandlerRegistry customRegistry = new TaskHandlerRegistry(List.of(recordingHandler));
+        DagExecutionProperties props = new DagExecutionProperties();
+        props.setMaxPerWorkflowConcurrency(1);
+        DagExecutionCoordinator serialCoord = new DagExecutionCoordinator(
+                executor, props, customRegistry, null, producer,
+                cancellationRegistry, pauseRegistry, coordinationService, tracker, new ObjectMapper()
+        );
+
+        try {
+            // Root LOW task must still run before its CRITICAL dependent.
+            // Independent ready siblings (with omitted/null priority defaulting to NORMAL)
+            // execute in priority order: CRITICAL -> HIGH -> NORMAL -> LOW,
+            // breaking equal-priority ties by executionOrder ascending, then taskKey ascending.
+            List<TaskExecutionRequest> tasks = List.of(
+                    TaskExecutionRequest.builder().taskKey("root-low").name("RootLow").taskType("NOOP")
+                            .priority("LOW").executionOrder(1).dependsOn(List.of()).build(),
+                    TaskExecutionRequest.builder().taskKey("sib-low").name("SibLow").taskType("NOOP")
+                            .priority("LOW").executionOrder(2).dependsOn(List.of()).build(),
+                    TaskExecutionRequest.builder().taskKey("sib-default").name("SibDefault").taskType("NOOP")
+                            .executionOrder(3).dependsOn(List.of()).build(),
+                    TaskExecutionRequest.builder().taskKey("sib-normal-b").name("SibNormalB").taskType("NOOP")
+                            .priority("NORMAL").executionOrder(5).dependsOn(List.of()).build(),
+                    TaskExecutionRequest.builder().taskKey("sib-normal-a").name("SibNormalA").taskType("NOOP")
+                            .priority("NORMAL").executionOrder(5).dependsOn(List.of()).build(),
+                    TaskExecutionRequest.builder().taskKey("sib-high").name("SibHigh").taskType("NOOP")
+                            .priority("HIGH").executionOrder(6).dependsOn(List.of()).build(),
+                    TaskExecutionRequest.builder().taskKey("sib-crit").name("SibCrit").taskType("NOOP")
+                            .priority("CRITICAL").executionOrder(7).dependsOn(List.of()).build(),
+                    TaskExecutionRequest.builder().taskKey("dep-crit").name("DepCrit").taskType("NOOP")
+                            .priority("CRITICAL").executionOrder(8).dependsOn(List.of("root-low")).build()
+            );
+
+            WorkflowExecutionRequestEvent event = WorkflowExecutionRequestEvent.builder()
+                    .workflowId(105L).workflowName("Priority-DAG").generation(1L).tasks(tasks).build();
+
+            serialCoord.executeDag(event, 1L, "worker-1");
+
+            // All initial roots are in readyQueue before the first task runs:
+            // 1. sib-crit (CRITICAL)
+            // 2. sib-high (HIGH)
+            // 3. sib-default (NORMAL, order=3)
+            // 4. sib-normal-a (NORMAL, order=5, key="sib-normal-a")
+            // 5. sib-normal-b (NORMAL, order=5, key="sib-normal-b")
+            // 6. root-low (LOW, order=1) -> unlocks dep-crit (CRITICAL) which jumps ahead of sib-low!
+            // 7. dep-crit (CRITICAL)
+            // 8. sib-low (LOW, order=2)
+            assertThat(observedOrder).containsExactly(
+                    "sib-crit",
+                    "sib-high",
+                    "sib-default",
+                    "sib-normal-a",
+                    "sib-normal-b",
+                    "root-low",
+                    "dep-crit",
+                    "sib-low"
+            );
+        } finally {
+            serialCoord.shutdownTimeoutScheduler();
+        }
+    }
+
+    @Test
+    void priorityOrderingPreservesBoundedConcurrencyGreaterThanOne() {
+        AtomicInteger concurrent = new AtomicInteger(0);
+        AtomicInteger maxObserved = new AtomicInteger(0);
+        CountDownLatch initialPairStarted = new CountDownLatch(2);
+        CountDownLatch releaseInitCrit = new CountDownLatch(1);
+        CountDownLatch waitHighStarted = new CountDownLatch(1);
+        CountDownLatch releaseInitHigh = new CountDownLatch(1);
+        CountDownLatch waitNormalStarted = new CountDownLatch(1);
+        List<String> startOrder = Collections.synchronizedList(new ArrayList<>());
+
+        TaskHandler barrierHandler = new TaskHandler() {
+            @Override
+            public String getTaskType() {
+                return "NOOP";
+            }
+
+            @Override
+            public TaskHandlerResult execute(TaskHandlerContext ctx) throws Exception {
+                int now = concurrent.incrementAndGet();
+                maxObserved.accumulateAndGet(now, Math::max);
+                startOrder.add(ctx.getTaskKey());
+                try {
+                    switch (ctx.getTaskKey()) {
+                        case "init-crit" -> {
+                            initialPairStarted.countDown();
+                            releaseInitCrit.await(5, TimeUnit.SECONDS);
+                        }
+                        case "init-high" -> {
+                            initialPairStarted.countDown();
+                            releaseInitHigh.await(5, TimeUnit.SECONDS);
+                        }
+                        case "wait-high" -> {
+                            waitHighStarted.countDown();
+                            releaseInitHigh.await(5, TimeUnit.SECONDS);
+                        }
+                        case "wait-normal" -> waitNormalStarted.countDown();
+                        default -> {}
+                    }
+                    return TaskHandlerResult.ok(Map.of("key", ctx.getTaskKey()));
+                } finally {
+                    concurrent.decrementAndGet();
+                }
+            }
+        };
+
+        TaskHandlerRegistry customRegistry = new TaskHandlerRegistry(List.of(barrierHandler));
+        DagExecutionProperties props = new DagExecutionProperties();
+        props.setMaxPerWorkflowConcurrency(2);
+        DagExecutionCoordinator boundedCoord = new DagExecutionCoordinator(
+                executor, props, customRegistry, null, producer,
+                cancellationRegistry, pauseRegistry, coordinationService, tracker, new ObjectMapper()
+        );
+
+        try {
+            List<TaskExecutionRequest> tasks = List.of(
+                    TaskExecutionRequest.builder().taskKey("wait-low").name("WaitLow").taskType("NOOP")
+                            .priority("LOW").executionOrder(1).dependsOn(List.of()).build(),
+                    TaskExecutionRequest.builder().taskKey("wait-normal").name("WaitNormal").taskType("NOOP")
+                            .priority("NORMAL").executionOrder(2).dependsOn(List.of()).build(),
+                    TaskExecutionRequest.builder().taskKey("wait-high").name("WaitHigh").taskType("NOOP")
+                            .priority("HIGH").executionOrder(3).dependsOn(List.of()).build(),
+                    TaskExecutionRequest.builder().taskKey("init-high").name("InitHigh").taskType("NOOP")
+                            .priority("HIGH").executionOrder(1).dependsOn(List.of()).build(),
+                    TaskExecutionRequest.builder().taskKey("init-crit").name("InitCrit").taskType("NOOP")
+                            .priority("CRITICAL").executionOrder(5).dependsOn(List.of()).build()
+            );
+
+            WorkflowExecutionRequestEvent event = WorkflowExecutionRequestEvent.builder()
+                    .workflowId(106L).workflowName("Bounded-Priority-DAG").generation(1L).tasks(tasks).build();
+
+            Thread runner = new Thread(() -> boundedCoord.executeDag(event, 1L, "worker-1"));
+            runner.start();
+
+            assertThat(initialPairStarted.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(startOrder).containsExactlyInAnyOrder("init-crit", "init-high");
+
+            // Free 1 slot -> wait-high must take it while init-high still holds the 2nd slot
+            releaseInitCrit.countDown();
+            assertThat(waitHighStarted.await(5, TimeUnit.SECONDS)).isTrue();
+
+            // Free remaining slots -> wait-normal must start before wait-low
+            releaseInitHigh.countDown();
+            assertThat(waitNormalStarted.await(5, TimeUnit.SECONDS)).isTrue();
+
+            runner.join(5_000);
+            assertThat(runner.isAlive()).isFalse();
+
+            assertThat(maxObserved.get()).isEqualTo(2);
+            assertThat(startOrder.subList(2, 5)).containsExactly("wait-high", "wait-normal", "wait-low");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError(e);
+        } finally {
+            releaseInitCrit.countDown();
+            releaseInitHigh.countDown();
+            boundedCoord.shutdownTimeoutScheduler();
+        }
+    }
 }

@@ -587,6 +587,7 @@ public class WorkflowService {
                         .name(spec.name())
                         .taskType(spec.taskType())
                         .agentKey(spec.agentKey())
+                        .priority(spec.priority())
                         .executionOrder(spec.executionOrder())
                         .dependsOnJson(toJsonSafe(spec.dependsOn()))
                         .configJson(spec.config().isEmpty() ? null : toJsonSafe(spec.config()))
@@ -633,8 +634,17 @@ public class WorkflowService {
                 .maxRetries(task.getMaxRetries())
                 .retryPolicy(task.getRetryPolicyJson() != null && !task.getRetryPolicyJson().isBlank()
                         ? fromConfigJson(task.getRetryPolicyJson()) : null)
+                .priority(normalizeTaskPriority(task.getPriority()))
                 .agentKey(task.getAgentKey())
                 .build();
+    }
+
+    private static String normalizeTaskPriority(String rawPriority) {
+        if (rawPriority == null || rawPriority.isBlank()) {
+            return DagValidator.DEFAULT_PRIORITY;
+        }
+        String normalized = rawPriority.trim().toUpperCase(java.util.Locale.ROOT);
+        return DagValidator.ALLOWED_PRIORITIES.contains(normalized) ? normalized : DagValidator.DEFAULT_PRIORITY;
     }
 
     private String toJsonSafe(Object value) {
@@ -1405,6 +1415,7 @@ public class WorkflowService {
                         .executionOrder(spec.executionOrder())
                         .maxRetries(spec.maxRetries())
                         .retryPolicy(spec.retryPolicy())
+                        .priority(spec.priority())
                         .agentKey(spec.agentKey())
                         .build())
                 .toList();
@@ -1807,6 +1818,7 @@ public class WorkflowService {
                         .name(req.getName())
                         .taskType(req.getTaskType() != null ? req.getTaskType() : "NOOP")
                         .agentKey(req.getAgentKey())
+                        .priority(normalizeTaskPriority(req.getPriority()))
                         .executionOrder(req.getExecutionOrder())
                         .dependsOnJson(req.getDependsOn() != null ? toJsonSafe(req.getDependsOn()) : null)
                         .configJson(req.getConfig() != null && !req.getConfig().isEmpty() ? toJsonSafe(req.getConfig()) : null)
@@ -1842,7 +1854,16 @@ public class WorkflowService {
             return null;
         }
         try {
-            return dagObjectMapper.readValue(json, com.orynx.orchestrator.workflow.version.WorkflowVersionDefinition.class);
+            com.orynx.orchestrator.workflow.version.WorkflowVersionDefinition def =
+                    dagObjectMapper.readValue(json, com.orynx.orchestrator.workflow.version.WorkflowVersionDefinition.class);
+            if (def != null && def.getTasks() != null) {
+                for (TaskExecutionRequest task : def.getTasks()) {
+                    if (task != null) {
+                        task.setPriority(normalizeTaskPriority(task.getPriority()));
+                    }
+                }
+            }
+            return def;
         } catch (Exception e) {
             log.warn("Failed to parse workflow version definitionJson: {}", e.getMessage());
             return null;
@@ -2060,6 +2081,7 @@ public class WorkflowService {
                         .name(et.getName())
                         .taskType(et.getTaskType())
                         .agentKey(et.getAgentKey())
+                        .priority(normalizeTaskPriority(et.getPriority()))
                         .status(et.getStatus())
                         .executionOrder(et.getExecutionOrder())
                         .dependsOnJson(et.getDependsOnJson())
@@ -2414,6 +2436,7 @@ public class WorkflowService {
                     .name(req.getName())
                     .taskType(req.getTaskType() != null ? req.getTaskType() : "NOOP")
                     .agentKey(req.getAgentKey())
+                    .priority(normalizeTaskPriority(req.getPriority()))
                     .status(TaskStatus.PENDING)
                     .executionOrder(req.getExecutionOrder() != null ? req.getExecutionOrder() : i + 1)
                     .dependsOnJson(toExecutionTaskJson(req.getDependsOn()))
