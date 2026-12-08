@@ -26,7 +26,7 @@ public class NoopTaskHandler implements TaskHandler {
             Thread.sleep(delayMs);
         }
         if (context.isCancelled()) {
-            return TaskHandlerResult.failed("Task cancelled");
+            return TaskHandlerResult.nonRetryableFailed("Task cancelled");
         }
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("status", "OK");
