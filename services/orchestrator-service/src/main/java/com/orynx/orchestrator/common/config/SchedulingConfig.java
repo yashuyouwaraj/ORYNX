@@ -13,7 +13,8 @@ public class SchedulingConfig {
     @Primary
     public TaskScheduler taskScheduler() {
         ThreadPoolTaskScheduler scheduler = new ThreadPoolTaskScheduler();
-        scheduler.setPoolSize(2);
+        // Size >= active @Scheduled tasks (durable poller, one-shot scheduler, outbox relay/cleanup, HITL timeout, leases).
+        scheduler.setPoolSize(8);
         scheduler.setThreadNamePrefix("workflow-scheduler-");
         scheduler.setWaitForTasksToCompleteOnShutdown(true);
         scheduler.initialize();

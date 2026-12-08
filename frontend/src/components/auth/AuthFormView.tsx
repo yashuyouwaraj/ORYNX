@@ -6,6 +6,7 @@ import { ShieldCheck, Terminal } from "lucide-react";
 import { useState, type FormEvent } from "react";
 
 import {
+  sanitizeRedirectPath,
   setStoredAuthToken,
   validateAuthCredentials,
 } from "@/lib/auth/session";
@@ -51,7 +52,11 @@ export default function AuthFormView({ mode }: AuthFormViewProps) {
       }
       const token = await loginUser({ email: normalizedEmail, password });
       setStoredAuthToken(token);
-      router.push("/");
+      const rawNext =
+        typeof window !== "undefined"
+          ? new URLSearchParams(window.location.search).get("next")
+          : null;
+      router.push(sanitizeRedirectPath(rawNext, "/"));
     } catch (err) {
       const msg =
         err instanceof Error ? err.message : "Authentication request failed.";
@@ -172,15 +177,20 @@ export default function AuthFormView({ mode }: AuthFormViewProps) {
         </form>
 
         <div className="mt-6 flex items-center justify-between border-t border-[#30363D] pt-4 text-xs text-[#9AA3AD]">
-          <span>
-            {isRegister ? "Already have an account?" : "Need an account?"}
-          </span>
-          <Link
-            href={isRegister ? "/login" : "/register"}
-            className="font-medium text-[#5CC2B6] hover:underline"
-          >
-            {isRegister ? "Sign in" : "Register"}
+          <Link href="/" className="text-zinc-400 hover:text-zinc-200 hover:underline">
+            &larr; Back to home
           </Link>
+          <div className="flex items-center gap-2">
+            <span>
+              {isRegister ? "Already have an account?" : "Need an account?"}
+            </span>
+            <Link
+              href={isRegister ? "/login" : "/register"}
+              className="font-medium text-[#5CC2B6] hover:underline"
+            >
+              {isRegister ? "Sign in" : "Register"}
+            </Link>
+          </div>
         </div>
       </div>
     </div>

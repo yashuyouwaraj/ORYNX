@@ -182,3 +182,44 @@ test("beginDragHistory enables undo/redo of node position changes", () => {
   useDesignerStore.getState().redo();
   assert.deepEqual(useDesignerStore.getState().draft.nodes[0].position, { x: 420, y: 260 });
 });
+
+test("task priority is preserved in toCreateWorkflowPayload, definitionToDesignerDraft, and export/import JSON", async () => {
+  const {
+    definitionToDesignerDraft,
+    exportWorkflowDraftToJson,
+    parseAndValidateWorkflowImportJson,
+    resolveScopedExecution,
+  } = await import("../src/lib/designer/serialization.ts");
+  useDesignerStore.getState().resetDraft();
+  useDesignerStore.getState().setDraftMeta({ name: "Priority Flow", goal: "Verify priority" });
+  const id1 = useDesignerStore.getState().addNode("ECHO");
+  const id2 = useDesignerStore.getState().addNode("NOOP");
+  useDesignerStore.getState().updateNode(id1, { priority: "HIGH" });
+  useDesignerStore.getState().updateNode(id2, { priority: "CRITICAL" });
+
+  const payload = useDesignerStore.getState().toCreateWorkflowPayload();
+  assert.equal(payload.tasks[0]?.priority, "HIGH");
+  assert.equal(payload.tasks[1]?.priority, "CRITICAL");
+
+  const rehydrated = definitionToDesignerDraft({
+    name: payload.name,
+    goal: payload.goal,
+    tasks: payload.tasks,
+  });
+  assert.equal(rehydrated.nodes[0]?.priority, "HIGH");
+  assert.equal(rehydrated.nodes[1]?.priority, "CRITICAL");
+
+  const exportedJson = exportWorkflowDraftToJson(rehydrated);
+  const imported = parseAndValidateWorkflowImportJson(exportedJson);
+  assert.equal(imported.error, undefined);
+  assert.equal(imported.draft?.nodes[0]?.priority, "HIGH");
+  assert.equal(imported.draft?.nodes[1]?.priority, "CRITICAL");
+
+  const scoped = {
+    workflowId: 10,
+    execution: { id: 55, status: "COMPLETED", startedAt: 1000 },
+  };
+  assert.equal(resolveScopedExecution(scoped, 10)?.id, 55);
+  assert.equal(resolveScopedExecution(scoped, 11), null);
+  assert.equal(resolveScopedExecution(scoped, null), null);
+});

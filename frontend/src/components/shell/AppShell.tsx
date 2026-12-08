@@ -35,8 +35,9 @@ import {
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import CommandPalette from "@/components/command/CommandPalette";
+import ApprovalPromptBanner from "@/components/hitl/ApprovalPromptBanner";
 import {
-  PRIMARY_NAV_ITEMS,
+  NAV_SECTIONS,
   resolveRouteContext,
 } from "@/components/shell/navigation";
 import { StatusBadge } from "@/components/ui/StatusBadge";
@@ -44,7 +45,9 @@ import {
   AUTH_CHANGED_EVENT,
   clearStoredAuthToken,
   decodeJwtProfile,
+  getActiveAuthToken,
   getStoredAuthToken,
+  isTokenExpired,
 } from "@/lib/auth/session";
 import { logoutUser } from "@/services/api";
 import { useUiStore } from "@/store/ui-store";
@@ -81,6 +84,7 @@ export default function AppShell({
   const wsStatus = useUiStore((s) => s.wsStatus);
 
   const [signingOut, setSigningOut] = useState(false);
+  const [pendingApprovalsCount, setPendingApprovalsCount] = useState(0);
 
   const authToken = useSyncExternalStore(
     (onStoreChange) => {
@@ -94,7 +98,9 @@ export default function AppShell({
     () => getStoredAuthToken(),
     () => null,
   );
-  const hasToken = Boolean(authToken);
+  const activeAuthToken = getActiveAuthToken(authToken);
+  const hasToken = Boolean(activeAuthToken);
+  const tokenExpired = Boolean(authToken) && isTokenExpired(authToken);
   const authProfile = decodeJwtProfile(authToken);
 
   const handleSignOut = async () => {
@@ -368,46 +374,64 @@ export default function AppShell({
         </div>
 
         {/* Navigation Links */}
-        <nav aria-label="Primary navigation" className="space-y-0.5 p-2">
-          {!collapsed || isMobile ? (
-            <p className="px-2 pb-1 pt-1 text-[10px] font-semibold uppercase tracking-[0.06em] text-zinc-500">
-              Platform
-            </p>
-          ) : null}
+        <nav aria-label="Primary navigation" className="space-y-2 p-2">
+          {NAV_SECTIONS.map((section, sectionIdx) => (
+            <div key={section.id} className="space-y-0.5">
+              {!collapsed || isMobile ? (
+                <p className="px-2 pb-0.5 pt-1 text-[10px] font-semibold uppercase tracking-[0.06em] text-zinc-500">
+                  {section.label}
+                </p>
+              ) : sectionIdx > 0 ? (
+                <div className="mx-2 my-1 border-t border-[#252A31]" />
+              ) : null}
 
-          {PRIMARY_NAV_ITEMS.map((item) => {
-            const active =
-              item.href === "/"
-                ? pathname === "/"
-                : pathname.startsWith(item.href);
-            const linkEl = (
-              <Link
-                key={item.id}
-                href={item.href}
-                onClick={() => isMobile && setMobileNavOpen(false)}
-                aria-current={active ? "page" : undefined}
-                className={`group flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-[13px] font-medium transition-colors ${collapsed && !isMobile ? "justify-center px-0" : ""
-                  } ${active
-                    ? "bg-[#272D34] text-[#E6E8EB]"
-                    : "text-[#9AA3AD] hover:bg-[#20252B] hover:text-[#E6E8EB]"
-                  }`}
-              >
-                {renderNavIcon(item.id, active)}
-                {(!collapsed || isMobile) && (
-                  <span className="truncate">{item.label}</span>
-                )}
-              </Link>
-            );
+              {section.items.map((item) => {
+                const active =
+                  item.href === "/"
+                    ? pathname === "/"
+                    : pathname.startsWith(item.href);
+                const showPendingBadge =
+                  item.id === "approvals" && pendingApprovalsCount > 0;
+                const linkEl = (
+                  <Link
+                    key={item.id}
+                    href={item.href}
+                    onClick={() => isMobile && setMobileNavOpen(false)}
+                    aria-current={active ? "page" : undefined}
+                    className={`group flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-[13px] font-medium transition-colors ${collapsed && !isMobile ? "justify-center px-0" : ""
+                      } ${active
+                        ? "bg-[#272D34] text-[#E6E8EB]"
+                        : "text-[#9AA3AD] hover:bg-[#20252B] hover:text-[#E6E8EB]"
+                      }`}
+                  >
+                    {renderNavIcon(item.id, active)}
+                    {(!collapsed || isMobile) && (
+                      <>
+                        <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                        {showPendingBadge && (
+                          <span
+                            aria-label={`${pendingApprovalsCount} pending approvals`}
+                            className="rounded-full border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.2 font-mono text-[10px] font-semibold tabular-nums text-amber-300"
+                          >
+                            {pendingApprovalsCount}
+                          </span>
+                        )}
+                      </>
+                    )}
+                  </Link>
+                );
 
-            if (collapsed && !isMobile) {
-              return (
-                <Tooltip key={item.id} title={item.label} placement="right">
-                  {linkEl}
-                </Tooltip>
-              );
-            }
-            return linkEl;
-          })}
+                if (collapsed && !isMobile) {
+                  return (
+                    <Tooltip key={item.id} title={item.label} placement="right">
+                      {linkEl}
+                    </Tooltip>
+                  );
+                }
+                return linkEl;
+              })}
+            </div>
+          ))}
         </nav>
       </div>
 
@@ -590,12 +614,49 @@ export default function AppShell({
           id="orynx-main-content"
           className="mx-auto w-full max-w-[1440px] flex-1 px-4 py-5 sm:px-6"
         >
-          {children}
+          {!hasToken && pathname !== "/" ? (
+            <div className="mx-auto my-12 max-w-md rounded-xl border border-[#30363D] bg-[#161A1F] p-6 text-center shadow-xl">
+              <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-lg border border-[#2F8F83]/40 bg-[#2F8F83]/15 text-[#5CC2B6]">
+                <Lock className="h-5 w-5" aria-hidden="true" />
+              </div>
+              <h1 className="text-base font-semibold text-[#E6E8EB]">
+                {tokenExpired ? "Session expired" : "Sign in required"}
+              </h1>
+              <p className="mt-1.5 text-xs leading-5 text-[#9AA3AD]">
+                {tokenExpired
+                  ? "Your JWT session has expired. Sign in again to continue working in OrynX."
+                  : "This workspace route requires an authenticated OrynX session."}
+              </p>
+              <div className="mt-5 flex items-center justify-center gap-2.5">
+                <Link
+                  href={`/login?next=${encodeURIComponent(pathname)}`}
+                  className="rounded-md bg-[#2F8F83] px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-[#287B70]"
+                >
+                  Sign in
+                </Link>
+                <Link
+                  href={`/register?next=${encodeURIComponent(pathname)}`}
+                  className="rounded-md border border-[#30363D] bg-[#111418] px-4 py-2 text-xs font-medium text-[#E6E8EB] transition-colors hover:bg-[#20252B]"
+                >
+                  Register
+                </Link>
+              </div>
+            </div>
+          ) : (
+            children
+          )}
         </main>
       </div>
 
       {/* Command Palette */}
       <CommandPalette onSelectWorkflow={onSelectWorkflow} />
+
+      {/* Non-blocking pending approval prompt */}
+      <ApprovalPromptBanner
+        authToken={activeAuthToken}
+        pathname={pathname}
+        onPendingCountChange={setPendingApprovalsCount}
+      />
 
       {/* Keyboard Shortcuts Reference Dialog */}
       <Dialog

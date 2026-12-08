@@ -185,21 +185,90 @@ export const INTEGRATION_CAPABILITIES: IntegrationCapability[] = [
     name: "Inbound Webhook Triggers",
     category: "Webhooks",
     description:
-      "Receive external HTTP webhook events to automatically create or trigger OrynX workflow executions.",
-    capabilityType: "Event Trigger (Backend Not Implemented)",
-    availability: "Not implemented",
-    configMethod: "Not available — requires backend webhook ingress endpoint",
-    authRequirement: "Requires authenticated API calls instead.",
+      "Receive external HTTP webhook events signed with HMAC-SHA256 to automatically start OrynX workflow executions.",
+    capabilityType: "Inbound Event Trigger",
+    availability: "Available",
+    configMethod: "Webhooks page (/webhooks) -> /api/v1/webhooks",
+    authRequirement:
+      "Authenticated JWT to manage triggers; HMAC-SHA256 signature header on external ingress calls.",
     supportedFeatures: [
-      "Workflows can currently be created via POST /api/v1/workflows",
-      "Workflows can be started via PATCH /api/v1/workflows/{id}/start or one-shot scheduledAt",
+      "Register and manage workflow-bound triggers via /api/v1/webhooks",
+      "HMAC-SHA256 payload signature verification on POST /api/v1/webhooks/ingest/{publicKey}",
+      "Durable delivery audit history with replay/deduplication protection",
     ],
     securityNotes: [
-      "No unauthenticated or HMAC-verified inbound webhook ingress controller exists in orchestrator-service.",
+      "Webhook signing secrets are write-once/masked and verified with constant-time HMAC comparison.",
+      "Unauthenticated requests without a valid HMAC signature are rejected.",
     ],
     limitations: [
-      "Inbound webhook registration, signing secret verification, and event-driven workflow triggering are not implemented.",
-      "External systems must authenticate with a valid JWT and call POST /api/v1/workflows + PATCH /api/v1/workflows/{id}/start.",
+      "Ingress triggers start the bound workflow directly; custom payload-to-DAG mapping relies on workflow execution input.",
+    ],
+    primaryAction: {
+      label: "Manage Webhooks",
+      href: "/webhooks",
+    },
+  },
+  {
+    id: "gmail-connector",
+    name: "Gmail",
+    category: "Messaging",
+    description:
+      "Native Google Gmail email trigger and send/read actions. Google OAuth2 is not implemented; authenticated Gmail REST calls require an external OAuth proxy via HTTP_CALL.",
+    capabilityType: "Planned Native Connector (HTTP_CALL Workaround)",
+    availability: "Planned",
+    configMethod: "Native connector not implemented (HTTP_CALL workaround via external OAuth proxy)",
+    authRequirement:
+      "Google OAuth2 3LO is not implemented in OrynX. Store an external proxy key in Tenant Secrets if calling via HTTP_CALL.",
+    supportedFeatures: [
+      "Can call an external authenticated mail relay or REST bridge via HTTP_CALL + {{secret:MAIL_BRIDGE_KEY}}",
+    ],
+    securityNotes: [
+      "OrynX does not store Google OAuth2 refresh tokens or manage Gmail scopes.",
+    ],
+    limitations: [
+      "No native Gmail OAuth2 login, inbox watch trigger, or MIME attachment builder.",
+    ],
+  },
+  {
+    id: "excel-connector",
+    name: "Microsoft Excel / Spreadsheets",
+    category: "Data & Storage",
+    description:
+      "Native Microsoft Excel / Graph workbook row read and append connector. Microsoft OAuth2 is not implemented; Graph REST calls require an external auth proxy via HTTP_CALL.",
+    capabilityType: "Planned Native Connector (HTTP_CALL Workaround)",
+    availability: "Planned",
+    configMethod: "Native connector not implemented (HTTP_CALL workaround via external Graph proxy)",
+    authRequirement:
+      "Microsoft Entra / Graph OAuth2 is not implemented in OrynX.",
+    supportedFeatures: [
+      "Can invoke an external spreadsheet/Graph REST proxy via HTTP_CALL + {{secret:SPREADSHEET_PROXY_KEY}}",
+    ],
+    securityNotes: [
+      "OrynX does not store Microsoft OAuth2 tokens or parse local .xlsx files directly.",
+    ],
+    limitations: [
+      "No native Excel workbook picker, OAuth2 token refresh, or spreadsheet row trigger.",
+    ],
+  },
+  {
+    id: "google-sheets-connector",
+    name: "Google Sheets",
+    category: "Data & Storage",
+    description:
+      "Native Google Sheets row append, lookup, and update connector. Google OAuth2 is not implemented; Sheets API calls require an external auth proxy via HTTP_CALL.",
+    capabilityType: "Planned Native Connector (HTTP_CALL Workaround)",
+    availability: "Planned",
+    configMethod: "Native connector not implemented (HTTP_CALL workaround via external Sheets proxy)",
+    authRequirement:
+      "Google OAuth2 / Service Account signing is not implemented in OrynX.",
+    supportedFeatures: [
+      "Can invoke an external Google Sheets REST bridge via HTTP_CALL + {{secret:SHEETS_PROXY_KEY}}",
+    ],
+    securityNotes: [
+      "OrynX does not store Google OAuth2 refresh tokens or service account private keys.",
+    ],
+    limitations: [
+      "No native spreadsheet/tab picker or Google Sheets row-added trigger.",
     ],
   },
   {

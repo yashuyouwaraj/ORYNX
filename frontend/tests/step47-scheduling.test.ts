@@ -43,14 +43,17 @@ const { createWorkflow, getWorkflowsPage } = await import(
 const {
   buildPresetLocalDateTime,
   computeScheduleOverviewMetrics,
+  convertLocalDateTimeToUtcIso,
   extractScheduledWorkflows,
   filterAndSortSchedules,
   formatLocalDateTimeForBackend,
   getScheduleTimingState,
+  parseScheduledAtMs,
   validateScheduleCreateInput,
 } = await import("../src/utils/schedulingHelpers.ts");
 
-const NOW_MS = Date.parse("2026-12-01T12:00:00");
+const NOW_MS = Date.parse("2026-12-01T12:00:00Z");
+const LOCAL_NOW_MS = Date.parse("2026-12-01T12:00:00");
 
 const MIXED_WORKFLOWS: Workflow[] = [
   {
@@ -159,28 +162,28 @@ test("validateScheduleCreateInput rejects blank fields, malformed dates, and pas
   assert.equal(
     validateScheduleCreateInput(
       { name: "", goal: "g", scheduledAtLocal: "2026-12-01T14:00" },
-      NOW_MS,
+      LOCAL_NOW_MS,
     ).valid,
     false,
   );
   assert.equal(
     validateScheduleCreateInput(
       { name: "job", goal: "g", scheduledAtLocal: "invalid-date" },
-      NOW_MS,
+      LOCAL_NOW_MS,
     ).valid,
     false,
   );
   assert.equal(
     validateScheduleCreateInput(
       { name: "job", goal: "g", scheduledAtLocal: "2026-12-01T11:00" },
-      NOW_MS,
+      LOCAL_NOW_MS,
     ).valid,
     false,
   );
   assert.equal(
     validateScheduleCreateInput(
       { name: "job", goal: "g", scheduledAtLocal: "2026-12-01T13:30" },
-      NOW_MS,
+      LOCAL_NOW_MS,
     ).valid,
     true,
   );
@@ -270,13 +273,16 @@ test("getWorkflowsPage sort parameter and createWorkflow scheduledAt payload int
 });
 
 
-test("parseScheduledAtMs normalizes Java LocalDateTime nanoseconds and handles null/invalid inputs", async () => {
-  const { parseScheduledAtMs } = await import(
-    "../src/utils/schedulingHelpers.ts"
-  );
+test("parseScheduledAtMs normalizes Java LocalDateTime nanoseconds as UTC and convertLocalDateTimeToUtcIso converts local input", () => {
   assert.equal(parseScheduledAtMs(null), null);
   assert.equal(parseScheduledAtMs(""), null);
   assert.equal(parseScheduledAtMs("not-a-date"), null);
   const nanoMs = parseScheduledAtMs("2026-12-31T23:30:00.123456789");
-  assert.ok(nanoMs !== null && Number.isFinite(nanoMs));
+  assert.equal(nanoMs, Date.parse("2026-12-31T23:30:00.123Z"));
+
+  const utcIso = convertLocalDateTimeToUtcIso("2026-12-01T14:30");
+  assert.ok(utcIso !== null);
+  assert.match(utcIso, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:00$/);
+  assert.equal(Date.parse(`${utcIso}Z`), new Date("2026-12-01T14:30").getTime());
+  assert.equal(convertLocalDateTimeToUtcIso("bad-date"), null);
 });

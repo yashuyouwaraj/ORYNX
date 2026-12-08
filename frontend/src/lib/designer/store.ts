@@ -489,6 +489,7 @@ export const useDesignerStore = create<DesignerState>((set, get) => ({
         ...(config ? { config } : {}),
         ...(when ? { when } : {}),
         joinPolicy: node.joinPolicy,
+        ...(node.priority ? { priority: node.priority } : {}),
         timeoutMs: node.timeoutMs,
         maxRetries: node.maxRetries,
         retryPolicy: node.retryPolicy,

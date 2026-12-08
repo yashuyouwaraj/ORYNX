@@ -52,9 +52,17 @@ export function extractScheduledWorkflows(workflows: Workflow[]): Workflow[] {
 export function parseScheduledAtMs(scheduledAt?: string | null): number | null {
   if (!scheduledAt || scheduledAt.trim() === "") return null;
   // Normalize Java LocalDateTime nanosecond fractions (>3 digits) for deterministic Date.parse
-  const normalized = scheduledAt
+  let normalized = scheduledAt
     .trim()
     .replace(/(\.\d{3})\d+/, "$1");
+  // Backend stores one-shot LocalDateTime in UTC without zone suffix; interpret bare ISO timestamps as UTC.
+  if (
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?$/.test(
+      normalized,
+    )
+  ) {
+    normalized = `${normalized}Z`;
+  }
   const parsed = Date.parse(normalized);
   return Number.isFinite(parsed) ? parsed : null;
 }
@@ -288,6 +296,25 @@ export function formatLocalDateTimeForBackend(localDateTimeInput: string): strin
     return `${trimmed}:00`;
   }
   return trimmed;
+}
+
+/**
+ * Converts a browser-local datetime string (YYYY-MM-DDTHH:mm or YYYY-MM-DDTHH:mm:ss)
+ * to a UTC LocalDateTime string (YYYY-MM-DDTHH:mm:ss) matching WorkflowScheduler's UTC clock.
+ */
+export function convertLocalDateTimeToUtcIso(
+  localDateTimeInput: string,
+): string | null {
+  const trimmed = localDateTimeInput.trim();
+  if (!LOCAL_DATETIME_REGEX.test(trimmed)) {
+    return null;
+  }
+  const parsed = new Date(trimmed);
+  if (Number.isNaN(parsed.getTime())) {
+    return null;
+  }
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${parsed.getUTCFullYear()}-${pad(parsed.getUTCMonth() + 1)}-${pad(parsed.getUTCDate())}T${pad(parsed.getUTCHours())}:${pad(parsed.getUTCMinutes())}:${pad(parsed.getUTCSeconds())}`;
 }
 
 export function buildPresetLocalDateTime(

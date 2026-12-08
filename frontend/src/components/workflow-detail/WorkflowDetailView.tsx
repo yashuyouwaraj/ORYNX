@@ -56,6 +56,10 @@ import {
   formatExecutionInputForDisplay,
   validateAndParseExecutionInput,
 } from "@/utils/executionInputHelpers";
+import {
+  getActiveAuthToken,
+  getStoredAuthToken,
+} from "@/lib/auth/session";
 import { mergeHandoffMessages } from "@/lib/agents/helpers";
 import { versionDefinitionToTasks } from "@/lib/designer/serialization";
 import {
@@ -93,11 +97,7 @@ type DetailTab =
   | "logs";
 
 const getStoredToken = (): string | undefined =>
-  typeof window !== "undefined"
-    ? (localStorage.getItem("orynx_token") ??
-      localStorage.getItem("token") ??
-      undefined)
-    : undefined;
+  getActiveAuthToken(getStoredAuthToken()) ?? undefined;
 
 export interface WorkflowDetailViewProps {
   rawWorkflowId: string;
@@ -360,6 +360,15 @@ export default function WorkflowDetailView({
 
   useEffect(() => {
     if (workflowId === null) return;
+    const token = getStoredToken();
+    if (!token) {
+      setWsStatus("unauthenticated");
+      const idleTimer = window.setTimeout(() => {
+        setWorkflowLoading(false);
+      }, 0);
+      return () => window.clearTimeout(idleTimer);
+    }
+
     const timer = window.setTimeout(() => {
       setWorkflow(null);
       setTasks([]);
@@ -374,12 +383,6 @@ export default function WorkflowDetailView({
       setActionError(null);
       void loadAllRef.current();
     }, 0);
-
-    const token = getStoredToken();
-    if (!token) {
-      setWsStatus("unauthenticated");
-      return () => window.clearTimeout(timer);
-    }
 
     setWsStatus("connecting");
     const disconnect = connectWebSocket(

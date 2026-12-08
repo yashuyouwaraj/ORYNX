@@ -18,7 +18,16 @@ import {
   exportWorkflowDraftToJson,
   parseAndValidateWorkflowImportJson,
 } from "../src/lib/designer/serialization.ts";
-import { resolveRouteContext } from "../src/components/shell/navigation.ts";
+import {
+  buildApprovalDecisionNotice,
+  formatRemainingTime,
+  isStaleWaitConflict,
+  selectPromptableApprovalWait,
+} from "../src/lib/hitl/promptHelpers.ts";
+import {
+  NAV_SECTIONS,
+  resolveRouteContext,
+} from "../src/components/shell/navigation.ts";
 import type { HumanWait } from "../src/types/hitl.ts";
 import type { DesignerDraft } from "../src/lib/designer/types.ts";
 
@@ -277,4 +286,65 @@ test("DAG Designer validates and round-trips HUMAN_WAIT nodes", () => {
 test("Route context resolves /approvals and /webhooks", () => {
   assert.equal(resolveRouteContext("/approvals").title, "Approvals & Signals");
   assert.equal(resolveRouteContext("/webhooks").title, "Webhook Triggers");
+});
+
+test("NAV_SECTIONS groups routes into Core, Build, Observe, and Admin without mixing admin into observability", () => {
+  assert.deepEqual(
+    NAV_SECTIONS.map((s) => s.id),
+    ["core", "build", "observe", "admin"],
+  );
+  const observeIds = NAV_SECTIONS.find((s) => s.id === "observe")?.items.map((i) => i.id) ?? [];
+  const adminIds = NAV_SECTIONS.find((s) => s.id === "admin")?.items.map((i) => i.id) ?? [];
+  assert.ok(observeIds.includes("observability"));
+  assert.ok(!observeIds.includes("organization"));
+  assert.ok(!observeIds.includes("permissions"));
+  assert.deepEqual(adminIds, ["organization", "permissions"]);
+});
+
+test("Approval prompt helper selects only non-expired pending APPROVAL waits and respects snooze/Wait", () => {
+  const now = 1_700_000_050_000;
+  const signalWait = makeWait({ id: 1, waitType: "SIGNAL", status: "PENDING" });
+  const expiredWait = makeWait({ id: 2, waitType: "APPROVAL", status: "PENDING", expiresAt: now - 1000 });
+  const approvedWait = makeWait({ id: 3, waitType: "APPROVAL", status: "APPROVED" });
+  const validWait = makeWait({ id: 4, waitType: "APPROVAL", status: "PENDING", expiresAt: now + 120_000 });
+
+  const selected = selectPromptableApprovalWait(
+    [signalWait, expiredWait, approvedWait, validWait],
+    new Set(),
+    now,
+  );
+  assert.equal(selected?.id, 4);
+
+  // "Wait" snoozes locally without mutating backend status
+  assert.equal(
+    selectPromptableApprovalWait([validWait], new Set([4]), now),
+    null,
+  );
+
+  assert.equal(isStaleWaitConflict({ status: 409 }), true);
+  assert.equal(isStaleWaitConflict({ status: 404 }), true);
+  assert.equal(isStaleWaitConflict({ status: 500 }), false);
+  assert.equal(formatRemainingTime(now + 125_000, now), "2m left");
+
+  const queuedNotice = buildApprovalDecisionNotice(
+    "APPROVE",
+    makeWait({ id: 7, status: "APPROVED", resumeDispatchStatus: "DISPATCHED" }),
+  );
+  assert.equal(queuedNotice.tone, "info");
+  assert.match(queuedNotice.text, /resume queued/i);
+
+  const failedNotice = buildApprovalDecisionNotice(
+    "APPROVE",
+    makeWait({ id: 8, status: "APPROVED", resumeDispatchStatus: "FAILED" }),
+  );
+  assert.equal(failedNotice.tone, "error");
+  assert.match(failedNotice.text, /resume dispatch failed/i);
+  assert.match(failedNotice.text, /\/approvals/);
+
+  const rejectedNotice = buildApprovalDecisionNotice(
+    "REJECT",
+    makeWait({ id: 9, status: "REJECTED" }),
+  );
+  assert.equal(rejectedNotice.tone, "info");
+  assert.match(rejectedNotice.text, /Rejected wait #9/);
 });

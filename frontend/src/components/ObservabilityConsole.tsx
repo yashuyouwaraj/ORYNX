@@ -12,6 +12,7 @@ import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, ExternalLink, RefreshCw, Search } from "lucide-react";
 
 import AppShell from "@/components/shell/AppShell";
+import { getActiveAuthToken, getStoredAuthToken } from "@/lib/auth/session";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { SectionHeader } from "@/components/ui/SectionHeader";
 import { StatStrip, StatTile } from "@/components/ui/StatTile";
@@ -57,12 +58,7 @@ export default function ObservabilityConsole() {
     return animateEntranceStagger(containerRef.current);
   }, []);
 
-  const getToken = () =>
-    typeof window !== "undefined"
-      ? (localStorage.getItem("orynx_token") ??
-        localStorage.getItem("token") ??
-        undefined)
-      : undefined;
+  const getToken = () => getActiveAuthToken(getStoredAuthToken()) ?? undefined;
 
   const loadOverview = useCallback(async () => {
     setOverviewLoading(true);
@@ -108,8 +104,15 @@ export default function ObservabilityConsole() {
   }, []);
 
   useEffect(() => {
+    const token = getToken();
+    if (!token) {
+      const idleTimer = window.setTimeout(() => {
+        setOverviewLoading(false);
+      }, 0);
+      return () => window.clearTimeout(idleTimer);
+    }
     let cancelled = false;
-    getObservabilityOverview(getToken())
+    getObservabilityOverview(token)
       .then((data) => {
         if (cancelled) return;
         setOverview(data);
@@ -134,12 +137,13 @@ export default function ObservabilityConsole() {
   }, []);
 
   useEffect(() => {
+    const token = getToken();
     const trimmed = initialTraceParam.trim();
-    if (!trimmed || !TRACE_ID_REGEX.test(trimmed) || /^0+$/.test(trimmed)) {
+    if (!token || !trimmed || !TRACE_ID_REGEX.test(trimmed) || /^0+$/.test(trimmed)) {
       return;
     }
     let cancelled = false;
-    getTraceCorrelation(trimmed, getToken())
+    getTraceCorrelation(trimmed, token)
       .then((result) => {
         if (cancelled) return;
         setTraceResult(result);
@@ -209,7 +213,7 @@ export default function ObservabilityConsole() {
         >
           <SectionHeader
             title="Platform & Telemetry Overview"
-            subtitle="User-scoped workflow telemetry and distributed tracing configuration"
+            subtitle="Active OrynX service telemetry and distributed tracing configuration (Organization & RBAC controls live under Admin)"
           />
 
           {overviewError && (
@@ -270,7 +274,13 @@ export default function ObservabilityConsole() {
                     </TableRow>
                   </TableHead>
                   <TableBody>
-                    {overview.services.map((svc) => (
+                    {overview.services
+                      .filter(
+                        (svc) =>
+                          svc.name !== "task-engine-service" &&
+                          svc.name !== "observability-service",
+                      )
+                      .map((svc) => (
                       <TableRow key={svc.name}>
                         <TableCell>
                           <span className="font-mono text-xs text-cyan-300">
