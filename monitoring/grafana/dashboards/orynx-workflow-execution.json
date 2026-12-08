@@ -148,6 +148,44 @@
           "refId": "C"
         }
       ]
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "DAG Task Outcomes by Handler Type (rate/s)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 20 },
+      "targets": [
+        {
+          "expr": "sum by (task_type, outcome) (rate(orynx_dag_tasks_total[5m]))",
+          "legendFormat": "{{task_type}} {{outcome}}/s",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 12,
+      "type": "timeseries",
+      "title": "DAG Active Tasks, Timeouts & Checkpoint Recoveries",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 20 },
+      "targets": [
+        {
+          "expr": "sum(orynx_dag_active_tasks)",
+          "legendFormat": "Active DAG tasks",
+          "refId": "A"
+        },
+        {
+          "expr": "sum(rate(orynx_dag_task_timeouts_total[5m]))",
+          "legendFormat": "Task timeouts/s",
+          "refId": "B"
+        },
+        {
+          "expr": "sum(rate(orynx_dag_recoveries_total[5m]))",
+          "legendFormat": "Checkpoint recoveries/s",
+          "refId": "C"
+        }
+      ]
     }
   ]
 }

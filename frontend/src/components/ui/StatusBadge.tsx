@@ -14,6 +14,7 @@ const STATUS_MAP: Record<string, { tone: StatusTone; pulse?: boolean }> = {
   COMPLETED: { tone: "success" },
   SUCCESS: { tone: "success" },
   HEALTHY: { tone: "success" },
+  UP: { tone: "success" },
   CONNECTED: { tone: "success" },
   ACTIVE: { tone: "success" },
 
@@ -21,6 +22,7 @@ const STATUS_MAP: Record<string, { tone: StatusTone; pulse?: boolean }> = {
   IN_PROGRESS: { tone: "info", pulse: true },
   CONNECTING: { tone: "info", pulse: true },
   INFO: { tone: "info" },
+  INSTRUMENTED: { tone: "info" },
 
   RETRYING: { tone: "warning" },
   RETRY: { tone: "warning" },
@@ -33,6 +35,7 @@ const STATUS_MAP: Record<string, { tone: StatusTone; pulse?: boolean }> = {
   FAILURE: { tone: "error" },
   CRITICAL: { tone: "error" },
   ERROR: { tone: "error" },
+  DOWN: { tone: "error" },
 
   CANCELLED: { tone: "neutral" },
 
