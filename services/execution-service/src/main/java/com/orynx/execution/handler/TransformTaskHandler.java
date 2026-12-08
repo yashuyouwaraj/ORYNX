@@ -2,6 +2,8 @@ package com.orynx.execution.handler;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.orynx.execution.dag.DagDataflowResolver;
+import com.orynx.execution.dag.DagExecutionProperties;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.nio.charset.StandardCharsets;
@@ -24,6 +26,23 @@ public class TransformTaskHandler implements TaskHandler {
     public static final int DEFAULT_MAX_JSON_SOURCE_BYTES = 32_768;
     private static final ObjectMapper JSON_MAPPER = new ObjectMapper();
 
+    private final int maxParts;
+
+    public TransformTaskHandler() {
+        this(DEFAULT_MAX_PARTS);
+    }
+
+    @Autowired
+    public TransformTaskHandler(DagExecutionProperties properties) {
+        this(properties != null && properties.getMaxTransformParts() > 0
+                ? properties.getMaxTransformParts()
+                : DEFAULT_MAX_PARTS);
+    }
+
+    public TransformTaskHandler(int maxParts) {
+        this.maxParts = maxParts > 0 ? maxParts : DEFAULT_MAX_PARTS;
+    }
+
     @Override
     public String getTaskType() {
         return "TRANSFORM";
@@ -41,26 +60,26 @@ public class TransformTaskHandler implements TaskHandler {
             case "UPPERCASE" -> {
                 String value = String.valueOf(cfg.getOrDefault("value", ""));
                 if (value.length() > DEFAULT_MAX_STRING_CHARS) {
-                    return TaskHandlerResult.failed("TRANSFORM UPPERCASE input exceeds maximum length of " + DEFAULT_MAX_STRING_CHARS);
+                    return TaskHandlerResult.nonRetryableFailed("TRANSFORM UPPERCASE input exceeds maximum length of " + DEFAULT_MAX_STRING_CHARS);
                 }
                 out.put("result", value.toUpperCase(Locale.ROOT));
             }
             case "LOWERCASE" -> {
                 String value = String.valueOf(cfg.getOrDefault("value", ""));
                 if (value.length() > DEFAULT_MAX_STRING_CHARS) {
-                    return TaskHandlerResult.failed("TRANSFORM LOWERCASE input exceeds maximum length of " + DEFAULT_MAX_STRING_CHARS);
+                    return TaskHandlerResult.nonRetryableFailed("TRANSFORM LOWERCASE input exceeds maximum length of " + DEFAULT_MAX_STRING_CHARS);
                 }
                 out.put("result", value.toLowerCase(Locale.ROOT));
             }
             case "CONCAT" -> {
                 String delimiter = String.valueOf(cfg.getOrDefault("delimiter", ","));
                 if (delimiter.length() > 64) {
-                    return TaskHandlerResult.failed("TRANSFORM CONCAT delimiter exceeds maximum length of 64");
+                    return TaskHandlerResult.nonRetryableFailed("TRANSFORM CONCAT delimiter exceeds maximum length of 64");
                 }
                 Object rawParts = cfg.get("parts");
                 if (rawParts instanceof List<?> parts) {
-                    if (parts.size() > DEFAULT_MAX_PARTS) {
-                        return TaskHandlerResult.failed("TRANSFORM CONCAT exceeds maximum parts limit of " + DEFAULT_MAX_PARTS);
+                    if (parts.size() > this.maxParts) {
+                        return TaskHandlerResult.nonRetryableFailed("TRANSFORM CONCAT exceeds maximum parts limit of " + this.maxParts);
                     }
                     StringBuilder sb = new StringBuilder();
                     for (int i = 0; i < parts.size(); i++) {
@@ -69,7 +88,7 @@ public class TransformTaskHandler implements TaskHandler {
                         }
                         sb.append(parts.get(i));
                         if (sb.length() > DEFAULT_MAX_STRING_CHARS) {
-                            return TaskHandlerResult.failed("TRANSFORM CONCAT output exceeds maximum length of " + DEFAULT_MAX_STRING_CHARS);
+                            return TaskHandlerResult.nonRetryableFailed("TRANSFORM CONCAT output exceeds maximum length of " + DEFAULT_MAX_STRING_CHARS);
                         }
                     }
                     out.put("result", sb.toString());
@@ -82,7 +101,7 @@ public class TransformTaskHandler implements TaskHandler {
                 Map<String, Object> merged = mergeUpstream(context.getUpstreamOutputs());
                 if (rawKeys instanceof List<?> keys) {
                     if (keys.size() > DEFAULT_MAX_MERGED_KEYS) {
-                        return TaskHandlerResult.failed("TRANSFORM PICK_KEYS exceeds maximum key limit of " + DEFAULT_MAX_MERGED_KEYS);
+                        return TaskHandlerResult.nonRetryableFailed("TRANSFORM PICK_KEYS exceeds maximum key limit of " + DEFAULT_MAX_MERGED_KEYS);
                     }
                     for (Object k : keys) {
                         String key = String.valueOf(k);
@@ -95,7 +114,7 @@ public class TransformTaskHandler implements TaskHandler {
             case "MERGE_UPSTREAM" -> {
                 Map<String, Object> merged = mergeUpstream(context.getUpstreamOutputs());
                 if (merged.size() > DEFAULT_MAX_MERGED_KEYS) {
-                    return TaskHandlerResult.failed("TRANSFORM MERGE_UPSTREAM exceeds maximum key limit of " + DEFAULT_MAX_MERGED_KEYS);
+                    return TaskHandlerResult.nonRetryableFailed("TRANSFORM MERGE_UPSTREAM exceeds maximum key limit of " + DEFAULT_MAX_MERGED_KEYS);
                 }
                 out.putAll(merged);
             }
@@ -103,7 +122,7 @@ public class TransformTaskHandler implements TaskHandler {
                 return executeJsonExtract(cfg);
             }
             default -> {
-                return TaskHandlerResult.failed("Unsupported TRANSFORM operation: " + op);
+                return TaskHandlerResult.nonRetryableFailed("Unsupported TRANSFORM operation: " + op);
             }
         }
         return TaskHandlerResult.ok(out);
