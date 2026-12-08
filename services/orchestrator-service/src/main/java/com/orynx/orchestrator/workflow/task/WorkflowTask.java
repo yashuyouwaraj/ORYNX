@@ -43,6 +43,10 @@ public class WorkflowTask {
     @Column(name = "agent_key", length = 64)
     private String agentKey;
 
+    @Column(name = "priority", nullable = false, length = 16)
+    @Builder.Default
+    private String priority = "NORMAL";
+
     @Enumerated(EnumType.STRING)
     private TaskStatus status;
 
@@ -113,6 +117,9 @@ public class WorkflowTask {
         }
         if (taskType == null || taskType.isBlank()) {
             taskType = "NOOP";
+        }
+        if (priority == null || priority.isBlank()) {
+            priority = "NORMAL";
         }
         if (timeoutMs == null) {
             timeoutMs = 30_000L;

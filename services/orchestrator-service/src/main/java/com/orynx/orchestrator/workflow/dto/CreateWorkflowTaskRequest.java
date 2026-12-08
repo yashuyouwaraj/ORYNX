@@ -36,5 +36,7 @@ public class CreateWorkflowTaskRequest {
 
     private Integer executionOrder;
 
+    private String priority;
+
     private String agentKey;
 }
