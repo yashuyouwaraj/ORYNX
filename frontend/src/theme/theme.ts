@@ -20,13 +20,13 @@ export const orynxTheme = createTheme({
     primary: {
       main: color.accent,
       light: color.accentHover,
-      dark: "#257369",
-      contrastText: "#FFFFFF",
+      dark: "#D98226",
+      contrastText: "#070E1B",
     },
     secondary: {
       main: color.info,
       light: color.infoText,
-      contrastText: "#111418",
+      contrastText: "#070E1B",
     },
     success: {
       main: color.success,
@@ -129,7 +129,8 @@ export const orynxTheme = createTheme({
         contained: {
           "&.MuiButton-containedPrimary": {
             backgroundColor: color.accent,
-            color: "#FFFFFF",
+            color: "#070E1B",
+            fontWeight: 600,
             border: `1px solid ${color.accentBorder}`,
             "&:hover": {
               backgroundColor: color.accentHover,

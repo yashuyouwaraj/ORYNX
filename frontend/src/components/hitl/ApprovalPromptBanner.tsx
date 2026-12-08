@@ -162,14 +162,14 @@ export default function ApprovalPromptBanner({
   return (
     <aside
       aria-label="Pending workflow approval"
-      className="fixed bottom-4 right-4 z-40 w-[min(390px,calc(100vw-2rem))] rounded-xl border border-amber-500/35 bg-[#161A1F]/95 p-4 shadow-2xl backdrop-blur-md"
+      className="fixed bottom-4 right-4 z-40 w-[min(390px,calc(100vw-2rem))] rounded-xl border border-[#344D78] bg-[#0C1628]/95 p-4 shadow-2xl backdrop-blur-md"
     >
       {notice && !activeWait ? (
         <div className="flex items-start justify-between gap-2 text-xs">
-          <div className="flex items-start gap-2 text-zinc-200">
+          <div className="flex items-start gap-2 text-[#F1F5FA]">
             <AlertCircle
               className={`mt-0.5 h-4 w-4 shrink-0 ${
-                notice.tone === "error" ? "text-rose-400" : "text-[#4FB8A9]"
+                notice.tone === "error" ? "text-rose-400" : "text-[#56CFA0]"
               }`}
               aria-hidden="true"
             />
@@ -178,7 +178,7 @@ export default function ApprovalPromptBanner({
               {notice.tone === "error" && (
                 <Link
                   href="/approvals"
-                  className="inline-flex items-center gap-1 font-medium text-[#5CC2B6] hover:underline"
+                  className="inline-flex items-center gap-1 font-medium text-[#F7B267] hover:underline"
                 >
                   Open /approvals
                   <ExternalLink className="h-3 w-3" aria-hidden="true" />
@@ -189,7 +189,7 @@ export default function ApprovalPromptBanner({
           <button
             type="button"
             onClick={() => setNotice(null)}
-            className="text-zinc-400 hover:text-zinc-200"
+            className="text-[#9FB1CA] hover:text-[#F1F5FA]"
           >
             Dismiss
           </button>
@@ -198,28 +198,28 @@ export default function ApprovalPromptBanner({
         <div className="space-y-3">
           <div className="flex items-start justify-between gap-2">
             <div className="flex items-center gap-2">
-              <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-amber-500/35 bg-amber-500/15 text-amber-300">
+              <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[#E0A94B]/40 bg-[#E0A94B]/15 text-[#F0C674]">
                 <UserCheck className="h-3.5 w-3.5" aria-hidden="true" />
               </div>
               <div>
-                <p className="text-xs font-semibold text-[#E6E8EB]">
+                <p className="text-xs font-semibold text-[#F1F5FA]">
                   Approval Required
                 </p>
-                <p className="font-mono text-[10px] text-zinc-400">
+                <p className="font-mono text-[10px] text-[#9FB1CA]">
                   Workflow #{activeWait.workflowId} · Exec #{activeWait.executionId}
                   {activeWait.taskKey ? ` · ${activeWait.taskKey}` : ""}
                 </p>
               </div>
             </div>
             {remaining && (
-              <span className="inline-flex items-center gap-1 rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 font-mono text-[10px] text-amber-300">
+              <span className="inline-flex items-center gap-1 rounded border border-[#E0A94B]/35 bg-[#E0A94B]/12 px-1.5 py-0.5 font-mono text-[10px] text-[#F0C674]">
                 <Clock className="h-2.5 w-2.5" aria-hidden="true" />
                 {remaining}
               </span>
             )}
           </div>
 
-          <p className="line-clamp-3 text-xs leading-5 text-zinc-200">
+          <p className="line-clamp-3 text-xs leading-5 text-[#F1F5FA]">
             {activeWait.prompt}
           </p>
 
@@ -230,13 +230,13 @@ export default function ApprovalPromptBanner({
             placeholder="Optional decision note..."
             aria-label="Approval decision note"
             disabled={submitting}
-            className="h-8 w-full rounded-md border border-[#30363D] bg-[#111418] px-2.5 text-xs text-[#E6E8EB] placeholder:text-zinc-500 focus:border-[#2F8F83] focus:outline-none"
+            className="h-8 w-full rounded-md border border-[#243656] bg-[#070E1B] px-2.5 text-xs text-[#F1F5FA] placeholder:text-[#7489A8] focus:border-[#F59E3F] focus:outline-none"
           />
 
           {notice && (
             <p
               className={`text-[11px] ${
-                notice.tone === "error" ? "text-rose-300" : "text-[#5CC2B6]"
+                notice.tone === "error" ? "text-rose-300" : "text-[#56CFA0]"
               }`}
             >
               {notice.text}
@@ -249,7 +249,7 @@ export default function ApprovalPromptBanner({
                 type="button"
                 disabled={submitting}
                 onClick={() => void handleDecision("APPROVE")}
-                className="inline-flex cursor-pointer items-center gap-1 rounded-md bg-[#2F8F83] px-2.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[#287B70] disabled:opacity-50"
+                className="inline-flex cursor-pointer items-center gap-1 rounded-md bg-[#2FA376] px-2.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[#278963] disabled:opacity-50"
               >
                 <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
                 Approve
@@ -268,14 +268,14 @@ export default function ApprovalPromptBanner({
                 disabled={submitting}
                 onClick={handleWait}
                 title="Leave pending and decide later"
-                className="inline-flex cursor-pointer items-center rounded-md border border-[#30363D] bg-[#20252B] px-2.5 py-1.5 text-xs font-medium text-zinc-300 transition-colors hover:bg-[#272D34] disabled:opacity-50"
+                className="inline-flex cursor-pointer items-center rounded-md border border-[#243656] bg-[#12203A] px-2.5 py-1.5 text-xs font-medium text-[#9FB1CA] transition-colors hover:bg-[#182948] hover:text-[#F1F5FA] disabled:opacity-50"
               >
                 Wait
               </button>
             </div>
             <Link
               href="/approvals"
-              className="inline-flex items-center gap-1 text-[11px] font-medium text-[#5CC2B6] hover:underline"
+              className="inline-flex items-center gap-1 text-[11px] font-medium text-[#F7B267] hover:underline"
             >
               Queue
               <ExternalLink className="h-3 w-3" aria-hidden="true" />

@@ -1,21 +1,21 @@
 @import "tailwindcss";
 
 :root {
-  --orynx-canvas: #111418;
-  --orynx-surface: #161a1f;
-  --orynx-surface-panel: #20252b;
-  --orynx-surface-elevated: #272d34;
-  --orynx-surface-hover: #272d34;
-  --orynx-border-subtle: #252a31;
-  --orynx-border-default: #30363d;
-  --orynx-border-strong: #414850;
-  --orynx-text-primary: #e6e8eb;
-  --orynx-text-secondary: #9aa3ad;
-  --orynx-text-muted: #737d88;
-  --orynx-accent: #2f8f83;
-  --orynx-accent-hover: #3aa394;
-  --orynx-warning: #d6a35d;
-  --orynx-error: #d96c6c;
+  --orynx-canvas: #070e1b;
+  --orynx-surface: #0c1628;
+  --orynx-surface-panel: #12203a;
+  --orynx-surface-elevated: #182948;
+  --orynx-surface-hover: #182948;
+  --orynx-border-subtle: #1b2b48;
+  --orynx-border-default: #243656;
+  --orynx-border-strong: #344d78;
+  --orynx-text-primary: #f1f5fa;
+  --orynx-text-secondary: #9fb1ca;
+  --orynx-text-muted: #7489a8;
+  --orynx-accent: #f59e3f;
+  --orynx-accent-hover: #ffa94d;
+  --orynx-warning: #e0a94b;
+  --orynx-error: #e06c75;
 }
 
 @theme inline {
@@ -37,7 +37,7 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-/* Subtle dark scrollbars for high-density operational views */
+/* Subtle dark navy scrollbars for high-density operational views */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -48,17 +48,17 @@ body {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #30363d;
+  background: #243656;
   border-radius: 3px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #414850;
+  background: #344d78;
 }
 
-/* Accessible focus-visible indicator (Teal) */
+/* Accessible focus-visible indicator (Warm Amber) */
 :focus-visible {
-  outline: 2px solid rgba(58, 163, 148, 0.7);
+  outline: 2px solid rgba(245, 158, 63, 0.7);
   outline-offset: 2px;
 }
 

@@ -307,27 +307,27 @@ export default function CapabilitiesView() {
     >
       <div className="mx-auto max-w-[1440px] space-y-5 p-4 md:p-6">
         {/* Header Banner */}
-        <div className="flex flex-col justify-between gap-3 rounded-lg border border-[#30363D] bg-[#161A1F] p-4 sm:flex-row sm:items-center">
+        <div className="flex flex-col justify-between gap-3 rounded-lg border border-[#243656] bg-[#0C1628] p-4 sm:flex-row sm:items-center">
           <div className="flex items-start gap-3">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-[#30363D] bg-[#20252B] text-[#4FB8A9]">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-[#243656] bg-[#12203A] text-[#F7B267]">
               <Cpu className="h-4 w-4" aria-hidden="true" />
             </div>
             <div>
-              <h2 className="text-sm font-semibold text-[#E6E8EB]">
+              <h2 className="text-sm font-semibold text-[#F1F5FA]">
                 Platform Capability Registry
               </h2>
-              <p className="mt-0.5 text-xs text-[#9AA3AD]">
+              <p className="mt-0.5 text-xs text-[#9FB1CA]">
                 Discover versioned capabilities, inspect input/output contracts,
                 and bind compatible runtime handlers in the Workflow Designer.
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-2 text-xs text-[#9AA3AD]">
-            <span className="rounded border border-[#30363D] bg-[#111418] px-2.5 py-1 font-mono">
+          <div className="flex items-center gap-2 text-xs text-[#9FB1CA]">
+            <span className="rounded border border-[#243656] bg-[#070E1B] px-2.5 py-1 font-mono">
               {totalElements} {totalElements === 1 ? "entry" : "entries"}
             </span>
             {!isAdmin && token && (
-              <span className="rounded border border-[#30363D] bg-[#111418] px-2.5 py-1 text-[11px] text-zinc-400">
+              <span className="rounded border border-[#243656] bg-[#070E1B] px-2.5 py-1 text-[11px] text-zinc-400">
                 Read-only (ADMIN required to register/deprecate)
               </span>
             )}
@@ -335,7 +335,7 @@ export default function CapabilitiesView() {
         </div>
 
         {/* Filters */}
-        <div className="grid grid-cols-1 gap-3 rounded-lg border border-[#30363D] bg-[#161A1F] p-3 md:grid-cols-4">
+        <div className="grid grid-cols-1 gap-3 rounded-lg border border-[#243656] bg-[#0C1628] p-3 md:grid-cols-4">
           <div className="relative md:col-span-2">
             <Search
               className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-zinc-500"
@@ -350,7 +350,7 @@ export default function CapabilitiesView() {
                 setSearchQuery(e.target.value);
               }}
               placeholder="Search by capability key or display name..."
-              className="h-8 w-full rounded-md border border-[#30363D] bg-[#111418] pl-8 pr-3 text-xs text-[#E6E8EB] placeholder:text-zinc-500 focus:border-[#2F8F83] focus:outline-none"
+              className="h-8 w-full rounded-md border border-[#243656] bg-[#070E1B] pl-8 pr-3 text-xs text-[#F1F5FA] placeholder:text-zinc-500 focus:border-[#F59E3F] focus:outline-none"
             />
           </div>
 
@@ -361,7 +361,7 @@ export default function CapabilitiesView() {
               setPage(0);
               setStatusFilter(e.target.value as "ALL" | CapabilityStatus);
             }}
-            className="h-8 rounded-md border border-[#30363D] bg-[#111418] px-2.5 text-xs text-[#E6E8EB] focus:border-[#2F8F83] focus:outline-none"
+            className="h-8 rounded-md border border-[#243656] bg-[#070E1B] px-2.5 text-xs text-[#F1F5FA] focus:border-[#F59E3F] focus:outline-none"
           >
             <option value="ALL">All statuses</option>
             <option value="ACTIVE">ACTIVE only</option>
@@ -379,7 +379,7 @@ export default function CapabilitiesView() {
                 setCategoryFilter(e.target.value);
               }}
               placeholder="Category (e.g. INTEGRATION)"
-              className="h-8 w-full rounded-md border border-[#30363D] bg-[#111418] px-2.5 text-xs uppercase text-[#E6E8EB] placeholder:normal-case placeholder:text-zinc-500 focus:border-[#2F8F83] focus:outline-none"
+              className="h-8 w-full rounded-md border border-[#243656] bg-[#070E1B] px-2.5 text-xs uppercase text-[#F1F5FA] placeholder:normal-case placeholder:text-zinc-500 focus:border-[#F59E3F] focus:outline-none"
             />
             {categoryState.error && (
               <p className="mt-1 text-[10px] text-amber-300">
@@ -402,10 +402,10 @@ export default function CapabilitiesView() {
               onRetry={() => void loadCapabilities()}
             />
             {isUnauthenticated && (
-              <div className="flex items-center gap-2 text-xs text-[#9AA3AD]">
+              <div className="flex items-center gap-2 text-xs text-[#9FB1CA]">
                 <Link
                   href="/login"
-                  className="font-medium text-[#5CC2B6] hover:underline"
+                  className="font-medium text-[#F7B267] hover:underline"
                 >
                   Sign in to view capabilities
                 </Link>
@@ -468,21 +468,21 @@ export default function CapabilitiesView() {
                     onClick={() => setSelected(cap)}
                     className={`w-full rounded-lg border p-3.5 text-left transition-colors ${
                       isSelected
-                        ? "border-[#2F8F83] bg-[#1C2229]"
-                        : "border-[#30363D] bg-[#161A1F] hover:border-[#444C56]"
+                        ? "border-[#F59E3F] bg-[#1C2229]"
+                        : "border-[#243656] bg-[#0C1628] hover:border-[#444C56]"
                     }`}
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
-                        <span className="font-mono text-xs font-semibold text-[#E6E8EB]">
+                        <span className="font-mono text-xs font-semibold text-[#F1F5FA]">
                           {cap.capabilityKey}
                         </span>
-                        <span className="rounded bg-[#20252B] px-1.5 py-0.5 font-mono text-[11px] text-[#5CC2B6]">
+                        <span className="rounded bg-[#12203A] px-1.5 py-0.5 font-mono text-[11px] text-[#F7B267]">
                           v{cap.version}
                         </span>
                       </div>
                       <div className="flex items-center gap-2">
-                        <span className="rounded border border-[#30363D] bg-[#111418] px-2 py-0.5 font-mono text-[10px] text-zinc-300">
+                        <span className="rounded border border-[#243656] bg-[#070E1B] px-2 py-0.5 font-mono text-[10px] text-zinc-300">
                           {cap.executionType}
                         </span>
                         <StatusBadge
@@ -495,7 +495,7 @@ export default function CapabilitiesView() {
                       {cap.displayName}
                     </p>
                     {cap.description && (
-                      <p className="mt-0.5 line-clamp-2 text-[11px] text-[#9AA3AD]">
+                      <p className="mt-0.5 line-clamp-2 text-[11px] text-[#9FB1CA]">
                         {cap.description}
                       </p>
                     )}
@@ -512,7 +512,7 @@ export default function CapabilitiesView() {
 
               {/* Pagination */}
               {totalPages > 1 && (
-                <div className="flex items-center justify-between pt-2 text-xs text-[#9AA3AD]">
+                <div className="flex items-center justify-between pt-2 text-xs text-[#9FB1CA]">
                   <span>
                     Page {page + 1} of {totalPages}
                   </span>
@@ -539,15 +539,15 @@ export default function CapabilitiesView() {
             </div>
 
             {/* Detail Inspector */}
-            <div className="rounded-lg border border-[#30363D] bg-[#161A1F] p-4">
+            <div className="rounded-lg border border-[#243656] bg-[#0C1628] p-4">
               {selected ? (
                 <div className="space-y-4">
-                  <div className="flex items-start justify-between gap-2 border-b border-[#30363D] pb-3">
+                  <div className="flex items-start justify-between gap-2 border-b border-[#243656] pb-3">
                     <div>
-                      <p className="font-mono text-xs font-semibold text-[#5CC2B6]">
+                      <p className="font-mono text-xs font-semibold text-[#F7B267]">
                         {selected.capabilityKey}@{selected.version}
                       </p>
-                      <h3 className="mt-0.5 text-sm font-semibold text-[#E6E8EB]">
+                      <h3 className="mt-0.5 text-sm font-semibold text-[#F1F5FA]">
                         {selected.displayName}
                       </h3>
                     </div>
@@ -558,19 +558,19 @@ export default function CapabilitiesView() {
                   </div>
 
                   {selected.description && (
-                    <p className="text-xs leading-relaxed text-[#9AA3AD]">
+                    <p className="text-xs leading-relaxed text-[#9FB1CA]">
                       {selected.description}
                     </p>
                   )}
 
                   <dl className="grid grid-cols-2 gap-2 text-xs">
-                    <div className="rounded border border-[#30363D] bg-[#111418] p-2">
+                    <div className="rounded border border-[#243656] bg-[#070E1B] p-2">
                       <dt className="text-[10px] text-zinc-500">Category</dt>
                       <dd className="mt-0.5 font-mono text-zinc-200">
                         {selected.category}
                       </dd>
                     </div>
-                    <div className="rounded border border-[#30363D] bg-[#111418] p-2">
+                    <div className="rounded border border-[#243656] bg-[#070E1B] p-2">
                       <dt className="text-[10px] text-zinc-500">
                         Execution Type
                       </dt>
@@ -601,34 +601,34 @@ export default function CapabilitiesView() {
                   )}
 
                   <div>
-                    <p className="mb-1 text-[11px] font-medium text-[#9AA3AD]">
+                    <p className="mb-1 text-[11px] font-medium text-[#9FB1CA]">
                       Input Schema
                     </p>
-                    <pre className="max-h-40 overflow-auto rounded border border-[#30363D] bg-[#111418] p-2 font-mono text-[11px] text-zinc-300">
+                    <pre className="max-h-40 overflow-auto rounded border border-[#243656] bg-[#070E1B] p-2 font-mono text-[11px] text-zinc-300">
                       {formatCapabilityJson(selected.inputSchemaJson)}
                     </pre>
                   </div>
 
                   <div>
-                    <p className="mb-1 text-[11px] font-medium text-[#9AA3AD]">
+                    <p className="mb-1 text-[11px] font-medium text-[#9FB1CA]">
                       Output Schema
                     </p>
-                    <pre className="max-h-40 overflow-auto rounded border border-[#30363D] bg-[#111418] p-2 font-mono text-[11px] text-zinc-300">
+                    <pre className="max-h-40 overflow-auto rounded border border-[#243656] bg-[#070E1B] p-2 font-mono text-[11px] text-zinc-300">
                       {formatCapabilityJson(selected.outputSchemaJson)}
                     </pre>
                   </div>
 
                   <div>
-                    <p className="mb-1 text-[11px] font-medium text-[#9AA3AD]">
+                    <p className="mb-1 text-[11px] font-medium text-[#9FB1CA]">
                       Metadata
                     </p>
-                    <pre className="max-h-32 overflow-auto rounded border border-[#30363D] bg-[#111418] p-2 font-mono text-[11px] text-zinc-300">
+                    <pre className="max-h-32 overflow-auto rounded border border-[#243656] bg-[#070E1B] p-2 font-mono text-[11px] text-zinc-300">
                       {formatCapabilityJson(selected.metadataJson)}
                     </pre>
                   </div>
 
                   {isAdmin && selected.status === "ACTIVE" && (
-                    <div className="border-t border-[#30363D] pt-3">
+                    <div className="border-t border-[#243656] pt-3">
                       <Button
                         fullWidth
                         size="small"
@@ -647,7 +647,7 @@ export default function CapabilitiesView() {
                   )}
                 </div>
               ) : (
-                <p className="text-xs text-[#9AA3AD]">
+                <p className="text-xs text-[#9FB1CA]">
                   Select a capability to inspect its contract and schemas.
                 </p>
               )}
@@ -665,9 +665,9 @@ export default function CapabilitiesView() {
       >
         <form
           onSubmit={handleRegisterSubmit}
-          className="space-y-3 border border-[#30363D] bg-[#1A1E24] p-5 text-[#E6E8EB]"
+          className="space-y-3 border border-[#243656] bg-[#0F1B30] p-5 text-[#F1F5FA]"
         >
-          <div className="flex items-center justify-between border-b border-[#30363D] pb-2.5">
+          <div className="flex items-center justify-between border-b border-[#243656] pb-2.5">
             <h3 className="text-sm font-semibold">Register Capability</h3>
             <button
               type="button"
@@ -681,7 +681,7 @@ export default function CapabilitiesView() {
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block text-[11px] text-[#9AA3AD]">
+              <label className="mb-1 block text-[11px] text-[#9FB1CA]">
                 Capability Key
               </label>
               <input
@@ -691,11 +691,11 @@ export default function CapabilitiesView() {
                   setRegisterForm((f) => ({ ...f, capabilityKey: e.target.value }))
                 }
                 placeholder="http.request"
-                className="h-8 w-full rounded border border-[#30363D] bg-[#111418] px-2.5 font-mono text-xs text-[#E6E8EB]"
+                className="h-8 w-full rounded border border-[#243656] bg-[#070E1B] px-2.5 font-mono text-xs text-[#F1F5FA]"
               />
             </div>
             <div>
-              <label className="mb-1 block text-[11px] text-[#9AA3AD]">
+              <label className="mb-1 block text-[11px] text-[#9FB1CA]">
                 Version (Semver)
               </label>
               <input
@@ -705,13 +705,13 @@ export default function CapabilitiesView() {
                   setRegisterForm((f) => ({ ...f, version: e.target.value }))
                 }
                 placeholder="1.0.0"
-                className="h-8 w-full rounded border border-[#30363D] bg-[#111418] px-2.5 font-mono text-xs text-[#E6E8EB]"
+                className="h-8 w-full rounded border border-[#243656] bg-[#070E1B] px-2.5 font-mono text-xs text-[#F1F5FA]"
               />
             </div>
           </div>
 
           <div>
-            <label className="mb-1 block text-[11px] text-[#9AA3AD]">
+            <label className="mb-1 block text-[11px] text-[#9FB1CA]">
               Display Name
             </label>
             <input
@@ -722,13 +722,13 @@ export default function CapabilitiesView() {
                 setRegisterForm((f) => ({ ...f, displayName: e.target.value }))
               }
               placeholder="Outbound HTTP Request"
-              className="h-8 w-full rounded border border-[#30363D] bg-[#111418] px-2.5 text-xs text-[#E6E8EB]"
+              className="h-8 w-full rounded border border-[#243656] bg-[#070E1B] px-2.5 text-xs text-[#F1F5FA]"
             />
           </div>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block text-[11px] text-[#9AA3AD]">
+              <label className="mb-1 block text-[11px] text-[#9FB1CA]">
                 Category
               </label>
               <input
@@ -738,11 +738,11 @@ export default function CapabilitiesView() {
                   setRegisterForm((f) => ({ ...f, category: e.target.value }))
                 }
                 placeholder="INTEGRATION"
-                className="h-8 w-full rounded border border-[#30363D] bg-[#111418] px-2.5 font-mono text-xs text-[#E6E8EB]"
+                className="h-8 w-full rounded border border-[#243656] bg-[#070E1B] px-2.5 font-mono text-xs text-[#F1F5FA]"
               />
             </div>
             <div>
-              <label className="mb-1 block text-[11px] text-[#9AA3AD]">
+              <label className="mb-1 block text-[11px] text-[#9FB1CA]">
                 Execution Type
               </label>
               <select
@@ -753,7 +753,7 @@ export default function CapabilitiesView() {
                     executionType: e.target.value,
                   }))
                 }
-                className="h-8 w-full rounded border border-[#30363D] bg-[#111418] px-2.5 font-mono text-xs text-[#E6E8EB]"
+                className="h-8 w-full rounded border border-[#243656] bg-[#070E1B] px-2.5 font-mono text-xs text-[#F1F5FA]"
               >
                 {CAPABILITY_EXECUTION_TYPES.map((executionType) => (
                   <option key={executionType} value={executionType}>
@@ -765,7 +765,7 @@ export default function CapabilitiesView() {
           </div>
 
           <div>
-            <label className="mb-1 block text-[11px] text-[#9AA3AD]">
+            <label className="mb-1 block text-[11px] text-[#9FB1CA]">
               Description (optional)
             </label>
             <textarea
@@ -775,13 +775,13 @@ export default function CapabilitiesView() {
               onChange={(e) =>
                 setRegisterForm((f) => ({ ...f, description: e.target.value }))
               }
-              className="w-full rounded border border-[#30363D] bg-[#111418] p-2 text-xs text-[#E6E8EB]"
+              className="w-full rounded border border-[#243656] bg-[#070E1B] p-2 text-xs text-[#F1F5FA]"
             />
           </div>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block text-[11px] text-[#9AA3AD]">
+              <label className="mb-1 block text-[11px] text-[#9FB1CA]">
                 Input Schema JSON (optional)
               </label>
               <textarea
@@ -794,11 +794,11 @@ export default function CapabilitiesView() {
                   }))
                 }
                 placeholder='{"type":"object"}'
-                className="w-full rounded border border-[#30363D] bg-[#111418] p-2 font-mono text-[11px] text-[#E6E8EB]"
+                className="w-full rounded border border-[#243656] bg-[#070E1B] p-2 font-mono text-[11px] text-[#F1F5FA]"
               />
             </div>
             <div>
-              <label className="mb-1 block text-[11px] text-[#9AA3AD]">
+              <label className="mb-1 block text-[11px] text-[#9FB1CA]">
                 Output Schema JSON (optional)
               </label>
               <textarea
@@ -811,13 +811,13 @@ export default function CapabilitiesView() {
                   }))
                 }
                 placeholder='{"type":"object"}'
-                className="w-full rounded border border-[#30363D] bg-[#111418] p-2 font-mono text-[11px] text-[#E6E8EB]"
+                className="w-full rounded border border-[#243656] bg-[#070E1B] p-2 font-mono text-[11px] text-[#F1F5FA]"
               />
             </div>
           </div>
 
           <div>
-            <label className="mb-1 block text-[11px] text-[#9AA3AD]">
+            <label className="mb-1 block text-[11px] text-[#9FB1CA]">
               Metadata JSON (optional)
             </label>
             <textarea
@@ -830,7 +830,7 @@ export default function CapabilitiesView() {
                 }))
               }
               placeholder='{"owner":"platform"}'
-              className="w-full rounded border border-[#30363D] bg-[#111418] p-2 font-mono text-[11px] text-[#E6E8EB]"
+              className="w-full rounded border border-[#243656] bg-[#070E1B] p-2 font-mono text-[11px] text-[#F1F5FA]"
             />
           </div>
 
@@ -873,13 +873,13 @@ export default function CapabilitiesView() {
       >
         <form
           onSubmit={handleDeprecateSubmit}
-          className="space-y-3 border border-[#30363D] bg-[#1A1E24] p-5 text-[#E6E8EB]"
+          className="space-y-3 border border-[#243656] bg-[#0F1B30] p-5 text-[#F1F5FA]"
         >
           <h3 className="text-sm font-semibold">
             Deprecate {deprecateTarget?.capabilityKey}@{deprecateTarget?.version}
           </h3>
           <div>
-            <label className="mb-1 block text-[11px] text-[#9AA3AD]">
+            <label className="mb-1 block text-[11px] text-[#9FB1CA]">
               Deprecation Reason
             </label>
             <textarea
@@ -889,7 +889,7 @@ export default function CapabilitiesView() {
               value={deprecateReason}
               onChange={(e) => setDeprecateReason(e.target.value)}
               placeholder="Superseded by newer version..."
-              className="w-full rounded border border-[#30363D] bg-[#111418] p-2 text-xs text-[#E6E8EB]"
+              className="w-full rounded border border-[#243656] bg-[#070E1B] p-2 text-xs text-[#F1F5FA]"
             />
           </div>
           {deprecateError && (

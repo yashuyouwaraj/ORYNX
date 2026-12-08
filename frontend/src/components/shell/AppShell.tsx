@@ -299,7 +299,7 @@ export default function AppShell({
   const routeContext = resolveRouteContext(pathname);
 
   const renderNavIcon = (id: string, active: boolean) => {
-    const cls = `h-4 w-4 shrink-0 ${active ? "text-[#4FB8A9]" : "text-[#9AA3AD] group-hover:text-[#E6E8EB]"
+    const cls = `h-4 w-4 shrink-0 ${active ? "text-[#F59E3F]" : "text-[#9FB1CA] group-hover:text-[#F1F5FA]"
       }`;
     if (id === "observability") {
       return <Activity className={cls} aria-hidden="true" />;
@@ -350,11 +350,11 @@ export default function AppShell({
   };
 
   const renderSidebarContent = (collapsed: boolean, isMobile = false) => (
-    <div className="flex h-full flex-col justify-between bg-[#161A1F]">
+    <div className="flex h-full flex-col justify-between bg-[#0C1628]">
       <div>
         {/* Brand & Workspace Context */}
         <div
-          className={`flex h-12 items-center border-b border-[#30363D] px-3 ${collapsed && !isMobile ? "justify-center" : "justify-between"
+          className={`flex h-12 items-center border-b border-[#243656] px-3 ${collapsed && !isMobile ? "justify-center" : "justify-between"
             }`}
         >
           <Link
@@ -362,15 +362,15 @@ export default function AppShell({
             onClick={() => isMobile && setMobileNavOpen(false)}
             className="flex min-w-0 items-center gap-2.5 focus-visible:outline-none"
           >
-            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[#2F8F83]/45 bg-[#2F8F83]/15 font-mono text-xs font-semibold text-[#E6E8EB]">
+            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[#F59E3F]/50 bg-[#F59E3F]/15 font-mono text-xs font-semibold text-[#F7B267]">
               OX
             </div>
             {(!collapsed || isMobile) && (
               <div className="min-w-0">
-                <p className="truncate text-[13px] font-semibold leading-none tracking-tight text-[#E6E8EB]">
+                <p className="truncate text-[13px] font-semibold leading-none tracking-tight text-[#F1F5FA]">
                   OrynX
                 </p>
-                <p className="mt-0.5 truncate text-[11px] leading-none text-[#737D88]">
+                <p className="mt-0.5 truncate text-[11px] leading-none text-[#7489A8]">
                   Control Plane
                 </p>
               </div>
@@ -396,7 +396,7 @@ export default function AppShell({
                   {section.label}
                 </p>
               ) : sectionIdx > 0 ? (
-                <div className="mx-2 my-1 border-t border-[#252A31]" />
+                <div className="mx-2 my-1 border-t border-[#1B2B48]" />
               ) : null}
 
               {section.items.map((item) => {
@@ -414,8 +414,8 @@ export default function AppShell({
                     aria-current={active ? "page" : undefined}
                     className={`group flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-[13px] font-medium transition-colors ${collapsed && !isMobile ? "justify-center px-0" : ""
                       } ${active
-                        ? "bg-[#272D34] text-[#E6E8EB]"
-                        : "text-[#9AA3AD] hover:bg-[#20252B] hover:text-[#E6E8EB]"
+                        ? "bg-[#182948] text-[#F1F5FA]"
+                        : "text-[#9FB1CA] hover:bg-[#12203A] hover:text-[#F1F5FA]"
                       }`}
                   >
                     {renderNavIcon(item.id, active)}
@@ -450,14 +450,14 @@ export default function AppShell({
       </div>
 
       {/* Footer: Auth Context, Shortcuts & Collapse */}
-      <div className="border-t border-[#30363D] p-2">
+      <div className="border-t border-[#243656] p-2">
         <div
-          className={`mb-1.5 flex items-center gap-2 rounded-md border border-[#30363D] bg-[#111418] px-2.5 py-2 ${collapsed && !isMobile ? "justify-center px-1" : ""
+          className={`mb-1.5 flex items-center gap-2 rounded-md border border-[#243656] bg-[#070E1B] px-2.5 py-2 ${collapsed && !isMobile ? "justify-center px-1" : ""
             }`}
         >
           <ShieldCheck
             aria-hidden="true"
-            className={`h-3.5 w-3.5 shrink-0 ${hasToken ? "text-[#5CC293]" : "text-[#737D88]"
+            className={`h-3.5 w-3.5 shrink-0 ${hasToken ? "text-[#5CC293]" : "text-[#7489A8]"
               }`}
           />
           {(!collapsed || isMobile) && (
@@ -474,7 +474,7 @@ export default function AppShell({
                     type="button"
                     onClick={handleSignOut}
                     disabled={signingOut}
-                    className="font-medium text-[#5CC2B6] hover:underline disabled:opacity-60"
+                    className="font-medium text-[#F7B267] hover:underline disabled:opacity-60"
                   >
                     {signingOut ? "Signing out..." : "Sign out"}
                   </button>
@@ -482,7 +482,7 @@ export default function AppShell({
                   <>
                     <Link
                       href="/login"
-                      className="font-medium text-[#5CC2B6] hover:underline"
+                      className="font-medium text-[#F7B267] hover:underline"
                     >
                       Sign in
                     </Link>
@@ -535,11 +535,11 @@ export default function AppShell({
   );
 
   return (
-    <div className="flex min-h-screen bg-[#111418] text-[#E6E8EB]">
+    <div className="flex min-h-screen bg-[#070E1B] text-[#F1F5FA]">
       {/* Skip to content link for keyboard accessibility */}
       <a
         href="#orynx-main-content"
-        className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-md focus:bg-[#2F8F83] focus:px-3 focus:py-1.5 focus:text-xs focus:font-medium focus:text-white"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-md focus:bg-[#F59E3F] focus:px-3 focus:py-1.5 focus:text-xs focus:font-medium focus:text-[#070E1B] font-semibold"
       >
         Skip to main content
       </a>
@@ -547,7 +547,7 @@ export default function AppShell({
       {/* Desktop Sidebar */}
       <aside
         aria-label="Sidebar"
-        className={`hidden shrink-0 border-r border-[#30363D] bg-[#161A1F] transition-[width] duration-150 ease-out lg:sticky lg:top-0 lg:block lg:h-screen ${sidebarCollapsed ? "lg:w-[56px]" : "lg:w-[228px]"
+        className={`hidden shrink-0 border-r border-[#243656] bg-[#0C1628] transition-[width] duration-150 ease-out lg:sticky lg:top-0 lg:block lg:h-screen ${sidebarCollapsed ? "lg:w-[56px]" : "lg:w-[228px]"
           }`}
       >
         {renderSidebarContent(sidebarCollapsed, false)}
@@ -569,7 +569,7 @@ export default function AppShell({
       {/* Main Column */}
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Top Bar */}
-        <header className="sticky top-0 z-20 flex h-12 shrink-0 items-center justify-between gap-3 border-b border-[#30363D] bg-[#111418]/95 px-4 backdrop-blur-sm sm:px-6">
+        <header className="sticky top-0 z-20 flex h-12 shrink-0 items-center justify-between gap-3 border-b border-[#243656] bg-[#070E1B]/95 px-4 backdrop-blur-sm sm:px-6">
           <div className="flex min-w-0 items-center gap-2.5">
             <IconButton
               aria-label="Open navigation menu"
@@ -603,7 +603,7 @@ export default function AppShell({
               type="button"
               onClick={() => setCommandPaletteOpen(true)}
               aria-label="Open command palette"
-              className="flex h-7 items-center gap-2 rounded-md border border-[#30363D] bg-[#161A1F] px-2.5 text-xs text-[#9AA3AD] transition-colors hover:border-[#414850] hover:bg-[#20252B] hover:text-[#E6E8EB]"
+              className="flex h-7 items-center gap-2 rounded-md border border-[#243656] bg-[#0C1628] px-2.5 text-xs text-[#9FB1CA] transition-colors hover:border-[#344D78] hover:bg-[#12203A] hover:text-[#F1F5FA]"
             >
               <Search className="h-3.5 w-3.5 text-zinc-500" aria-hidden="true" />
               <span className="hidden sm:inline">Search or jump...</span>
@@ -629,14 +629,14 @@ export default function AppShell({
           className="mx-auto w-full max-w-[1440px] flex-1 px-4 py-5 sm:px-6"
         >
           {!hasToken && pathname !== "/" ? (
-            <div className="mx-auto my-12 max-w-md rounded-xl border border-[#30363D] bg-[#161A1F] p-6 text-center shadow-xl">
-              <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-lg border border-[#2F8F83]/40 bg-[#2F8F83]/15 text-[#5CC2B6]">
+            <div className="mx-auto my-12 max-w-md rounded-xl border border-[#243656] bg-[#0C1628] p-6 text-center shadow-xl">
+              <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-lg border border-[#F59E3F]/40 bg-[#F59E3F]/15 text-[#F7B267]">
                 <Lock className="h-5 w-5" aria-hidden="true" />
               </div>
-              <h1 className="text-base font-semibold text-[#E6E8EB]">
+              <h1 className="text-base font-semibold text-[#F1F5FA]">
                 {tokenExpired ? "Session expired" : "Redirecting to sign in..."}
               </h1>
-              <p className="mt-1.5 text-xs leading-5 text-[#9AA3AD]">
+              <p className="mt-1.5 text-xs leading-5 text-[#9FB1CA]">
                 {tokenExpired
                   ? "Your JWT session has expired. Sign in again to continue working in OrynX."
                   : "This workspace route requires an authenticated OrynX session."}
@@ -644,13 +644,13 @@ export default function AppShell({
               <div className="mt-5 flex items-center justify-center gap-2.5">
                 <Link
                   href={buildLoginRedirectUrl(pathname)}
-                  className="rounded-md bg-[#2F8F83] px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-[#287B70]"
+                  className="rounded-md bg-[#F59E3F] px-4 py-2 text-xs font-medium text-[#070E1B] font-semibold transition-colors hover:bg-[#D98226]"
                 >
                   Sign in
                 </Link>
                 <Link
                   href={`/register?next=${encodeURIComponent(pathname)}`}
-                  className="rounded-md border border-[#30363D] bg-[#111418] px-4 py-2 text-xs font-medium text-[#E6E8EB] transition-colors hover:bg-[#20252B]"
+                  className="rounded-md border border-[#243656] bg-[#070E1B] px-4 py-2 text-xs font-medium text-[#F1F5FA] transition-colors hover:bg-[#12203A]"
                 >
                   Register
                 </Link>
@@ -680,11 +680,11 @@ export default function AppShell({
         fullWidth
         aria-labelledby="orynx-shortcuts-dialog-title"
       >
-        <div className="bg-[#161A1F] p-4">
-          <div className="flex items-center justify-between border-b border-[#30363D] pb-2.5">
+        <div className="bg-[#0C1628] p-4">
+          <div className="flex items-center justify-between border-b border-[#243656] pb-2.5">
             <h2
               id="orynx-shortcuts-dialog-title"
-              className="text-sm font-semibold text-[#E6E8EB]"
+              className="text-sm font-semibold text-[#F1F5FA]"
             >
               Keyboard Shortcuts
             </h2>
@@ -717,8 +717,8 @@ export default function AppShell({
                 key={item.keys}
                 className="flex items-center justify-between py-1"
               >
-                <span className="text-[#9AA3AD]">{item.desc}</span>
-                <kbd className="rounded border border-[#30363D] bg-[#20252B] px-2 py-0.5 font-mono text-[11px] text-[#E6E8EB]">
+                <span className="text-[#9FB1CA]">{item.desc}</span>
+                <kbd className="rounded border border-[#243656] bg-[#12203A] px-2 py-0.5 font-mono text-[11px] text-[#F1F5FA]">
                   {item.keys}
                 </kbd>
               </div>

@@ -333,7 +333,7 @@ export default function ApprovalsInboxView() {
             </div>
             <Link
               href="/login"
-              className="rounded-md border border-[#2F8F83] bg-[#2F8F83]/20 px-3 py-1.5 text-xs font-medium text-[#E6E8EB] hover:bg-[#2F8F83]/30"
+              className="rounded-md border border-[#F59E3F] bg-[#F59E3F]/20 px-3 py-1.5 text-xs font-medium text-[#F1F5FA] hover:bg-[#F59E3F]/30"
             >
               Sign In
             </Link>
@@ -342,7 +342,7 @@ export default function ApprovalsInboxView() {
       ) : (
         <>
           {/* Filter bar */}
-          <div className="flex flex-wrap items-center gap-3 rounded-lg border border-[#30363D] bg-[#161A1F] p-3">
+          <div className="flex flex-wrap items-center gap-3 rounded-lg border border-[#243656] bg-[#0C1628] p-3">
             <div className="flex flex-wrap items-center gap-1.5">
               {STATUS_OPTIONS.map((st) => (
                 <button
@@ -354,8 +354,8 @@ export default function ApprovalsInboxView() {
                   }}
                   className={`rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
                     statusFilter === st
-                      ? "border-[#2F8F83] bg-[#2F8F83]/20 text-[#E6E8EB]"
-                      : "border-[#30363D] bg-[#111418] text-zinc-400 hover:text-zinc-200"
+                      ? "border-[#F59E3F] bg-[#F59E3F]/20 text-[#F1F5FA]"
+                      : "border-[#243656] bg-[#070E1B] text-zinc-400 hover:text-zinc-200"
                   }`}
                 >
                   {st}
@@ -374,7 +374,7 @@ export default function ApprovalsInboxView() {
                 }}
                 placeholder="Filter execution ID..."
                 aria-label="Filter by execution ID"
-                className="h-8 w-44 rounded-md border border-[#30363D] bg-[#111418] px-2.5 font-mono text-xs text-[#E6E8EB] placeholder:text-zinc-500 focus:border-[#2F8F83] focus:outline-none"
+                className="h-8 w-44 rounded-md border border-[#243656] bg-[#070E1B] px-2.5 font-mono text-xs text-[#F1F5FA] placeholder:text-zinc-500 focus:border-[#F59E3F] focus:outline-none"
               />
               <span className="font-mono text-xs text-zinc-500">
                 {totalElements} total
@@ -393,7 +393,7 @@ export default function ApprovalsInboxView() {
           )}
 
           {loading && waits.length === 0 ? (
-            <div className="rounded-lg border border-[#30363D] bg-[#161A1F] p-8 text-center text-xs text-zinc-400">
+            <div className="rounded-lg border border-[#243656] bg-[#0C1628] p-8 text-center text-xs text-zinc-400">
               Loading human waits...
             </div>
           ) : waits.length === 0 ? (
@@ -419,17 +419,17 @@ export default function ApprovalsInboxView() {
                       onClick={() => selectWait(wait)}
                       className={`w-full rounded-lg border p-3.5 text-left transition-colors ${
                         selected
-                          ? "border-[#2F8F83] bg-[#1B2228]"
-                          : "border-[#30363D] bg-[#161A1F] hover:border-[#414850]"
+                          ? "border-[#F59E3F] bg-[#1B2228]"
+                          : "border-[#243656] bg-[#0C1628] hover:border-[#344D78]"
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2">
                           <UserCheck className="h-3.5 w-3.5 text-amber-300" />
-                          <span className="font-mono text-xs font-semibold text-[#E6E8EB]">
+                          <span className="font-mono text-xs font-semibold text-[#F1F5FA]">
                             Wait #{wait.id}
                           </span>
-                          <span className="rounded border border-[#30363D] bg-[#111418] px-1.5 py-0.5 font-mono text-[10px] text-zinc-300">
+                          <span className="rounded border border-[#243656] bg-[#070E1B] px-1.5 py-0.5 font-mono text-[10px] text-zinc-300">
                             {wait.waitType}
                           </span>
                         </div>
@@ -483,11 +483,11 @@ export default function ApprovalsInboxView() {
 
               {/* Selected Wait Detail & Actions */}
               {selectedWait && (
-                <div className="space-y-4 rounded-lg border border-[#30363D] bg-[#161A1F] p-4">
-                  <div className="flex flex-wrap items-start justify-between gap-2 border-b border-[#252A31] pb-3">
+                <div className="space-y-4 rounded-lg border border-[#243656] bg-[#0C1628] p-4">
+                  <div className="flex flex-wrap items-start justify-between gap-2 border-b border-[#1B2B48] pb-3">
                     <div>
                       <div className="flex items-center gap-2">
-                        <h2 className="text-sm font-semibold text-[#E6E8EB]">
+                        <h2 className="text-sm font-semibold text-[#F1F5FA]">
                           Wait #{selectedWait.id} · {selectedWait.waitType}
                         </h2>
                         <span
@@ -501,7 +501,7 @@ export default function ApprovalsInboxView() {
                       <div className="mt-1 flex flex-wrap items-center gap-3 font-mono text-[11px] text-zinc-400">
                         <Link
                           href={`/workflows/${selectedWait.workflowId}`}
-                          className="inline-flex items-center gap-1 text-[#4FB8A9] hover:underline"
+                          className="inline-flex items-center gap-1 text-[#F7B267] hover:underline"
                         >
                           Workflow #{selectedWait.workflowId}
                           <ExternalLink className="h-3 w-3" />
@@ -514,17 +514,17 @@ export default function ApprovalsInboxView() {
                     </div>
                   </div>
 
-                  <div className="rounded-md border border-[#252A31] bg-[#111418] p-3">
+                  <div className="rounded-md border border-[#1B2B48] bg-[#070E1B] p-3">
                     <p className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
                       Prompt
                     </p>
-                    <p className="mt-1 whitespace-pre-wrap text-xs text-[#E6E8EB]">
+                    <p className="mt-1 whitespace-pre-wrap text-xs text-[#F1F5FA]">
                       {selectedWait.prompt}
                     </p>
                   </div>
 
                   <div className="grid grid-cols-2 gap-2.5 text-xs">
-                    <div className="rounded border border-[#252A31] bg-[#111418] p-2.5">
+                    <div className="rounded border border-[#1B2B48] bg-[#070E1B] p-2.5">
                       <p className="text-[10px] uppercase text-zinc-500">
                         Created
                       </p>
@@ -532,7 +532,7 @@ export default function ApprovalsInboxView() {
                         {formatTs(selectedWait.createdAt)}
                       </p>
                     </div>
-                    <div className="rounded border border-[#252A31] bg-[#111418] p-2.5">
+                    <div className="rounded border border-[#1B2B48] bg-[#070E1B] p-2.5">
                       <p className="flex items-center gap-1 text-[10px] uppercase text-zinc-500">
                         <Clock className="h-3 w-3" /> Expires
                       </p>
@@ -542,7 +542,7 @@ export default function ApprovalsInboxView() {
                           : "No timeout"}
                       </p>
                     </div>
-                    <div className="rounded border border-[#252A31] bg-[#111418] p-2.5">
+                    <div className="rounded border border-[#1B2B48] bg-[#070E1B] p-2.5">
                       <p className="text-[10px] uppercase text-zinc-500">
                         Resume Dispatch
                       </p>
@@ -550,7 +550,7 @@ export default function ApprovalsInboxView() {
                         {selectedWait.resumeDispatchStatus}
                       </p>
                     </div>
-                    <div className="rounded border border-[#252A31] bg-[#111418] p-2.5">
+                    <div className="rounded border border-[#1B2B48] bg-[#070E1B] p-2.5">
                       <p className="text-[10px] uppercase text-zinc-500">
                         Responded By
                       </p>
@@ -573,7 +573,7 @@ export default function ApprovalsInboxView() {
                   )}
 
                   {selectedWait.decisionComment && (
-                    <div className="rounded-md border border-[#252A31] bg-[#111418] p-3 text-xs">
+                    <div className="rounded-md border border-[#1B2B48] bg-[#070E1B] p-3 text-xs">
                       <p className="text-[10px] uppercase text-zinc-500">
                         Decision Comment
                       </p>
@@ -584,7 +584,7 @@ export default function ApprovalsInboxView() {
                   )}
 
                   {sanitizedStoredPayload && (
-                    <div className="rounded-md border border-[#252A31] bg-[#111418] p-3 text-xs">
+                    <div className="rounded-md border border-[#1B2B48] bg-[#070E1B] p-3 text-xs">
                       <p className="text-[10px] uppercase text-zinc-500">
                         Recorded Payload (Sensitive Keys Redacted)
                       </p>
@@ -616,8 +616,8 @@ export default function ApprovalsInboxView() {
 
                   {/* PENDING Response Form */}
                   {canRespondToWait(selectedWait) && (
-                    <div className="space-y-3 border-t border-[#252A31] pt-3">
-                      <p className="text-xs font-semibold text-[#E6E8EB]">
+                    <div className="space-y-3 border-t border-[#1B2B48] pt-3">
+                      <p className="text-xs font-semibold text-[#F1F5FA]">
                         {selectedWait.waitType === "APPROVAL"
                           ? "Submit Approval Decision"
                           : "Send External Signal"}
@@ -630,7 +630,7 @@ export default function ApprovalsInboxView() {
                             className="mb-1 block text-[11px] text-zinc-400"
                           >
                             Signal Name (expected:{" "}
-                            <span className="font-mono text-[#4FB8A9]">
+                            <span className="font-mono text-[#F7B267]">
                               {selectedWait.expectedSignalName}
                             </span>
                             )
@@ -640,7 +640,7 @@ export default function ApprovalsInboxView() {
                             type="text"
                             value={signalName}
                             onChange={(e) => setSignalName(e.target.value)}
-                            className="h-8 w-full rounded-md border border-[#30363D] bg-[#111418] px-2.5 font-mono text-xs text-[#E6E8EB] focus:border-[#2F8F83] focus:outline-none"
+                            className="h-8 w-full rounded-md border border-[#243656] bg-[#070E1B] px-2.5 font-mono text-xs text-[#F1F5FA] focus:border-[#F59E3F] focus:outline-none"
                           />
                         </div>
                       )}
@@ -659,7 +659,7 @@ export default function ApprovalsInboxView() {
                           value={comment}
                           onChange={(e) => setComment(e.target.value)}
                           placeholder="Reason or audit note"
-                          className="h-8 w-full rounded-md border border-[#30363D] bg-[#111418] px-2.5 text-xs text-[#E6E8EB] placeholder:text-zinc-500 focus:border-[#2F8F83] focus:outline-none"
+                          className="h-8 w-full rounded-md border border-[#243656] bg-[#070E1B] px-2.5 text-xs text-[#F1F5FA] placeholder:text-zinc-500 focus:border-[#F59E3F] focus:outline-none"
                         />
                       </div>
 
@@ -677,7 +677,7 @@ export default function ApprovalsInboxView() {
                           value={payloadJson}
                           onChange={(e) => setPayloadJson(e.target.value)}
                           placeholder='{"ticket": "CHG-101", "approvedEnv": "prod"}'
-                          className="w-full rounded-md border border-[#30363D] bg-[#111418] p-2.5 font-mono text-xs text-[#E6E8EB] placeholder:text-zinc-500 focus:border-[#2F8F83] focus:outline-none"
+                          className="w-full rounded-md border border-[#243656] bg-[#070E1B] p-2.5 font-mono text-xs text-[#F1F5FA] placeholder:text-zinc-500 focus:border-[#F59E3F] focus:outline-none"
                         />
                       </div>
 
@@ -734,7 +734,7 @@ export default function ApprovalsInboxView() {
 
                   {/* FAILED Resume Dispatch Recovery */}
                   {canRetryResumeWait(selectedWait) && (
-                    <div className="border-t border-[#252A31] pt-3">
+                    <div className="border-t border-[#1B2B48] pt-3">
                       <Button
                         variant="contained"
                         color="warning"

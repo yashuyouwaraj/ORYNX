@@ -381,7 +381,7 @@ export default function WebhookTriggersView() {
             </div>
             <Link
               href="/login"
-              className="rounded-md border border-[#2F8F83] bg-[#2F8F83]/20 px-3 py-1.5 text-xs font-medium text-[#E6E8EB] hover:bg-[#2F8F83]/30"
+              className="rounded-md border border-[#F59E3F] bg-[#F59E3F]/20 px-3 py-1.5 text-xs font-medium text-[#F1F5FA] hover:bg-[#F59E3F]/30"
             >
               Sign In
             </Link>
@@ -407,7 +407,7 @@ export default function WebhookTriggersView() {
                     rest and will never be shown again.
                   </p>
                   <div className="flex items-center gap-2 pt-1">
-                    <code className="rounded border border-amber-500/30 bg-[#111418] px-2.5 py-1 font-mono text-[11px] text-amber-200">
+                    <code className="rounded border border-amber-500/30 bg-[#070E1B] px-2.5 py-1 font-mono text-[11px] text-amber-200">
                       {oneTimeSecret.secret}
                     </code>
                     <button
@@ -415,11 +415,11 @@ export default function WebhookTriggersView() {
                       onClick={() =>
                         copyToClipboard("one-time-secret", oneTimeSecret.secret)
                       }
-                      className="inline-flex items-center gap-1 rounded border border-[#30363D] bg-[#20252B] px-2 py-1 text-[11px] text-zinc-200 hover:border-[#2F8F83]"
+                      className="inline-flex items-center gap-1 rounded border border-[#243656] bg-[#12203A] px-2 py-1 text-[11px] text-zinc-200 hover:border-[#F59E3F]"
                     >
                       {copiedKey === "one-time-secret" ? (
                         <>
-                          <Check className="h-3 w-3 text-[#4FB8A9]" />
+                          <Check className="h-3 w-3 text-[#F7B267]" />
                           Copied
                         </>
                       ) : (
@@ -447,7 +447,7 @@ export default function WebhookTriggersView() {
           {showCreateForm && (
             <form
               onSubmit={(e) => void handleCreate(e)}
-              className="space-y-3 rounded-lg border border-[#30363D] bg-[#161A1F] p-4"
+              className="space-y-3 rounded-lg border border-[#243656] bg-[#0C1628] p-4"
             >
               <p className="text-xs font-semibold uppercase tracking-wider text-zinc-300">
                 Register Inbound Webhook Trigger
@@ -476,7 +476,7 @@ export default function WebhookTriggersView() {
                       id="wh-workflow-id"
                       value={workflowIdInput}
                       onChange={(e) => setWorkflowIdInput(e.target.value)}
-                      className="h-8 w-full rounded-md border border-[#30363D] bg-[#111418] px-2.5 text-xs text-[#E6E8EB] focus:border-[#2F8F83] focus:outline-none"
+                      className="h-8 w-full rounded-md border border-[#243656] bg-[#070E1B] px-2.5 text-xs text-[#F1F5FA] focus:border-[#F59E3F] focus:outline-none"
                     >
                       <option value="">Select workflow...</option>
                       {workflows.map((wf) => (
@@ -493,7 +493,7 @@ export default function WebhookTriggersView() {
                       value={workflowIdInput}
                       onChange={(e) => setWorkflowIdInput(e.target.value)}
                       placeholder="Workflow ID"
-                      className="h-8 w-full rounded-md border border-[#30363D] bg-[#111418] px-2.5 font-mono text-xs text-[#E6E8EB] focus:border-[#2F8F83] focus:outline-none"
+                      className="h-8 w-full rounded-md border border-[#243656] bg-[#070E1B] px-2.5 font-mono text-xs text-[#F1F5FA] focus:border-[#F59E3F] focus:outline-none"
                     />
                   )}
                 </div>
@@ -511,7 +511,7 @@ export default function WebhookTriggersView() {
                     value={triggerKey}
                     onChange={(e) => setTriggerKey(e.target.value)}
                     placeholder="github-deploy-hook"
-                    className="h-8 w-full rounded-md border border-[#30363D] bg-[#111418] px-2.5 font-mono text-xs text-[#E6E8EB] focus:border-[#2F8F83] focus:outline-none"
+                    className="h-8 w-full rounded-md border border-[#243656] bg-[#070E1B] px-2.5 font-mono text-xs text-[#F1F5FA] focus:border-[#F59E3F] focus:outline-none"
                   />
                 </div>
 
@@ -529,7 +529,7 @@ export default function WebhookTriggersView() {
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     placeholder="GitHub Production Push"
-                    className="h-8 w-full rounded-md border border-[#30363D] bg-[#111418] px-2.5 text-xs text-[#E6E8EB] focus:border-[#2F8F83] focus:outline-none"
+                    className="h-8 w-full rounded-md border border-[#243656] bg-[#070E1B] px-2.5 text-xs text-[#F1F5FA] focus:border-[#F59E3F] focus:outline-none"
                   />
                 </div>
 
@@ -546,7 +546,7 @@ export default function WebhookTriggersView() {
                     value={eventType}
                     onChange={(e) => setEventType(e.target.value)}
                     placeholder="push"
-                    className="h-8 w-full rounded-md border border-[#30363D] bg-[#111418] px-2.5 font-mono text-xs text-[#E6E8EB] focus:border-[#2F8F83] focus:outline-none"
+                    className="h-8 w-full rounded-md border border-[#243656] bg-[#070E1B] px-2.5 font-mono text-xs text-[#F1F5FA] focus:border-[#F59E3F] focus:outline-none"
                   />
                 </div>
 
@@ -564,7 +564,7 @@ export default function WebhookTriggersView() {
                     max={3600}
                     value={replayWindowSeconds}
                     onChange={(e) => setReplayWindowSeconds(e.target.value)}
-                    className="h-8 w-full rounded-md border border-[#30363D] bg-[#111418] px-2.5 font-mono text-xs text-[#E6E8EB] focus:border-[#2F8F83] focus:outline-none"
+                    className="h-8 w-full rounded-md border border-[#243656] bg-[#070E1B] px-2.5 font-mono text-xs text-[#F1F5FA] focus:border-[#F59E3F] focus:outline-none"
                   />
                 </div>
 
@@ -582,7 +582,7 @@ export default function WebhookTriggersView() {
                     value={signingSecretInput}
                     onChange={(e) => setSigningSecretInput(e.target.value)}
                     placeholder="Leave blank to auto-generate"
-                    className="h-8 w-full rounded-md border border-[#30363D] bg-[#111418] px-2.5 font-mono text-xs text-[#E6E8EB] focus:border-[#2F8F83] focus:outline-none"
+                    className="h-8 w-full rounded-md border border-[#243656] bg-[#070E1B] px-2.5 font-mono text-xs text-[#F1F5FA] focus:border-[#F59E3F] focus:outline-none"
                   />
                 </div>
               </div>
@@ -639,7 +639,7 @@ export default function WebhookTriggersView() {
           )}
 
           {loading && triggers.length === 0 ? (
-            <div className="rounded-lg border border-[#30363D] bg-[#161A1F] p-8 text-center text-xs text-zinc-400">
+            <div className="rounded-lg border border-[#243656] bg-[#0C1628] p-8 text-center text-xs text-zinc-400">
               Loading webhook triggers...
             </div>
           ) : triggers.length === 0 ? (
@@ -663,14 +663,14 @@ export default function WebhookTriggersView() {
                       }}
                       className={`w-full rounded-lg border p-3.5 text-left transition-colors ${
                         selected
-                          ? "border-[#2F8F83] bg-[#1B2228]"
-                          : "border-[#30363D] bg-[#161A1F] hover:border-[#414850]"
+                          ? "border-[#F59E3F] bg-[#1B2228]"
+                          : "border-[#243656] bg-[#0C1628] hover:border-[#344D78]"
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2">
-                          <Webhook className="h-3.5 w-3.5 text-[#4FB8A9]" />
-                          <span className="text-xs font-semibold text-[#E6E8EB]">
+                          <Webhook className="h-3.5 w-3.5 text-[#F7B267]" />
+                          <span className="text-xs font-semibold text-[#F1F5FA]">
                             {trigger.name}
                           </span>
                         </div>
@@ -722,16 +722,16 @@ export default function WebhookTriggersView() {
 
               {/* Selected Trigger Detail + Delivery Audit History */}
               {selectedTrigger && (
-                <div className="space-y-4 rounded-lg border border-[#30363D] bg-[#161A1F] p-4">
-                  <div className="flex flex-wrap items-start justify-between gap-2 border-b border-[#252A31] pb-3">
+                <div className="space-y-4 rounded-lg border border-[#243656] bg-[#0C1628] p-4">
+                  <div className="flex flex-wrap items-start justify-between gap-2 border-b border-[#1B2B48] pb-3">
                     <div>
-                      <h2 className="text-sm font-semibold text-[#E6E8EB]">
+                      <h2 className="text-sm font-semibold text-[#F1F5FA]">
                         {selectedTrigger.name}
                       </h2>
                       <div className="mt-1 flex flex-wrap items-center gap-3 font-mono text-[11px] text-zinc-400">
                         <Link
                           href={`/workflows/${selectedTrigger.workflowId}`}
-                          className="inline-flex items-center gap-1 text-[#4FB8A9] hover:underline"
+                          className="inline-flex items-center gap-1 text-[#F7B267] hover:underline"
                         >
                           Workflow #{selectedTrigger.workflowId}
                           <ExternalLink className="h-3 w-3" />
@@ -766,12 +766,12 @@ export default function WebhookTriggersView() {
                     </div>
                   </div>
 
-                  <div className="rounded-md border border-[#252A31] bg-[#111418] p-3 text-xs">
+                  <div className="rounded-md border border-[#1B2B48] bg-[#070E1B] p-3 text-xs">
                     <p className="text-[10px] uppercase text-zinc-500">
                       Ingress Endpoint (HMAC-SHA256 Signed)
                     </p>
                     <div className="mt-1 flex items-center justify-between gap-2">
-                      <code className="truncate font-mono text-[11px] text-[#4FB8A9]">
+                      <code className="truncate font-mono text-[11px] text-[#F7B267]">
                         POST {buildWebhookIngressPath(selectedTrigger.triggerKey)}
                       </code>
                       <button
@@ -782,11 +782,11 @@ export default function WebhookTriggersView() {
                             buildWebhookIngressPath(selectedTrigger.triggerKey),
                           )
                         }
-                        className="inline-flex shrink-0 items-center gap-1 rounded border border-[#30363D] bg-[#20252B] px-2 py-0.5 text-[10px] text-zinc-300 hover:border-[#2F8F83]"
+                        className="inline-flex shrink-0 items-center gap-1 rounded border border-[#243656] bg-[#12203A] px-2 py-0.5 text-[10px] text-zinc-300 hover:border-[#F59E3F]"
                       >
                         {copiedKey === "ingress-path" ? (
                           <>
-                            <Check className="h-3 w-3 text-[#4FB8A9]" />
+                            <Check className="h-3 w-3 text-[#F7B267]" />
                             Copied
                           </>
                         ) : (
@@ -802,14 +802,14 @@ export default function WebhookTriggersView() {
                   {/* Delivery Audit History */}
                   <div className="space-y-2">
                     <div className="flex items-center justify-between">
-                      <p className="text-xs font-semibold text-[#E6E8EB]">
+                      <p className="text-xs font-semibold text-[#F1F5FA]">
                         Delivery Audit History
                       </p>
                       <button
                         type="button"
                         onClick={refreshDeliveries}
                         disabled={deliveriesLoading}
-                        className="text-[11px] text-[#4FB8A9] hover:underline disabled:opacity-50"
+                        className="text-[11px] text-[#F7B267] hover:underline disabled:opacity-50"
                       >
                         Refresh deliveries
                       </button>
@@ -829,7 +829,7 @@ export default function WebhookTriggersView() {
                         Loading deliveries...
                       </p>
                     ) : deliveries.length === 0 ? (
-                      <p className="rounded border border-[#252A31] bg-[#111418] py-6 text-center text-xs text-zinc-500">
+                      <p className="rounded border border-[#1B2B48] bg-[#070E1B] py-6 text-center text-xs text-zinc-500">
                         No webhook deliveries recorded for this trigger yet.
                       </p>
                     ) : (
@@ -837,7 +837,7 @@ export default function WebhookTriggersView() {
                         {deliveries.map((d) => (
                           <div
                             key={d.id}
-                            className="rounded-md border border-[#252A31] bg-[#111418] p-2.5 text-xs"
+                            className="rounded-md border border-[#1B2B48] bg-[#070E1B] p-2.5 text-xs"
                           >
                             <div className="flex items-center justify-between gap-2">
                               <span className="truncate font-mono text-[11px] text-zinc-200">
@@ -857,7 +857,7 @@ export default function WebhookTriggersView() {
                               {d.executionId && (
                                 <Link
                                   href={`/workflows/${selectedTrigger.workflowId}`}
-                                  className="text-[#4FB8A9] hover:underline"
+                                  className="text-[#F7B267] hover:underline"
                                 >
                                   Exec #{d.executionId}
                                 </Link>

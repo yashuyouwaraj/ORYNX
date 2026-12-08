@@ -465,10 +465,10 @@ export default function WorkflowManagementView() {
       </StatStrip>
 
       {/* Search, Filter & Sort Toolbar */}
-      <div className="flex flex-col gap-3 rounded-lg border border-[#30363D] bg-[#161A1F] p-3 lg:flex-row lg:items-center lg:justify-between">
+      <div className="flex flex-col gap-3 rounded-lg border border-[#243656] bg-[#0C1628] p-3 lg:flex-row lg:items-center lg:justify-between">
         <div className="relative flex-1">
           <Search
-            className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#9AA3AD]"
+            className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#9FB1CA]"
             aria-hidden="true"
           />
           <input
@@ -477,14 +477,14 @@ export default function WorkflowManagementView() {
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search workflows by name, goal, or ID..."
             aria-label="Search workflows"
-            className="h-9 w-full rounded-md border border-[#30363D] bg-[#111418] pl-9 pr-8 text-xs text-[#E6E8EB] placeholder:text-[#737D88] focus:border-[#2F8F83] focus:outline-none"
+            className="h-9 w-full rounded-md border border-[#243656] bg-[#070E1B] pl-9 pr-8 text-xs text-[#F1F5FA] placeholder:text-[#7489A8] focus:border-[#F59E3F] focus:outline-none"
           />
           {searchQuery && (
             <button
               type="button"
               onClick={() => setSearchQuery("")}
               aria-label="Clear search"
-              className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-[#9AA3AD] hover:text-[#E6E8EB]"
+              className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-[#9FB1CA] hover:text-[#F1F5FA]"
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -492,7 +492,7 @@ export default function WorkflowManagementView() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <label className="flex items-center gap-1.5 text-xs text-[#9AA3AD]">
+          <label className="flex items-center gap-1.5 text-xs text-[#9FB1CA]">
             <span>Status</span>
             <select
               aria-label="Filter by workflow status"
@@ -501,7 +501,7 @@ export default function WorkflowManagementView() {
                 setPage(0);
                 setStatusFilter(e.target.value as WorkflowStatusFilter);
               }}
-              className="h-9 rounded-md border border-[#30363D] bg-[#111418] px-2.5 text-xs text-[#E6E8EB] focus:border-[#2F8F83] focus:outline-none"
+              className="h-9 rounded-md border border-[#243656] bg-[#070E1B] px-2.5 text-xs text-[#F1F5FA] focus:border-[#F59E3F] focus:outline-none"
             >
               {WORKFLOW_STATUS_OPTIONS.map((status) => (
                 <option key={status} value={status}>
@@ -511,13 +511,13 @@ export default function WorkflowManagementView() {
             </select>
           </label>
 
-          <label className="flex items-center gap-1.5 text-xs text-[#9AA3AD]">
+          <label className="flex items-center gap-1.5 text-xs text-[#9FB1CA]">
             <span>Sort</span>
             <select
               aria-label="Sort workflows"
               value={sortKey}
               onChange={(e) => setSortKey(e.target.value as WorkflowSortKey)}
-              className="h-9 rounded-md border border-[#30363D] bg-[#111418] px-2.5 text-xs text-[#E6E8EB] focus:border-[#2F8F83] focus:outline-none"
+              className="h-9 rounded-md border border-[#243656] bg-[#070E1B] px-2.5 text-xs text-[#F1F5FA] focus:border-[#F59E3F] focus:outline-none"
             >
               {WORKFLOW_SORT_OPTIONS.map((opt) => (
                 <option key={opt.value} value={opt.value}>
@@ -587,12 +587,12 @@ export default function WorkflowManagementView() {
           }
         />
       ) : (
-        <div className="overflow-hidden rounded-lg border border-[#30363D] bg-[#161A1F]">
+        <div className="overflow-hidden rounded-lg border border-[#243656] bg-[#0C1628]">
           {/* Desktop Table */}
           <div className="hidden overflow-x-auto md:block">
             <table className="w-full border-collapse text-left text-xs">
               <thead>
-                <tr className="border-b border-[#30363D] bg-[#20252B] text-[11px] font-medium uppercase tracking-wider text-[#9AA3AD]">
+                <tr className="border-b border-[#243656] bg-[#12203A] text-[11px] font-medium uppercase tracking-wider text-[#9FB1CA]">
                   <th className="px-4 py-2.5">Workflow</th>
                   <th className="px-3 py-2.5">Status</th>
                   <th className="px-3 py-2.5">Trigger / Deps</th>
@@ -601,7 +601,7 @@ export default function WorkflowManagementView() {
                   <th className="px-4 py-2.5 text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#252A31]">
+              <tbody className="divide-y divide-[#1B2B48]">
                 {visibleWorkflows.map((wf) => {
                   const busy = actionBusyId === wf.id;
                   const actions = getAvailableLifecycleActions(wf.status);
@@ -610,21 +610,21 @@ export default function WorkflowManagementView() {
                   return (
                     <tr
                       key={wf.id}
-                      className="transition-colors hover:bg-[#20252B]/70"
+                      className="transition-colors hover:bg-[#12203A]/70"
                     >
                       <td className="max-w-[380px] px-4 py-3">
                         <div className="flex items-center gap-2">
-                          <span className="shrink-0 rounded border border-[#30363D] bg-[#111418] px-1.5 py-0.5 font-mono text-[11px] text-[#9AA3AD]">
+                          <span className="shrink-0 rounded border border-[#243656] bg-[#070E1B] px-1.5 py-0.5 font-mono text-[11px] text-[#9FB1CA]">
                             #{wf.id}
                           </span>
                           <Link
                             href={`/workflows/${wf.id}`}
-                            className="truncate font-medium text-[#E6E8EB] transition-colors hover:text-[#4FB8A9]"
+                            className="truncate font-medium text-[#F1F5FA] transition-colors hover:text-[#F7B267]"
                           >
                             {wf.name}
                           </Link>
                         </div>
-                        <p className="mt-1 truncate text-[11px] text-[#9AA3AD]">
+                        <p className="mt-1 truncate text-[11px] text-[#9FB1CA]">
                           {wf.goal || "No goal description provided"}
                         </p>
                       </td>
@@ -633,7 +633,7 @@ export default function WorkflowManagementView() {
                         <StatusBadge status={wf.status} />
                       </td>
 
-                      <td className="whitespace-nowrap px-3 py-3 font-mono text-[11px] text-[#9AA3AD]">
+                      <td className="whitespace-nowrap px-3 py-3 font-mono text-[11px] text-[#9FB1CA]">
                         {wf.dependsOnWorkflow?.id
                           ? `Depends on #${wf.dependsOnWorkflow.id}`
                           : wf.scheduled
@@ -641,11 +641,11 @@ export default function WorkflowManagementView() {
                             : "On-demand"}
                       </td>
 
-                      <td className="whitespace-nowrap px-3 py-3 font-mono text-[11px] text-[#9AA3AD]">
+                      <td className="whitespace-nowrap px-3 py-3 font-mono text-[11px] text-[#9FB1CA]">
                         {formatEpochTimestamp(wf.startedAt)}
                       </td>
 
-                      <td className="whitespace-nowrap px-3 py-3 font-mono text-[11px] tabular-nums text-[#E6E8EB]">
+                      <td className="whitespace-nowrap px-3 py-3 font-mono text-[11px] tabular-nums text-[#F1F5FA]">
                         {formatDurationMs(wf.startedAt, wf.completedAt)}
                       </td>
 
@@ -667,7 +667,7 @@ export default function WorkflowManagementView() {
 
                           <Link
                             href={`/workflows/${wf.id}`}
-                            className="inline-flex h-7 items-center gap-1 rounded border border-[#30363D] bg-[#111418] px-2.5 text-[11px] font-medium text-[#E6E8EB] transition-colors hover:border-[#2F8F83]/60 hover:text-[#4FB8A9]"
+                            className="inline-flex h-7 items-center gap-1 rounded border border-[#243656] bg-[#070E1B] px-2.5 text-[11px] font-medium text-[#F1F5FA] transition-colors hover:border-[#F59E3F]/60 hover:text-[#F7B267]"
                           >
                             Inspect
                             <ArrowRight className="h-3 w-3" aria-hidden="true" />
@@ -681,7 +681,7 @@ export default function WorkflowManagementView() {
                               setMenuWorkflow(wf);
                             }}
                           >
-                            <MoreHorizontal className="h-4 w-4 text-[#9AA3AD]" />
+                            <MoreHorizontal className="h-4 w-4 text-[#9FB1CA]" />
                           </IconButton>
                         </div>
                       </td>
@@ -693,30 +693,30 @@ export default function WorkflowManagementView() {
           </div>
 
           {/* Mobile Compact List */}
-          <div className="divide-y divide-[#252A31] md:hidden">
+          <div className="divide-y divide-[#1B2B48] md:hidden">
             {visibleWorkflows.map((wf) => (
               <div key={wf.id} className="space-y-2.5 p-3.5">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
-                      <span className="rounded border border-[#30363D] bg-[#111418] px-1.5 py-0.5 font-mono text-[11px] text-[#9AA3AD]">
+                      <span className="rounded border border-[#243656] bg-[#070E1B] px-1.5 py-0.5 font-mono text-[11px] text-[#9FB1CA]">
                         #{wf.id}
                       </span>
                       <Link
                         href={`/workflows/${wf.id}`}
-                        className="truncate text-xs font-medium text-[#E6E8EB] hover:text-[#4FB8A9]"
+                        className="truncate text-xs font-medium text-[#F1F5FA] hover:text-[#F7B267]"
                       >
                         {wf.name}
                       </Link>
                     </div>
-                    <p className="mt-1 line-clamp-2 text-[11px] text-[#9AA3AD]">
+                    <p className="mt-1 line-clamp-2 text-[11px] text-[#9FB1CA]">
                       {wf.goal || "No goal description provided"}
                     </p>
                   </div>
                   <StatusBadge status={wf.status} />
                 </div>
 
-                <div className="flex items-center justify-between gap-2 text-[11px] text-[#9AA3AD]">
+                <div className="flex items-center justify-between gap-2 text-[11px] text-[#9FB1CA]">
                   <span className="font-mono">
                     {formatEpochTimestamp(wf.startedAt)} ·{" "}
                     {formatDurationMs(wf.startedAt, wf.completedAt)}
@@ -724,7 +724,7 @@ export default function WorkflowManagementView() {
                   <div className="flex items-center gap-1.5">
                     <Link
                       href={`/workflows/${wf.id}`}
-                      className="rounded border border-[#30363D] bg-[#111418] px-2 py-1 text-[11px] font-medium text-[#E6E8EB] hover:border-[#2F8F83]"
+                      className="rounded border border-[#243656] bg-[#070E1B] px-2 py-1 text-[11px] font-medium text-[#F1F5FA] hover:border-[#F59E3F]"
                     >
                       Inspect
                     </Link>
@@ -736,7 +736,7 @@ export default function WorkflowManagementView() {
                         setMenuWorkflow(wf);
                       }}
                     >
-                      <MoreHorizontal className="h-4 w-4 text-[#9AA3AD]" />
+                      <MoreHorizontal className="h-4 w-4 text-[#9FB1CA]" />
                     </IconButton>
                   </div>
                 </div>
@@ -745,10 +745,10 @@ export default function WorkflowManagementView() {
           </div>
 
           {/* Pagination & Capability Footer */}
-          <div className="flex flex-col gap-2 border-t border-[#30363D] bg-[#20252B]/50 px-4 py-2.5 text-[11px] text-[#9AA3AD] sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-col gap-2 border-t border-[#243656] bg-[#12203A]/50 px-4 py-2.5 text-[11px] text-[#9FB1CA] sm:flex-row sm:items-center sm:justify-between">
             <div className="flex items-center gap-1.5">
               <Tooltip title="Metadata editing, deletion, and version history are not exposed by orchestrator-service.">
-                <Info className="h-3.5 w-3.5 shrink-0 text-[#737D88]" aria-hidden="true" />
+                <Info className="h-3.5 w-3.5 shrink-0 text-[#7489A8]" aria-hidden="true" />
               </Tooltip>
               <span>
                 Showing {visibleWorkflows.length} workflow(s) on page {page + 1}
@@ -789,9 +789,9 @@ export default function WorkflowManagementView() {
         slotProps={{
           paper: {
             sx: {
-              backgroundColor: "#20252B",
-              border: "1px solid #30363D",
-              color: "#E6E8EB",
+              backgroundColor: "#12203A",
+              border: "1px solid #243656",
+              color: "#F1F5FA",
               minWidth: 210,
             },
           },
@@ -807,7 +807,7 @@ export default function WorkflowManagementView() {
               }}
             >
               <ListItemIcon>
-                <ExternalLink className="h-3.5 w-3.5 text-[#4FB8A9]" />
+                <ExternalLink className="h-3.5 w-3.5 text-[#F7B267]" />
               </ListItemIcon>
               <ListItemText>
                 <span className="text-xs">View Workflow Detail</span>
@@ -822,7 +822,7 @@ export default function WorkflowManagementView() {
               }}
             >
               <ListItemIcon>
-                <GitBranch className="h-3.5 w-3.5 text-[#9AA3AD]" />
+                <GitBranch className="h-3.5 w-3.5 text-[#9FB1CA]" />
               </ListItemIcon>
               <ListItemText>
                 <span className="text-xs">Edit in Designer</span>
@@ -831,7 +831,7 @@ export default function WorkflowManagementView() {
 
             <MenuItem onClick={() => openDuplicateModal(menuWorkflow)}>
               <ListItemIcon>
-                <Copy className="h-3.5 w-3.5 text-[#9AA3AD]" />
+                <Copy className="h-3.5 w-3.5 text-[#9FB1CA]" />
               </ListItemIcon>
               <ListItemText>
                 <span className="text-xs">Duplicate Workflow...</span>
@@ -840,7 +840,7 @@ export default function WorkflowManagementView() {
 
             {(getAvailableLifecycleActions(menuWorkflow.status).immediate.length > 0 ||
               getAvailableLifecycleActions(menuWorkflow.status).confirmRequired.length > 0) && (
-              <Divider sx={{ borderColor: "#30363D", my: 0.5 }} />
+              <Divider sx={{ borderColor: "#243656", my: 0.5 }} />
             )}
 
             {getAvailableLifecycleActions(menuWorkflow.status).immediate.map(
@@ -907,17 +907,17 @@ export default function WorkflowManagementView() {
             e.preventDefault();
             void handleCreateSubmit();
           }}
-          className="border border-[#30363D] bg-[#161A1F] p-5"
+          className="border border-[#243656] bg-[#0C1628] p-5"
         >
-          <div className="flex items-center justify-between border-b border-[#30363D] pb-3">
+          <div className="flex items-center justify-between border-b border-[#243656] pb-3">
             <div>
               <h2
                 id="create-workflow-dialog-title"
-                className="text-sm font-semibold text-[#E6E8EB]"
+                className="text-sm font-semibold text-[#F1F5FA]"
               >
                 Create Workflow
               </h2>
-              <p className="mt-0.5 text-xs text-[#9AA3AD]">
+              <p className="mt-0.5 text-xs text-[#9FB1CA]">
                 Register a workflow resource in orchestrator-service or open the DAG Designer.
               </p>
             </div>
@@ -925,7 +925,7 @@ export default function WorkflowManagementView() {
               aria-label="Close create dialog"
               onClick={() => !creating && setCreateOpen(false)}
             >
-              <X className="h-4 w-4 text-[#9AA3AD]" />
+              <X className="h-4 w-4 text-[#9FB1CA]" />
             </IconButton>
           </div>
 
@@ -937,7 +937,7 @@ export default function WorkflowManagementView() {
             <div>
               <label
                 htmlFor="new-workflow-name"
-                className="block text-[11px] font-medium uppercase tracking-wider text-[#9AA3AD]"
+                className="block text-[11px] font-medium uppercase tracking-wider text-[#9FB1CA]"
               >
                 Workflow Name
               </label>
@@ -947,14 +947,14 @@ export default function WorkflowManagementView() {
                 value={createName}
                 onChange={(e) => setCreateName(e.target.value)}
                 placeholder="e.g. nightly-ledger-reconciliation"
-                className="mt-1 h-9 w-full rounded-md border border-[#30363D] bg-[#111418] px-3 text-xs text-[#E6E8EB] placeholder:text-[#737D88] focus:border-[#2F8F83] focus:outline-none"
+                className="mt-1 h-9 w-full rounded-md border border-[#243656] bg-[#070E1B] px-3 text-xs text-[#F1F5FA] placeholder:text-[#7489A8] focus:border-[#F59E3F] focus:outline-none"
               />
             </div>
 
             <div>
               <label
                 htmlFor="new-workflow-goal"
-                className="block text-[11px] font-medium uppercase tracking-wider text-[#9AA3AD]"
+                className="block text-[11px] font-medium uppercase tracking-wider text-[#9FB1CA]"
               >
                 Goal / Description
               </label>
@@ -964,12 +964,12 @@ export default function WorkflowManagementView() {
                 value={createGoal}
                 onChange={(e) => setCreateGoal(e.target.value)}
                 placeholder="Describe what this workflow orchestrates..."
-                className="mt-1 w-full rounded-md border border-[#30363D] bg-[#111418] p-3 text-xs text-[#E6E8EB] placeholder:text-[#737D88] focus:border-[#2F8F83] focus:outline-none"
+                className="mt-1 w-full rounded-md border border-[#243656] bg-[#070E1B] p-3 text-xs text-[#F1F5FA] placeholder:text-[#7489A8] focus:border-[#F59E3F] focus:outline-none"
               />
             </div>
           </div>
 
-          <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-[#30363D] pt-3">
+          <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-[#243656] pt-3">
             <Link href="/designer" onClick={() => setCreateOpen(false)}>
               <Button
                 variant="outlined"
@@ -1015,17 +1015,17 @@ export default function WorkflowManagementView() {
             e.preventDefault();
             void handleDuplicateSubmit();
           }}
-          className="border border-[#30363D] bg-[#161A1F] p-5"
+          className="border border-[#243656] bg-[#0C1628] p-5"
         >
-          <div className="flex items-center justify-between border-b border-[#30363D] pb-3">
+          <div className="flex items-center justify-between border-b border-[#243656] pb-3">
             <div>
               <h2
                 id="duplicate-workflow-dialog-title"
-                className="text-sm font-semibold text-[#E6E8EB]"
+                className="text-sm font-semibold text-[#F1F5FA]"
               >
                 Duplicate Workflow #{duplicateTarget?.id}
               </h2>
-              <p className="mt-0.5 text-xs text-[#9AA3AD]">
+              <p className="mt-0.5 text-xs text-[#9FB1CA]">
                 Creates an independent CREATED workflow with the task DAG definition. Execution history, runtime state, and raw credentials are excluded.
               </p>
             </div>
@@ -1033,7 +1033,7 @@ export default function WorkflowManagementView() {
               aria-label="Close duplicate dialog"
               onClick={() => !duplicating && setDuplicateTarget(null)}
             >
-              <X className="h-4 w-4 text-[#9AA3AD]" />
+              <X className="h-4 w-4 text-[#9FB1CA]" />
             </IconButton>
           </div>
 
@@ -1045,7 +1045,7 @@ export default function WorkflowManagementView() {
             <div>
               <label
                 htmlFor="duplicate-workflow-name"
-                className="block text-[11px] font-medium uppercase tracking-wider text-[#9AA3AD]"
+                className="block text-[11px] font-medium uppercase tracking-wider text-[#9FB1CA]"
               >
                 New Workflow Name
               </label>
@@ -1054,14 +1054,14 @@ export default function WorkflowManagementView() {
                 type="text"
                 value={duplicateName}
                 onChange={(e) => setDuplicateName(e.target.value)}
-                className="mt-1 h-9 w-full rounded-md border border-[#30363D] bg-[#111418] px-3 text-xs text-[#E6E8EB] focus:border-[#2F8F83] focus:outline-none"
+                className="mt-1 h-9 w-full rounded-md border border-[#243656] bg-[#070E1B] px-3 text-xs text-[#F1F5FA] focus:border-[#F59E3F] focus:outline-none"
               />
             </div>
 
             <div>
               <label
                 htmlFor="duplicate-workflow-goal"
-                className="block text-[11px] font-medium uppercase tracking-wider text-[#9AA3AD]"
+                className="block text-[11px] font-medium uppercase tracking-wider text-[#9FB1CA]"
               >
                 Goal / Description
               </label>
@@ -1070,12 +1070,12 @@ export default function WorkflowManagementView() {
                 rows={3}
                 value={duplicateGoal}
                 onChange={(e) => setDuplicateGoal(e.target.value)}
-                className="mt-1 w-full rounded-md border border-[#30363D] bg-[#111418] p-3 text-xs text-[#E6E8EB] focus:border-[#2F8F83] focus:outline-none"
+                className="mt-1 w-full rounded-md border border-[#243656] bg-[#070E1B] p-3 text-xs text-[#F1F5FA] focus:border-[#F59E3F] focus:outline-none"
               />
             </div>
           </div>
 
-          <div className="mt-5 flex items-center justify-end gap-2 border-t border-[#30363D] pt-3">
+          <div className="mt-5 flex items-center justify-end gap-2 border-t border-[#243656] pt-3">
             <Button
               variant="outlined"
               size="small"
@@ -1105,15 +1105,15 @@ export default function WorkflowManagementView() {
         fullWidth
         aria-labelledby="cancel-workflow-dialog-title"
       >
-        <div className="border border-[#30363D] bg-[#161A1F] p-5">
+        <div className="border border-[#243656] bg-[#0C1628] p-5">
           <h2
             id="cancel-workflow-dialog-title"
-            className="text-sm font-semibold text-[#E6E8EB]"
+            className="text-sm font-semibold text-[#F1F5FA]"
           >
             Cancel Workflow #{cancelTarget?.id}?
           </h2>
-          <p className="mt-2 text-xs leading-5 text-[#9AA3AD]">
-            Cancelling <span className="font-medium text-[#E6E8EB]">{cancelTarget?.name}</span>{" "}
+          <p className="mt-2 text-xs leading-5 text-[#9FB1CA]">
+            Cancelling <span className="font-medium text-[#F1F5FA]">{cancelTarget?.name}</span>{" "}
             transitions it to <code className="font-mono">CANCELLED</code> and halts active execution. This action cannot be undone.
           </p>
           <div className="mt-5 flex items-center justify-end gap-2">

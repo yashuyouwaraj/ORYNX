@@ -289,13 +289,13 @@ export default function AgentRegistryView() {
           subtitle="Tenant-scoped autonomous agent identities, capability allowlists, and lifecycle status."
         />
         <EmptyState
-          icon={<Bot className="h-6 w-6 text-[#9AA3AD]" />}
+          icon={<Bot className="h-6 w-6 text-[#9FB1CA]" />}
           title="Sign in required"
           description="Authenticate to view and manage your tenant's registered agents."
           action={
             <Link
               href="/login"
-              className="inline-flex items-center rounded-md border border-[#2F8F83] bg-[#2F8F83]/15 px-3 py-1.5 text-xs font-medium text-[#4FB8A9] hover:bg-[#2F8F83]/25"
+              className="inline-flex items-center rounded-md border border-[#F59E3F] bg-[#F59E3F]/15 px-3 py-1.5 text-xs font-medium text-[#F7B267] hover:bg-[#F59E3F]/25"
             >
               Sign in
             </Link>
@@ -380,13 +380,13 @@ export default function AgentRegistryView() {
       {showCreateForm && (
         <form
           onSubmit={handleCreate}
-          className="space-y-4 rounded-lg border border-[#30363D] bg-[#161A1F] p-5"
+          className="space-y-4 rounded-lg border border-[#243656] bg-[#0C1628] p-5"
         >
           <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-[#E6E8EB]">
+            <h2 className="text-sm font-semibold text-[#F1F5FA]">
               Register New Agent
             </h2>
-            <span className="font-mono text-[11px] text-[#9AA3AD]">
+            <span className="font-mono text-[11px] text-[#9FB1CA]">
               POST /api/v1/agents
             </span>
           </div>
@@ -399,7 +399,7 @@ export default function AgentRegistryView() {
 
           <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
             <div>
-              <label className="mb-1 block text-xs text-[#9AA3AD]">
+              <label className="mb-1 block text-xs text-[#9FB1CA]">
                 Agent Key *
               </label>
               <input
@@ -407,12 +407,12 @@ export default function AgentRegistryView() {
                 value={agentKey}
                 onChange={(e) => setAgentKey(e.target.value)}
                 placeholder="research-agent-1"
-                className="w-full rounded border border-[#30363D] bg-[#0F1317] px-3 py-1.5 font-mono text-xs text-[#E6E8EB] focus:border-[#4FB8A9] focus:outline-none"
+                className="w-full rounded border border-[#243656] bg-[#0F1317] px-3 py-1.5 font-mono text-xs text-[#F1F5FA] focus:border-[#F7B267] focus:outline-none"
                 required
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs text-[#9AA3AD]">
+              <label className="mb-1 block text-xs text-[#9FB1CA]">
                 Display Name *
               </label>
               <input
@@ -420,12 +420,12 @@ export default function AgentRegistryView() {
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
                 placeholder="Research Analyst"
-                className="w-full rounded border border-[#30363D] bg-[#0F1317] px-3 py-1.5 text-xs text-[#E6E8EB] focus:border-[#4FB8A9] focus:outline-none"
+                className="w-full rounded border border-[#243656] bg-[#0F1317] px-3 py-1.5 text-xs text-[#F1F5FA] focus:border-[#F7B267] focus:outline-none"
                 required
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs text-[#9AA3AD]">
+              <label className="mb-1 block text-xs text-[#9FB1CA]">
                 Role *
               </label>
               <input
@@ -433,7 +433,7 @@ export default function AgentRegistryView() {
                 value={role}
                 onChange={(e) => setRole(e.target.value)}
                 placeholder="RESEARCHER"
-                className="w-full rounded border border-[#30363D] bg-[#0F1317] px-3 py-1.5 font-mono text-xs text-[#E6E8EB] focus:border-[#4FB8A9] focus:outline-none"
+                className="w-full rounded border border-[#243656] bg-[#0F1317] px-3 py-1.5 font-mono text-xs text-[#F1F5FA] focus:border-[#F7B267] focus:outline-none"
                 required
               />
             </div>
@@ -441,7 +441,7 @@ export default function AgentRegistryView() {
 
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             <div>
-              <label className="mb-1 block text-xs text-[#9AA3AD]">
+              <label className="mb-1 block text-xs text-[#9FB1CA]">
                 Allowed Capabilities (comma-separated active capability keys)
               </label>
               <input
@@ -449,11 +449,11 @@ export default function AgentRegistryView() {
                 value={allowedCapsText}
                 onChange={(e) => setAllowedCapsText(e.target.value)}
                 placeholder="cap.http.fetch, cap.transform"
-                className="w-full rounded border border-[#30363D] bg-[#0F1317] px-3 py-1.5 font-mono text-xs text-[#E6E8EB] focus:border-[#4FB8A9] focus:outline-none"
+                className="w-full rounded border border-[#243656] bg-[#0F1317] px-3 py-1.5 font-mono text-xs text-[#F1F5FA] focus:border-[#F7B267] focus:outline-none"
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs text-[#9AA3AD]">
+              <label className="mb-1 block text-xs text-[#9FB1CA]">
                 Metadata JSON (optional, no secrets)
               </label>
               <textarea
@@ -461,7 +461,7 @@ export default function AgentRegistryView() {
                 value={metadataText}
                 onChange={(e) => setMetadataText(e.target.value)}
                 placeholder='{"team": "platform", "tier": "primary"}'
-                className="w-full rounded border border-[#30363D] bg-[#0F1317] px-3 py-1.5 font-mono text-xs text-[#E6E8EB] focus:border-[#4FB8A9] focus:outline-none"
+                className="w-full rounded border border-[#243656] bg-[#0F1317] px-3 py-1.5 font-mono text-xs text-[#F1F5FA] focus:border-[#F7B267] focus:outline-none"
               />
             </div>
           </div>
@@ -487,9 +487,9 @@ export default function AgentRegistryView() {
       )}
 
       {/* Filter Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#30363D] bg-[#161A1F] px-4 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#243656] bg-[#0C1628] px-4 py-2.5">
         <div className="flex items-center gap-2">
-          <span className="text-xs text-[#9AA3AD]">Status:</span>
+          <span className="text-xs text-[#9FB1CA]">Status:</span>
           {(["ALL", "ACTIVE", "DISABLED"] as const).map((st) => (
             <button
               key={st}
@@ -500,27 +500,27 @@ export default function AgentRegistryView() {
               }}
               className={`rounded px-2.5 py-1 text-xs font-medium transition ${
                 statusFilter === st
-                  ? "border border-[#2F8F83]/60 bg-[#2F8F83]/20 text-[#4FB8A9]"
-                  : "border border-transparent text-[#9AA3AD] hover:bg-[#1F242B] hover:text-[#E6E8EB]"
+                  ? "border border-[#F59E3F]/60 bg-[#F59E3F]/20 text-[#F7B267]"
+                  : "border border-transparent text-[#9FB1CA] hover:bg-[#1F242B] hover:text-[#F1F5FA]"
               }`}
             >
               {st}
             </button>
           ))}
         </div>
-        <span className="font-mono text-xs text-[#9AA3AD]">
+        <span className="font-mono text-xs text-[#9FB1CA]">
           {loading ? "Loading..." : `${agents.length} agent(s) on page ${page + 1}`}
         </span>
       </div>
 
       {/* Master-Detail Content */}
       {loading && agents.length === 0 ? (
-        <div className="rounded-lg border border-[#30363D] bg-[#161A1F] p-8 text-center text-xs text-[#9AA3AD]">
+        <div className="rounded-lg border border-[#243656] bg-[#0C1628] p-8 text-center text-xs text-[#9FB1CA]">
           Loading registered agents...
         </div>
       ) : agents.length === 0 ? (
         <EmptyState
-          icon={<Bot className="h-6 w-6 text-[#9AA3AD]" />}
+          icon={<Bot className="h-6 w-6 text-[#9FB1CA]" />}
           title="No agents registered"
           description={
             statusFilter === "ALL"
@@ -554,16 +554,16 @@ export default function AgentRegistryView() {
                   }}
                   className={`w-full rounded-lg border p-3.5 text-left transition ${
                     selected
-                      ? "border-[#2F8F83] bg-[#1B2228]"
-                      : "border-[#30363D] bg-[#161A1F] hover:border-[#444C56] hover:bg-[#1B2026]"
+                      ? "border-[#F59E3F] bg-[#1B2228]"
+                      : "border-[#243656] bg-[#0C1628] hover:border-[#444C56] hover:bg-[#1B2026]"
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="truncate text-sm font-medium text-[#E6E8EB]">
+                      <div className="truncate text-sm font-medium text-[#F1F5FA]">
                         {agent.displayName}
                       </div>
-                      <div className="mt-0.5 truncate font-mono text-xs text-[#9AA3AD]">
+                      <div className="mt-0.5 truncate font-mono text-xs text-[#9FB1CA]">
                         {agent.agentKey}
                       </div>
                     </div>
@@ -573,7 +573,7 @@ export default function AgentRegistryView() {
                       {agent.status}
                     </span>
                   </div>
-                  <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-[#9AA3AD]">
+                  <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-[#9FB1CA]">
                     <span className="rounded bg-[#0F1317] px-1.5 py-0.5 font-mono text-[#C9D1D9]">
                       {agent.role}
                     </span>
@@ -588,7 +588,7 @@ export default function AgentRegistryView() {
             })}
 
             {totalPages > 1 && (
-              <div className="flex items-center justify-between pt-2 text-xs text-[#9AA3AD]">
+              <div className="flex items-center justify-between pt-2 text-xs text-[#9FB1CA]">
                 <Button
                   size="small"
                   variant="outlined"
@@ -615,11 +615,11 @@ export default function AgentRegistryView() {
           {/* Right: Agent Detail */}
           <div className="lg:col-span-7">
             {selectedAgent ? (
-              <div className="space-y-5 rounded-lg border border-[#30363D] bg-[#161A1F] p-5">
-                <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#30363D] pb-4">
+              <div className="space-y-5 rounded-lg border border-[#243656] bg-[#0C1628] p-5">
+                <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#243656] pb-4">
                   <div>
                     <div className="flex items-center gap-2">
-                      <h3 className="text-base font-semibold text-[#E6E8EB]">
+                      <h3 className="text-base font-semibold text-[#F1F5FA]">
                         {selectedAgent.displayName}
                       </h3>
                       <span
@@ -628,7 +628,7 @@ export default function AgentRegistryView() {
                         {selectedAgent.status}
                       </span>
                     </div>
-                    <p className="mt-1 font-mono text-xs text-[#9AA3AD]">
+                    <p className="mt-1 font-mono text-xs text-[#9FB1CA]">
                       key: {selectedAgent.agentKey} · id: #{selectedAgent.id}
                     </p>
                   </div>
@@ -669,31 +669,31 @@ export default function AgentRegistryView() {
                   <form onSubmit={handleUpdate} className="space-y-4">
                     <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                       <div>
-                        <label className="mb-1 block text-xs text-[#9AA3AD]">
+                        <label className="mb-1 block text-xs text-[#9FB1CA]">
                           Display Name *
                         </label>
                         <input
                           type="text"
                           value={editDisplayName}
                           onChange={(e) => setEditDisplayName(e.target.value)}
-                          className="w-full rounded border border-[#30363D] bg-[#0F1317] px-3 py-1.5 text-xs text-[#E6E8EB] focus:border-[#4FB8A9] focus:outline-none"
+                          className="w-full rounded border border-[#243656] bg-[#0F1317] px-3 py-1.5 text-xs text-[#F1F5FA] focus:border-[#F7B267] focus:outline-none"
                           required
                         />
                       </div>
                       <div>
-                        <label className="mb-1 block text-xs text-[#9AA3AD]">
+                        <label className="mb-1 block text-xs text-[#9FB1CA]">
                           Role *
                         </label>
                         <input
                           type="text"
                           value={editRole}
                           onChange={(e) => setEditRole(e.target.value)}
-                          className="w-full rounded border border-[#30363D] bg-[#0F1317] px-3 py-1.5 font-mono text-xs text-[#E6E8EB] focus:border-[#4FB8A9] focus:outline-none"
+                          className="w-full rounded border border-[#243656] bg-[#0F1317] px-3 py-1.5 font-mono text-xs text-[#F1F5FA] focus:border-[#F7B267] focus:outline-none"
                           required
                         />
                       </div>
                       <div>
-                        <label className="mb-1 block text-xs text-[#9AA3AD]">
+                        <label className="mb-1 block text-xs text-[#9FB1CA]">
                           Status
                         </label>
                         <select
@@ -701,7 +701,7 @@ export default function AgentRegistryView() {
                           onChange={(e) =>
                             setEditStatus(e.target.value as AgentStatus)
                           }
-                          className="w-full rounded border border-[#30363D] bg-[#0F1317] px-3 py-1.5 font-mono text-xs text-[#E6E8EB] focus:border-[#4FB8A9] focus:outline-none"
+                          className="w-full rounded border border-[#243656] bg-[#0F1317] px-3 py-1.5 font-mono text-xs text-[#F1F5FA] focus:border-[#F7B267] focus:outline-none"
                         >
                           <option value="ACTIVE">ACTIVE</option>
                           <option value="DISABLED">DISABLED</option>
@@ -710,26 +710,26 @@ export default function AgentRegistryView() {
                     </div>
 
                     <div>
-                      <label className="mb-1 block text-xs text-[#9AA3AD]">
+                      <label className="mb-1 block text-xs text-[#9FB1CA]">
                         Allowed Capabilities (comma-separated, leave blank for unrestricted)
                       </label>
                       <input
                         type="text"
                         value={editCapsText}
                         onChange={(e) => setEditCapsText(e.target.value)}
-                        className="w-full rounded border border-[#30363D] bg-[#0F1317] px-3 py-1.5 font-mono text-xs text-[#E6E8EB] focus:border-[#4FB8A9] focus:outline-none"
+                        className="w-full rounded border border-[#243656] bg-[#0F1317] px-3 py-1.5 font-mono text-xs text-[#F1F5FA] focus:border-[#F7B267] focus:outline-none"
                       />
                     </div>
 
                     <div>
-                      <label className="mb-1 block text-xs text-[#9AA3AD]">
+                      <label className="mb-1 block text-xs text-[#9FB1CA]">
                         Metadata JSON
                       </label>
                       <textarea
                         rows={4}
                         value={editMetadataText}
                         onChange={(e) => setEditMetadataText(e.target.value)}
-                        className="w-full rounded border border-[#30363D] bg-[#0F1317] px-3 py-1.5 font-mono text-xs text-[#E6E8EB] focus:border-[#4FB8A9] focus:outline-none"
+                        className="w-full rounded border border-[#243656] bg-[#0F1317] px-3 py-1.5 font-mono text-xs text-[#F1F5FA] focus:border-[#F7B267] focus:outline-none"
                       />
                     </div>
 
@@ -754,27 +754,27 @@ export default function AgentRegistryView() {
                 ) : (
                   <>
                     <div className="grid grid-cols-2 gap-4 text-xs">
-                      <div className="rounded border border-[#30363D] bg-[#0F1317] p-3">
-                        <div className="text-[#9AA3AD]">Role</div>
-                        <div className="mt-1 font-mono text-[#E6E8EB]">
+                      <div className="rounded border border-[#243656] bg-[#0F1317] p-3">
+                        <div className="text-[#9FB1CA]">Role</div>
+                        <div className="mt-1 font-mono text-[#F1F5FA]">
                           {selectedAgent.role}
                         </div>
                       </div>
-                      <div className="rounded border border-[#30363D] bg-[#0F1317] p-3">
-                        <div className="text-[#9AA3AD]">Updated</div>
-                        <div className="mt-1 font-mono text-[#E6E8EB]">
+                      <div className="rounded border border-[#243656] bg-[#0F1317] p-3">
+                        <div className="text-[#9FB1CA]">Updated</div>
+                        <div className="mt-1 font-mono text-[#F1F5FA]">
                           {formatTs(selectedAgent.updatedAt)}
                         </div>
                       </div>
-                      <div className="rounded border border-[#30363D] bg-[#0F1317] p-3">
-                        <div className="text-[#9AA3AD]">Created</div>
-                        <div className="mt-1 font-mono text-[#E6E8EB]">
+                      <div className="rounded border border-[#243656] bg-[#0F1317] p-3">
+                        <div className="text-[#9FB1CA]">Created</div>
+                        <div className="mt-1 font-mono text-[#F1F5FA]">
                           {formatTs(selectedAgent.createdAt)}
                         </div>
                       </div>
-                      <div className="rounded border border-[#30363D] bg-[#0F1317] p-3">
-                        <div className="text-[#9AA3AD]">Tenant Scope</div>
-                        <div className="mt-1 flex items-center gap-1.5 text-[#4FB8A9]">
+                      <div className="rounded border border-[#243656] bg-[#0F1317] p-3">
+                        <div className="text-[#9FB1CA]">Tenant Scope</div>
+                        <div className="mt-1 flex items-center gap-1.5 text-[#F7B267]">
                           <ShieldCheck className="h-3.5 w-3.5" />
                           Verified JWT owner
                         </div>
@@ -782,7 +782,7 @@ export default function AgentRegistryView() {
                     </div>
 
                     <div>
-                      <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-[#9AA3AD]">
+                      <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-[#9FB1CA]">
                         Allowed Capabilities
                       </h4>
                       {selectedAgent.allowedCapabilities?.length ? (
@@ -790,30 +790,30 @@ export default function AgentRegistryView() {
                           {selectedAgent.allowedCapabilities.map((cap) => (
                             <span
                               key={cap}
-                              className="rounded border border-[#2F8F83]/40 bg-[#2F8F83]/10 px-2 py-0.5 font-mono text-xs text-[#4FB8A9]"
+                              className="rounded border border-[#F59E3F]/40 bg-[#F59E3F]/10 px-2 py-0.5 font-mono text-xs text-[#F7B267]"
                             >
                               {cap}
                             </span>
                           ))}
                         </div>
                       ) : (
-                        <p className="text-xs text-[#9AA3AD]">
+                        <p className="text-xs text-[#9FB1CA]">
                           No capability restriction configured (authorized for any active capability).
                         </p>
                       )}
                     </div>
 
                     <div>
-                      <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-[#9AA3AD]">
+                      <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-[#9FB1CA]">
                         Metadata
                       </h4>
                       {selectedAgent.metadata &&
                       Object.keys(selectedAgent.metadata).length > 0 ? (
-                        <pre className="max-h-64 overflow-auto rounded border border-[#30363D] bg-[#0F1317] p-3 font-mono text-xs text-[#C9D1D9]">
+                        <pre className="max-h-64 overflow-auto rounded border border-[#243656] bg-[#0F1317] p-3 font-mono text-xs text-[#C9D1D9]">
                           {JSON.stringify(selectedAgent.metadata, null, 2)}
                         </pre>
                       ) : (
-                        <p className="text-xs text-[#9AA3AD]">
+                        <p className="text-xs text-[#9FB1CA]">
                           No metadata recorded.
                         </p>
                       )}
@@ -822,7 +822,7 @@ export default function AgentRegistryView() {
                 )}
               </div>
             ) : (
-              <div className="rounded-lg border border-[#30363D] bg-[#161A1F] p-8 text-center text-xs text-[#9AA3AD]">
+              <div className="rounded-lg border border-[#243656] bg-[#0C1628] p-8 text-center text-xs text-[#9FB1CA]">
                 Select an agent to inspect details.
               </div>
             )}

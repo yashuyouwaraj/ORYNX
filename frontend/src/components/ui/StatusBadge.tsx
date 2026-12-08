@@ -50,28 +50,28 @@ const TONE_CLASSES: Record<
 > = {
   success: {
     container:
-      "border-[#3D9970]/40 bg-[#3D9970]/12 text-[#5CC293]",
-    dot: "bg-[#5CC293]",
+      "border-[#2FA376]/40 bg-[#2FA376]/12 text-[#56CFA0]",
+    dot: "bg-[#56CFA0]",
   },
   info: {
-    container: "border-[#5C85A6]/40 bg-[#5C85A6]/12 text-[#7BA6C9]",
-    dot: "bg-[#7BA6C9]",
+    container: "border-[#4C82D8]/40 bg-[#4C82D8]/12 text-[#7AA8F0]",
+    dot: "bg-[#7AA8F0]",
   },
   warning: {
-    container: "border-[#D6A35D]/40 bg-[#D6A35D]/12 text-[#E4B87A]",
-    dot: "bg-[#D6A35D]",
+    container: "border-[#E0A94B]/40 bg-[#E0A94B]/12 text-[#F0C674]",
+    dot: "bg-[#E0A94B]",
   },
   error: {
-    container: "border-[#D96C6C]/40 bg-[#D96C6C]/12 text-[#E88B8B]",
-    dot: "bg-[#D96C6C]",
+    container: "border-[#E06C75]/40 bg-[#E06C75]/12 text-[#F28F97]",
+    dot: "bg-[#E06C75]",
   },
   accent: {
-    container: "border-[#2F8F83]/45 bg-[#2F8F83]/14 text-[#4FB8A9]",
-    dot: "bg-[#3AA394]",
+    container: "border-[#F59E3F]/45 bg-[#F59E3F]/14 text-[#F7B267]",
+    dot: "bg-[#F59E3F]",
   },
   neutral: {
-    container: "border-[#30363D] bg-[#20252B] text-[#9AA3AD]",
-    dot: "bg-[#737D88]",
+    container: "border-[#243656] bg-[#12203A] text-[#9FB1CA]",
+    dot: "bg-[#7489A8]",
   },
 };
 

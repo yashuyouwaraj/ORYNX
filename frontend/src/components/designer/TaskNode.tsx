@@ -23,7 +23,7 @@ function TypeIcon({ type }: { type: DesignerTaskType }) {
     case "HUMAN_WAIT":
       return <UserCheck className={`${cls} text-amber-300`} aria-hidden="true" />;
     case "TRANSFORM":
-      return <Layers className={`${cls} text-[#4FB8A9]`} aria-hidden="true" />;
+      return <Layers className={`${cls} text-[#F7B267]`} aria-hidden="true" />;
     case "ECHO":
       return <Terminal className={`${cls} text-emerald-400`} aria-hidden="true" />;
     case "SIMULATED":
@@ -54,9 +54,9 @@ function TaskNodeComponent({ data, selected }: NodeProps<TaskFlowNode>) {
   const { node, errorCount, warningCount, isRoot } = data;
   const hasCondition = Boolean(node.whenJson && node.whenJson.trim() !== "");
 
-  let borderClass = "border-[#30363D] hover:border-[#414850]";
+  let borderClass = "border-[#243656] hover:border-[#344D78]";
   if (selected) {
-    borderClass = "border-[#2F8F83] ring-1 ring-[#2F8F83]/60";
+    borderClass = "border-[#F59E3F] ring-1 ring-[#F59E3F]/55";
   } else if (errorCount > 0) {
     borderClass = "border-rose-500/50";
   } else if (warningCount > 0) {
@@ -65,13 +65,13 @@ function TaskNodeComponent({ data, selected }: NodeProps<TaskFlowNode>) {
 
   return (
     <div
-      className={`w-[228px] rounded-lg border bg-[#161A1F] px-3 py-2.5 text-left transition-colors ${borderClass}`}
+      className={`w-[228px] rounded-lg border bg-[#0C1628] px-3 py-2.5 text-left transition-colors ${borderClass}`}
     >
       <Handle
         type="target"
         position={Position.Left}
         aria-label={`Input handle for ${node.taskKey}`}
-        className="!h-2.5 !w-2.5 !border !border-[#2F8F83] !bg-[#111418]"
+        className="!h-2.5 !w-2.5 !border !border-[#F59E3F] !bg-[#070E1B]"
       />
 
       <div className="flex items-center justify-between gap-1.5">
@@ -89,7 +89,7 @@ function TaskNodeComponent({ data, selected }: NodeProps<TaskFlowNode>) {
             </span>
           )}
           {hasCondition && (
-            <span className="rounded border border-[#2F8F83]/40 bg-[#2F8F83]/12 px-1 py-0.2 font-mono text-[9px] uppercase text-[#4FB8A9]">
+            <span className="rounded border border-[#F59E3F]/40 bg-[#F59E3F]/12 px-1 py-0.2 font-mono text-[9px] uppercase text-[#F7B267]">
               when
             </span>
           )}
@@ -108,14 +108,14 @@ function TaskNodeComponent({ data, selected }: NodeProps<TaskFlowNode>) {
         </div>
       </div>
 
-      <p className="mt-1.5 truncate text-[13px] font-medium text-[#E6E8EB]">
+      <p className="mt-1.5 truncate text-[13px] font-medium text-[#F1F5FA]">
         {node.name || "Untitled Task"}
       </p>
       <p className="truncate font-mono text-[11px] text-zinc-500">
         {node.taskKey}
       </p>
 
-      <div className="mt-2 border-t border-[#252A31] pt-1.5">
+      <div className="mt-2 border-t border-[#1B2B48] pt-1.5">
         <p className="truncate font-mono text-[10px] text-zinc-400">
           {summarizeNode(node)}
         </p>
@@ -125,7 +125,7 @@ function TaskNodeComponent({ data, selected }: NodeProps<TaskFlowNode>) {
         type="source"
         position={Position.Right}
         aria-label={`Output handle for ${node.taskKey}`}
-        className="!h-2.5 !w-2.5 !border !border-[#2F8F83] !bg-[#111418]"
+        className="!h-2.5 !w-2.5 !border !border-[#F59E3F] !bg-[#070E1B]"
       />
     </div>
   );

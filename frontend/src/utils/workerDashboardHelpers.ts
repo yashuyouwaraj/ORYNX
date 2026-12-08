@@ -111,8 +111,8 @@ export function computeWorkloadDistribution(
       label: "Created / Queued",
       count: summary.createdWorkflows,
       percent: pct(summary.createdWorkflows),
-      colorClass: "bg-[#2F8F83]",
-      dotClass: "bg-[#4FB8A9]",
+      colorClass: "bg-[#F59E3F]",
+      dotClass: "bg-[#F7B267]",
     },
     {
       key: "COMPLETED",
@@ -135,8 +135,8 @@ export function computeWorkloadDistribution(
       label: "Cancelled",
       count: summary.cancelledWorkflows,
       percent: pct(summary.cancelledWorkflows),
-      colorClass: "bg-[#525B66]",
-      dotClass: "bg-[#737D88]",
+      colorClass: "bg-[#506382]",
+      dotClass: "bg-[#7489A8]",
     },
   ];
 }

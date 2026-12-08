@@ -86,7 +86,7 @@ function TaskTypeIcon({ type }: { type?: string }) {
         <UserCheck className={`${cls} text-violet-400`} aria-hidden="true" />
       );
     case "TRANSFORM":
-      return <Layers className={`${cls} text-[#4FB8A9]`} aria-hidden="true" />;
+      return <Layers className={`${cls} text-[#F7B267]`} aria-hidden="true" />;
     case "ECHO":
       return (
         <Terminal className={`${cls} text-emerald-400`} aria-hidden="true" />
@@ -122,23 +122,23 @@ const ExecutionTaskNode = memo(function ExecutionTaskNode({
   const sourcePos = direction === "LR" ? Position.Right : Position.Bottom;
 
   const borderClass = selected
-    ? "border-[#2F8F83] ring-1 ring-[#2F8F83]/70"
+    ? "border-[#F59E3F] ring-1 ring-[#F59E3F]/70"
     : inLineage
-      ? "border-[#4FB8A9]/75 ring-1 ring-[#4FB8A9]/30"
+      ? "border-[#F7B267]/75 ring-1 ring-[#F7B267]/30"
       : visual.borderClass;
 
   return (
     <div
       className={`${
         isCompact ? "w-[214px] px-2.5 py-2" : "w-[254px] px-3 py-2.5"
-      } rounded-lg border bg-[#161A1F] text-left transition-all ${borderClass} ${
+      } rounded-lg border bg-[#0C1628] text-left transition-all ${borderClass} ${
         dimmed ? "opacity-35" : "opacity-100"
       }`}
     >
       <Handle
         type="target"
         position={targetPos}
-        className="!h-2 !w-2 !border !border-[#414850] !bg-[#111418]"
+        className="!h-2 !w-2 !border !border-[#344D78] !bg-[#070E1B]"
       />
 
       <div className="flex items-center justify-between gap-1.5">
@@ -155,7 +155,7 @@ const ExecutionTaskNode = memo(function ExecutionTaskNode({
         title={task.name}
         className={`${
           isCompact ? "mt-1 text-xs" : "mt-1.5 text-[13px]"
-        } truncate font-medium text-[#E6E8EB]`}
+        } truncate font-medium text-[#F1F5FA]`}
       >
         {task.name}
       </p>
@@ -171,7 +171,7 @@ const ExecutionTaskNode = memo(function ExecutionTaskNode({
           {task.joinPolicy && task.joinPolicy !== "ALL_SUCCESS" && (
             <span
               title={`Join policy: ${task.joinPolicy}`}
-              className="rounded border border-[#30363D] bg-[#111418] px-1 py-0.2 font-mono text-[9px] text-zinc-400"
+              className="rounded border border-[#243656] bg-[#070E1B] px-1 py-0.2 font-mono text-[9px] text-zinc-400"
             >
               ANY
             </span>
@@ -191,7 +191,7 @@ const ExecutionTaskNode = memo(function ExecutionTaskNode({
         <div className="mt-1.5 flex items-center gap-1">
           <span
             title={`Assigned agent: ${task.agentKey}`}
-            className="inline-flex max-w-full items-center gap-1 truncate rounded border border-[#2F8F83]/35 bg-[#2F8F83]/12 px-1.5 py-0.5 font-mono text-[10px] text-[#4FB8A9]"
+            className="inline-flex max-w-full items-center gap-1 truncate rounded border border-[#F59E3F]/35 bg-[#F59E3F]/12 px-1.5 py-0.5 font-mono text-[10px] text-[#F7B267]"
           >
             <Bot className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
             <span className="truncate">{task.agentKey}</span>
@@ -200,7 +200,7 @@ const ExecutionTaskNode = memo(function ExecutionTaskNode({
       )}
 
       {!isCompact && (
-        <div className="mt-2 flex items-center justify-between gap-2 border-t border-[#252A31] pt-1.5 font-mono text-[10px] tabular-nums text-zinc-400">
+        <div className="mt-2 flex items-center justify-between gap-2 border-t border-[#1B2B48] pt-1.5 font-mono text-[10px] tabular-nums text-zinc-400">
           <span>{duration}</span>
           <div className="flex items-center gap-1.5">
             {typeof task.retryCount === "number" && task.retryCount > 0 && (
@@ -239,7 +239,7 @@ const ExecutionTaskNode = memo(function ExecutionTaskNode({
       <Handle
         type="source"
         position={sourcePos}
-        className="!h-2 !w-2 !border !border-[#414850] !bg-[#111418]"
+        className="!h-2 !w-2 !border !border-[#344D78] !bg-[#070E1B]"
       />
     </div>
   );
@@ -432,16 +432,16 @@ export default function ExecutionGraphView({
         label: edge.handoffLabel ?? undefined,
         labelStyle: edge.handoffLabel
           ? {
-              fill: "#4FB8A9",
+              fill: "#F7B267",
               fontSize: 10,
               fontFamily: "var(--font-mono, monospace)",
             }
           : undefined,
         labelBgStyle: edge.handoffLabel
           ? {
-              fill: "#111418",
+              fill: "#070E1B",
               fillOpacity: 0.92,
-              stroke: "#2F8F83",
+              stroke: "#F59E3F",
               strokeWidth: 0.75,
             }
           : undefined,
@@ -486,7 +486,7 @@ export default function ExecutionGraphView({
   if (tasks.length === 0) {
     return (
       <EmptyState
-        icon={<GitBranch className="h-6 w-6 text-[#9AA3AD]" />}
+        icon={<GitBranch className="h-6 w-6 text-[#9FB1CA]" />}
         title="No task nodes in workflow"
         description="This workflow currently has zero tasks recorded in orchestrator-service."
       />
@@ -498,10 +498,10 @@ export default function ExecutionGraphView({
   return (
     <div className="space-y-3">
       {/* Execution Context & Controls Header */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-[#30363D] bg-[#111418] px-3 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-[#243656] bg-[#070E1B] px-3 py-2.5">
         <div className="flex flex-wrap items-center gap-2">
-          <GitBranch className="h-4 w-4 text-[#4FB8A9]" aria-hidden="true" />
-          <span className="text-xs font-semibold text-[#E6E8EB]">
+          <GitBranch className="h-4 w-4 text-[#F7B267]" aria-hidden="true" />
+          <span className="text-xs font-semibold text-[#F1F5FA]">
             {executionContext.label}
           </span>
           {executionContext.status && (
@@ -528,7 +528,7 @@ export default function ExecutionGraphView({
                   const val = e.target.value;
                   onSelectExecution(val === "" ? null : Number(val));
                 }}
-                className="rounded border border-[#30363D] bg-[#161A1F] px-2 py-1 font-mono text-[11px] text-[#E6E8EB] focus:border-[#2F8F83] focus:outline-none"
+                className="rounded border border-[#243656] bg-[#0C1628] px-2 py-1 font-mono text-[11px] text-[#F1F5FA] focus:border-[#F59E3F] focus:outline-none"
               >
                 <option value="">
                   Live / Latest
@@ -543,14 +543,14 @@ export default function ExecutionGraphView({
             </label>
           )}
 
-          <div className="flex items-center rounded border border-[#30363D] bg-[#161A1F] p-0.5">
+          <div className="flex items-center rounded border border-[#243656] bg-[#0C1628] p-0.5">
             <button
               type="button"
               onClick={() => setDirection("LR")}
               title="Horizontal left-to-right layout"
               className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] transition-colors ${
                 direction === "LR"
-                  ? "bg-[#2F8F83]/25 text-[#4FB8A9]"
+                  ? "bg-[#F59E3F]/25 text-[#F7B267]"
                   : "text-zinc-400 hover:text-zinc-200"
               }`}
             >
@@ -563,7 +563,7 @@ export default function ExecutionGraphView({
               title="Vertical top-to-bottom layout"
               className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] transition-colors ${
                 direction === "TB"
-                  ? "bg-[#2F8F83]/25 text-[#4FB8A9]"
+                  ? "bg-[#F59E3F]/25 text-[#F7B267]"
                   : "text-zinc-400 hover:text-zinc-200"
               }`}
             >
@@ -584,7 +584,7 @@ export default function ExecutionGraphView({
                 ? "Switch to standard node cards"
                 : "Switch to compact node cards for dense graphs"
             }
-            className="inline-flex items-center gap-1 rounded border border-[#30363D] bg-[#161A1F] px-2 py-1 text-[11px] text-zinc-300 transition-colors hover:border-[#414850] hover:text-white"
+            className="inline-flex items-center gap-1 rounded border border-[#243656] bg-[#0C1628] px-2 py-1 text-[11px] text-zinc-300 transition-colors hover:border-[#344D78] hover:text-white"
           >
             {effectiveDensity === "compact" ? (
               <>
@@ -602,7 +602,7 @@ export default function ExecutionGraphView({
       </div>
 
       {/* Progress Bar + Status Filter Chips + Task Search */}
-      <div className="space-y-2 rounded-lg border border-[#252A31] bg-[#111418]/70 px-3 py-2">
+      <div className="space-y-2 rounded-lg border border-[#1B2B48] bg-[#070E1B]/70 px-3 py-2">
         <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-mono text-zinc-300">
@@ -629,7 +629,7 @@ export default function ExecutionGraphView({
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Filter tasks or agentKey..."
               aria-label="Filter orchestration graph tasks"
-              className="w-48 rounded border border-[#30363D] bg-[#161A1F] py-1 pl-7 pr-6 text-[11px] text-[#E6E8EB] placeholder-zinc-500 focus:border-[#2F8F83] focus:outline-none sm:w-56"
+              className="w-48 rounded border border-[#243656] bg-[#0C1628] py-1 pl-7 pr-6 text-[11px] text-[#F1F5FA] placeholder-zinc-500 focus:border-[#F59E3F] focus:outline-none sm:w-56"
             />
             {searchQuery && (
               <button
@@ -645,7 +645,7 @@ export default function ExecutionGraphView({
         </div>
 
         {/* Progress track */}
-        <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#20252B]">
+        <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#12203A]">
           <div
             className={`h-full transition-all duration-300 ${
               graph.summary.failedCount > 0
@@ -666,8 +666,8 @@ export default function ExecutionGraphView({
               onClick={() => setStatusFilter("ALL")}
               className={`rounded border px-2 py-0.5 font-mono text-[10px] transition-colors ${
                 statusFilter === "ALL"
-                  ? "border-[#2F8F83] bg-[#2F8F83]/20 text-[#4FB8A9]"
-                  : "border-[#30363D] bg-[#161A1F] text-zinc-400 hover:text-zinc-200"
+                  ? "border-[#F59E3F] bg-[#F59E3F]/20 text-[#F7B267]"
+                  : "border-[#243656] bg-[#0C1628] text-zinc-400 hover:text-zinc-200"
               }`}
             >
               ALL ({graph.summary.total})
@@ -681,8 +681,8 @@ export default function ExecutionGraphView({
                 }
                 className={`rounded border px-2 py-0.5 font-mono text-[10px] transition-colors ${
                   statusFilter === st
-                    ? "border-[#2F8F83] bg-[#2F8F83]/20 text-[#E6E8EB]"
-                    : "border-[#30363D] bg-[#161A1F] text-zinc-400 hover:text-zinc-200"
+                    ? "border-[#F59E3F] bg-[#F59E3F]/20 text-[#F1F5FA]"
+                    : "border-[#243656] bg-[#0C1628] text-zinc-400 hover:text-zinc-200"
                 }`}
               >
                 {st} ({graph.summary.counts[st]})
@@ -696,7 +696,7 @@ export default function ExecutionGraphView({
             </span>
           )}
           {!isFiltering && selectedTaskKey && (
-            <span className="font-mono text-[10px] text-[#4FB8A9]">
+            <span className="font-mono text-[10px] text-[#F7B267]">
               Selected {selectedTaskKey}: {lineage.upstreamKeys.size} upstream ·{" "}
               {lineage.downstreamKeys.size} downstream
             </span>
@@ -706,7 +706,7 @@ export default function ExecutionGraphView({
 
       {/* Interactive Read-Only DAG Canvas */}
       <div
-        className={`${canvasHeight} w-full overflow-hidden rounded-lg border border-[#30363D] bg-[#111418]`}
+        className={`${canvasHeight} w-full overflow-hidden rounded-lg border border-[#243656] bg-[#070E1B]`}
       >
         <ReactFlowProvider>
           <ReactFlow
@@ -733,7 +733,7 @@ export default function ExecutionGraphView({
             />
             <Controls
               showInteractive={false}
-              className="!border !border-[#30363D] !bg-[#161A1F] !shadow-none [&>button]:!border-[#252A31] [&>button]:!bg-[#161A1F] [&>button]:!fill-zinc-300 hover:[&>button]:!bg-[#20252B]"
+              className="!border !border-[#243656] !bg-[#0C1628] !shadow-none [&>button]:!border-[#1B2B48] [&>button]:!bg-[#0C1628] [&>button]:!fill-zinc-300 hover:[&>button]:!bg-[#12203A]"
             />
             <MiniMap
               pannable
@@ -744,7 +744,7 @@ export default function ExecutionGraphView({
                 return resolveTaskVisualStyle(status).minimapColor;
               }}
               maskColor="rgba(17, 20, 24, 0.72)"
-              className="!hidden !border !border-[#30363D] !bg-[#161A1F] sm:!block"
+              className="!hidden !border !border-[#243656] !bg-[#0C1628] sm:!block"
             />
           </ReactFlow>
         </ReactFlowProvider>

@@ -574,7 +574,7 @@ export default function OrganizationView() {
         actions={
           <div className="flex flex-wrap items-center gap-2">
             {lastUpdatedMs !== null && (
-              <span className="font-mono text-[11px] text-[#737D88]">
+              <span className="font-mono text-[11px] text-[#7489A8]">
                 Updated: {formatFreshnessTime(lastUpdatedMs)}
                 {partialFailures > 0
                   ? ` (${partialFailures} source${partialFailures === 1 ? "" : "s"} degraded)`
@@ -599,18 +599,18 @@ export default function OrganizationView() {
       />
 
       {/* Honest Single-Tenant Architecture Notice */}
-      <div className="flex items-start gap-2.5 rounded-lg border border-[#30363D] bg-[#161A1F] px-3.5 py-2.5 text-xs text-[#9AA3AD]">
-        <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#4FB8A9]" />
+      <div className="flex items-start gap-2.5 rounded-lg border border-[#243656] bg-[#0C1628] px-3.5 py-2.5 text-xs text-[#9FB1CA]">
+        <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#F7B267]" />
         <p className="leading-relaxed">
-          <span className="font-medium text-[#E6E8EB]">
+          <span className="font-medium text-[#F1F5FA]">
             Single-tenant user isolation:
           </span>{" "}
           OrynX currently scopes workflows, executions, and secrets to the
-          authenticated <span className="font-mono text-[#E6E8EB]">userId</span>{" "}
+          authenticated <span className="font-mono text-[#F1F5FA]">userId</span>{" "}
           context. Multi-organization switching, organization creation, and full
           member directory listing are not yet supported by{" "}
-          <span className="font-mono text-[#E6E8EB]">auth-service</span> or{" "}
-          <span className="font-mono text-[#E6E8EB]">gateway-service</span>.
+          <span className="font-mono text-[#F1F5FA]">auth-service</span> or{" "}
+          <span className="font-mono text-[#F1F5FA]">gateway-service</span>.
         </p>
       </div>
 
@@ -687,31 +687,31 @@ export default function OrganizationView() {
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
             {/* Left Column: Identity & Tenant Activity */}
             <section className="space-y-4 lg:col-span-5">
-              <div className="rounded-lg border border-[#30363D] bg-[#161A1F] p-4">
+              <div className="rounded-lg border border-[#243656] bg-[#0C1628] p-4">
                 <SectionHeader
                   title="Tenant Identity & Session"
                   subtitle="Claims decoded for display; access enforced server-side"
                 />
                 <dl className="mt-3 space-y-2.5 text-xs">
-                  <div className="flex items-center justify-between gap-3 border-b border-[#30363D]/60 pb-2">
-                    <dt className="text-[#737D88]">Subject (Email)</dt>
-                    <dd className="truncate font-mono text-[#E6E8EB]">
+                  <div className="flex items-center justify-between gap-3 border-b border-[#243656]/60 pb-2">
+                    <dt className="text-[#7489A8]">Subject (Email)</dt>
+                    <dd className="truncate font-mono text-[#F1F5FA]">
                       {jwtClaims?.subject
                         ? sanitizeDisplayText(jwtClaims.subject, 64)
                         : "—"}
                     </dd>
                   </div>
-                  <div className="flex items-center justify-between gap-3 border-b border-[#30363D]/60 pb-2">
-                    <dt className="text-[#737D88]">Tenant / User ID</dt>
-                    <dd className="font-mono text-[#E6E8EB]">
+                  <div className="flex items-center justify-between gap-3 border-b border-[#243656]/60 pb-2">
+                    <dt className="text-[#7489A8]">Tenant / User ID</dt>
+                    <dd className="font-mono text-[#F1F5FA]">
                       {jwtClaims?.userId !== null &&
                       jwtClaims?.userId !== undefined
                         ? jwtClaims.userId
                         : "—"}
                     </dd>
                   </div>
-                  <div className="flex items-center justify-between gap-3 border-b border-[#30363D]/60 pb-2">
-                    <dt className="text-[#737D88]">Backend Admin Gate</dt>
+                  <div className="flex items-center justify-between gap-3 border-b border-[#243656]/60 pb-2">
+                    <dt className="text-[#7489A8]">Backend Admin Gate</dt>
                     <dd>
                       {adminStatus === "verified" ? (
                         <StatusBadge status="COMPLETED" label="ADMIN VERIFIED" />
@@ -722,15 +722,15 @@ export default function OrganizationView() {
                       )}
                     </dd>
                   </div>
-                  <div className="flex items-center justify-between gap-3 border-b border-[#30363D]/60 pb-2">
-                    <dt className="text-[#737D88]">Issuer / Audience</dt>
-                    <dd className="truncate font-mono text-[#9AA3AD]">
+                  <div className="flex items-center justify-between gap-3 border-b border-[#243656]/60 pb-2">
+                    <dt className="text-[#7489A8]">Issuer / Audience</dt>
+                    <dd className="truncate font-mono text-[#9FB1CA]">
                       {jwtClaims?.issuer ?? "—"} / {jwtClaims?.audience ?? "—"}
                     </dd>
                   </div>
                   <div className="flex items-center justify-between gap-3">
-                    <dt className="text-[#737D88]">Token Expiry</dt>
-                    <dd className="font-mono text-[#9AA3AD]">
+                    <dt className="text-[#7489A8]">Token Expiry</dt>
+                    <dd className="font-mono text-[#9FB1CA]">
                       {jwtClaims?.expiresAtMs
                         ? formatEpochTimestamp(jwtClaims.expiresAtMs)
                         : "—"}
@@ -739,40 +739,40 @@ export default function OrganizationView() {
                 </dl>
               </div>
 
-              <div className="rounded-lg border border-[#30363D] bg-[#161A1F] p-4">
+              <div className="rounded-lg border border-[#243656] bg-[#0C1628] p-4">
                 <SectionHeader
                   title="Tenant Operational Footprint"
                   subtitle="Scoped workflow totals from orchestrator-service"
                 />
                 {summary ? (
                   <div className="mt-3 grid grid-cols-2 gap-2.5 text-xs">
-                    <div className="rounded-md border border-[#30363D] bg-[#20252B] p-2.5">
-                      <p className="text-[11px] text-[#737D88]">Completed</p>
-                      <p className="mt-0.5 font-mono text-sm font-semibold text-[#E6E8EB]">
+                    <div className="rounded-md border border-[#243656] bg-[#12203A] p-2.5">
+                      <p className="text-[11px] text-[#7489A8]">Completed</p>
+                      <p className="mt-0.5 font-mono text-sm font-semibold text-[#F1F5FA]">
                         {summary.completedWorkflows}
                       </p>
                     </div>
-                    <div className="rounded-md border border-[#30363D] bg-[#20252B] p-2.5">
-                      <p className="text-[11px] text-[#737D88]">Failed</p>
+                    <div className="rounded-md border border-[#243656] bg-[#12203A] p-2.5">
+                      <p className="text-[11px] text-[#7489A8]">Failed</p>
                       <p className="mt-0.5 font-mono text-sm font-semibold text-[#E4B87A]">
                         {summary.failedWorkflows}
                       </p>
                     </div>
-                    <div className="rounded-md border border-[#30363D] bg-[#20252B] p-2.5">
-                      <p className="text-[11px] text-[#737D88]">Paused</p>
-                      <p className="mt-0.5 font-mono text-sm font-semibold text-[#E6E8EB]">
+                    <div className="rounded-md border border-[#243656] bg-[#12203A] p-2.5">
+                      <p className="text-[11px] text-[#7489A8]">Paused</p>
+                      <p className="mt-0.5 font-mono text-sm font-semibold text-[#F1F5FA]">
                         {summary.pausedWorkflows}
                       </p>
                     </div>
-                    <div className="rounded-md border border-[#30363D] bg-[#20252B] p-2.5">
-                      <p className="text-[11px] text-[#737D88]">Cancelled</p>
-                      <p className="mt-0.5 font-mono text-sm font-semibold text-[#E6E8EB]">
+                    <div className="rounded-md border border-[#243656] bg-[#12203A] p-2.5">
+                      <p className="text-[11px] text-[#7489A8]">Cancelled</p>
+                      <p className="mt-0.5 font-mono text-sm font-semibold text-[#F1F5FA]">
                         {summary.cancelledWorkflows}
                       </p>
                     </div>
                   </div>
                 ) : (
-                  <p className="mt-3 text-xs text-[#737D88]">
+                  <p className="mt-3 text-xs text-[#7489A8]">
                     Workflow summary metrics are currently unavailable.
                   </p>
                 )}
@@ -780,7 +780,7 @@ export default function OrganizationView() {
             </section>
 
             {/* Right Column: Tenant-Scoped Secrets Vault */}
-            <section className="rounded-lg border border-[#30363D] bg-[#161A1F] p-4 lg:col-span-7">
+            <section className="rounded-lg border border-[#243656] bg-[#0C1628] p-4 lg:col-span-7">
               <SectionHeader
                 title="Tenant-Scoped Secrets"
                 subtitle="Metadata only — secret values are encrypted at rest and never returned"
@@ -801,13 +801,13 @@ export default function OrganizationView() {
               />
 
               {secretBanner && (
-                <div className="mt-3 flex items-center justify-between rounded-md border border-[#2F8F83]/45 bg-[#2F8F83]/15 px-3 py-2 text-xs text-[#E6E8EB]">
+                <div className="mt-3 flex items-center justify-between rounded-md border border-[#F59E3F]/45 bg-[#F59E3F]/15 px-3 py-2 text-xs text-[#F1F5FA]">
                   <span>{secretBanner}</span>
                   <button
                     type="button"
                     aria-label="Dismiss secret notice"
                     onClick={() => setSecretBanner(null)}
-                    className="text-[#9AA3AD] hover:text-[#E6E8EB]"
+                    className="text-[#9FB1CA] hover:text-[#F1F5FA]"
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>
@@ -816,14 +816,14 @@ export default function OrganizationView() {
 
               <div className="mt-3 flex flex-wrap items-center gap-2">
                 <div className="relative min-w-[180px] flex-1">
-                  <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#737D88]" />
+                  <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#7489A8]" />
                   <input
                     type="text"
                     value={secretSearch}
                     onChange={(e) => setSecretSearch(e.target.value)}
                     placeholder="Filter secrets by key or ID…"
                     aria-label="Filter tenant secrets"
-                    className="h-8 w-full rounded-md border border-[#30363D] bg-[#20252B] pl-8 pr-3 text-xs text-[#E6E8EB] placeholder:text-[#737D88] focus:border-[#2F8F83] focus:outline-none"
+                    className="h-8 w-full rounded-md border border-[#243656] bg-[#12203A] pl-8 pr-3 text-xs text-[#F1F5FA] placeholder:text-[#7489A8] focus:border-[#F59E3F] focus:outline-none"
                   />
                 </div>
                 <select
@@ -832,7 +832,7 @@ export default function OrganizationView() {
                   onChange={(e) =>
                     setSecretSort(e.target.value as SecretSortKey)
                   }
-                  className="h-8 rounded-md border border-[#30363D] bg-[#20252B] px-2.5 text-xs text-[#E6E8EB] focus:border-[#2F8F83] focus:outline-none"
+                  className="h-8 rounded-md border border-[#243656] bg-[#12203A] px-2.5 text-xs text-[#F1F5FA] focus:border-[#F59E3F] focus:outline-none"
                 >
                   <option value="updated_desc">Updated (newest)</option>
                   <option value="key_asc">Key (A–Z)</option>
@@ -864,9 +864,9 @@ export default function OrganizationView() {
                   />
                 </div>
               ) : (
-                <div className="mt-3 overflow-x-auto rounded-md border border-[#30363D]">
+                <div className="mt-3 overflow-x-auto rounded-md border border-[#243656]">
                   <table className="w-full text-left text-xs">
-                    <thead className="border-b border-[#30363D] bg-[#20252B] text-[11px] uppercase tracking-wider text-[#737D88]">
+                    <thead className="border-b border-[#243656] bg-[#12203A] text-[11px] uppercase tracking-wider text-[#7489A8]">
                       <tr>
                         <th className="px-3 py-2 font-medium">Secret Key</th>
                         <th className="px-3 py-2 font-medium">Version</th>
@@ -876,19 +876,19 @@ export default function OrganizationView() {
                         </th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[#30363D]/70 bg-[#161A1F]">
+                    <tbody className="divide-y divide-[#243656]/70 bg-[#0C1628]">
                       {visibleSecrets.map((secret) => (
                         <tr
                           key={secret.id}
-                          className="transition-colors hover:bg-[#20252B]/70"
+                          className="transition-colors hover:bg-[#12203A]/70"
                         >
-                          <td className="px-3 py-2 font-mono text-[#E6E8EB]">
+                          <td className="px-3 py-2 font-mono text-[#F1F5FA]">
                             {sanitizeDisplayText(secret.secretKey, 96)}
                           </td>
-                          <td className="px-3 py-2 font-mono text-[#9AA3AD]">
+                          <td className="px-3 py-2 font-mono text-[#9FB1CA]">
                             v{secret.keyVersion}
                           </td>
-                          <td className="px-3 py-2 font-mono text-[#737D88]">
+                          <td className="px-3 py-2 font-mono text-[#7489A8]">
                             {formatEpochTimestamp(
                               Date.parse(secret.updatedAt) || 0,
                             )}
@@ -899,7 +899,7 @@ export default function OrganizationView() {
                               aria-label={`Delete secret ${secret.secretKey}`}
                               onClick={() => setDeleteTarget(secret)}
                             >
-                              <Trash2 className="h-3.5 w-3.5 text-[#9AA3AD] hover:text-[#E4B87A]" />
+                              <Trash2 className="h-3.5 w-3.5 text-[#9FB1CA] hover:text-[#E4B87A]" />
                             </IconButton>
                           </td>
                         </tr>
@@ -912,7 +912,7 @@ export default function OrganizationView() {
           </div>
 
           {/* Section 3: Backend-Verified Admin Identity Governance */}
-          <section className="rounded-lg border border-[#30363D] bg-[#161A1F] p-4">
+          <section className="rounded-lg border border-[#243656] bg-[#0C1628] p-4">
             <SectionHeader
               title="Identity & Role Governance (Admin)"
               subtitle="Audited role transitions, token revocation, and RS256 signing key metadata via /api/v1/admin/auth/**"
@@ -946,13 +946,13 @@ export default function OrganizationView() {
             />
 
             {adminBanner && (
-              <div className="mt-3 flex items-center justify-between rounded-md border border-[#2F8F83]/45 bg-[#2F8F83]/15 px-3 py-2 text-xs text-[#E6E8EB]">
+              <div className="mt-3 flex items-center justify-between rounded-md border border-[#F59E3F]/45 bg-[#F59E3F]/15 px-3 py-2 text-xs text-[#F1F5FA]">
                 <span>{adminBanner}</span>
                 <button
                   type="button"
                   aria-label="Dismiss admin notice"
                   onClick={() => setAdminBanner(null)}
-                  className="text-[#9AA3AD] hover:text-[#E6E8EB]"
+                  className="text-[#9FB1CA] hover:text-[#F1F5FA]"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
@@ -960,13 +960,13 @@ export default function OrganizationView() {
             )}
 
             {adminStatus !== "verified" ? (
-              <div className="mt-3 flex items-start gap-2.5 rounded-md border border-[#30363D] bg-[#20252B] p-3 text-xs text-[#9AA3AD]">
+              <div className="mt-3 flex items-start gap-2.5 rounded-md border border-[#243656] bg-[#12203A] p-3 text-xs text-[#9FB1CA]">
                 <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-[#D6A35D]" />
                 <div>
-                  <p className="font-medium text-[#E6E8EB]">
+                  <p className="font-medium text-[#F1F5FA]">
                     Admin role required (verified by backend)
                   </p>
-                  <p className="mt-0.5 text-[#9AA3AD]">
+                  <p className="mt-0.5 text-[#9FB1CA]">
                     {adminStatus === "forbidden"
                       ? "Your current account does not hold ADMIN authorization on /api/v1/users/admin (403). Role governance and signing key metadata are restricted to ADMIN operators."
                       : "Admin authorization could not be verified."}
@@ -976,10 +976,10 @@ export default function OrganizationView() {
             ) : (
               <div className="mt-3 space-y-4">
                 {signingKeys && (
-                  <div className="flex flex-wrap items-center gap-4 rounded-md border border-[#30363D] bg-[#20252B] px-3 py-2 text-xs">
+                  <div className="flex flex-wrap items-center gap-4 rounded-md border border-[#243656] bg-[#12203A] px-3 py-2 text-xs">
                     <div>
-                      <span className="text-[#737D88]">Active RS256 kid: </span>
-                      <span className="font-mono text-[#4FB8A9]">
+                      <span className="text-[#7489A8]">Active RS256 kid: </span>
+                      <span className="font-mono text-[#F7B267]">
                         {sanitizeDisplayText(
                           String(signingKeys.activeKid ?? "—"),
                           48,
@@ -987,10 +987,10 @@ export default function OrganizationView() {
                       </span>
                     </div>
                     <div>
-                      <span className="text-[#737D88]">
+                      <span className="text-[#7489A8]">
                         Verification keys:{" "}
                       </span>
-                      <span className="font-mono text-[#E6E8EB]">
+                      <span className="font-mono text-[#F1F5FA]">
                         {Array.isArray(signingKeys.verificationKids)
                           ? signingKeys.verificationKids.length
                           : "—"}
@@ -1010,7 +1010,7 @@ export default function OrganizationView() {
                     onChange={(e) => setLookupUserId(e.target.value)}
                     placeholder="Lookup role audit by User ID (e.g. 1)…"
                     aria-label="Lookup role audit by User ID"
-                    className="h-8 w-64 rounded-md border border-[#30363D] bg-[#20252B] px-3 text-xs text-[#E6E8EB] placeholder:text-[#737D88] focus:border-[#2F8F83] focus:outline-none"
+                    className="h-8 w-64 rounded-md border border-[#243656] bg-[#12203A] px-3 text-xs text-[#F1F5FA] placeholder:text-[#7489A8] focus:border-[#F59E3F] focus:outline-none"
                   />
                   <Button
                     type="submit"
@@ -1036,9 +1036,9 @@ export default function OrganizationView() {
                       description="This user has no recorded role transitions in auth_role_audit."
                     />
                   ) : (
-                    <div className="overflow-x-auto rounded-md border border-[#30363D]">
+                    <div className="overflow-x-auto rounded-md border border-[#243656]">
                       <table className="w-full text-left text-xs">
-                        <thead className="border-b border-[#30363D] bg-[#20252B] text-[11px] uppercase tracking-wider text-[#737D88]">
+                        <thead className="border-b border-[#243656] bg-[#12203A] text-[11px] uppercase tracking-wider text-[#7489A8]">
                           <tr>
                             <th className="px-3 py-2 font-medium">Action</th>
                             <th className="px-3 py-2 font-medium">Transition</th>
@@ -1047,23 +1047,23 @@ export default function OrganizationView() {
                             <th className="px-3 py-2 font-medium">Timestamp</th>
                           </tr>
                         </thead>
-                        <tbody className="divide-y divide-[#30363D]/70 bg-[#161A1F]">
+                        <tbody className="divide-y divide-[#243656]/70 bg-[#0C1628]">
                           {roleAuditRows.map((row) => (
                             <tr key={row.id}>
-                              <td className="px-3 py-2 font-mono text-[#E6E8EB]">
+                              <td className="px-3 py-2 font-mono text-[#F1F5FA]">
                                 {sanitizeDisplayText(row.action, 32)}
                               </td>
-                              <td className="px-3 py-2 font-mono text-[#4FB8A9]">
+                              <td className="px-3 py-2 font-mono text-[#F7B267]">
                                 {sanitizeDisplayText(row.previousRole ?? "NONE", 16)} →{" "}
                                 {sanitizeDisplayText(row.newRole, 16)}
                               </td>
-                              <td className="px-3 py-2 font-mono text-[#9AA3AD]">
+                              <td className="px-3 py-2 font-mono text-[#9FB1CA]">
                                 {sanitizeDisplayText(row.initiatedBy, 64)}
                               </td>
-                              <td className="px-3 py-2 text-[#9AA3AD]">
+                              <td className="px-3 py-2 text-[#9FB1CA]">
                                 {sanitizeDisplayText(row.reason ?? "—", 120)}
                               </td>
-                              <td className="px-3 py-2 font-mono text-[#737D88]">
+                              <td className="px-3 py-2 font-mono text-[#7489A8]">
                                 {formatEpochTimestamp(
                                   Date.parse(row.createdAt) || 0,
                                 )}
@@ -1090,21 +1090,21 @@ export default function OrganizationView() {
       >
         <form
           onSubmit={(e) => void handleSaveSecret(e)}
-          className="border border-[#30363D] bg-[#161A1F] p-5"
+          className="border border-[#243656] bg-[#0C1628] p-5"
         >
-          <h2 className="text-sm font-semibold text-[#E6E8EB]">
+          <h2 className="text-sm font-semibold text-[#F1F5FA]">
             Add or Update Tenant Secret
           </h2>
-          <p className="mt-1 text-xs text-[#9AA3AD]">
+          <p className="mt-1 text-xs text-[#9FB1CA]">
             Stored encrypted in{" "}
-            <span className="font-mono text-[#E6E8EB]">/api/v1/secrets</span>{" "}
+            <span className="font-mono text-[#F1F5FA]">/api/v1/secrets</span>{" "}
             under your tenant scope.
           </p>
           <div className="mt-4 space-y-3">
             <div>
               <label
                 htmlFor="orynx-secret-key"
-                className="mb-1 block text-[11px] font-medium text-[#9AA3AD]"
+                className="mb-1 block text-[11px] font-medium text-[#9FB1CA]"
               >
                 Secret Key
               </label>
@@ -1114,13 +1114,13 @@ export default function OrganizationView() {
                 value={newSecretKey}
                 onChange={(e) => setNewSecretKey(e.target.value)}
                 placeholder="e.g. SLACK_WEBHOOK_TOKEN"
-                className="h-9 w-full rounded-md border border-[#30363D] bg-[#20252B] px-3 font-mono text-xs text-[#E6E8EB] focus:border-[#2F8F83] focus:outline-none"
+                className="h-9 w-full rounded-md border border-[#243656] bg-[#12203A] px-3 font-mono text-xs text-[#F1F5FA] focus:border-[#F59E3F] focus:outline-none"
               />
             </div>
             <div>
               <label
                 htmlFor="orynx-secret-value"
-                className="mb-1 block text-[11px] font-medium text-[#9AA3AD]"
+                className="mb-1 block text-[11px] font-medium text-[#9FB1CA]"
               >
                 Secret Value
               </label>
@@ -1130,7 +1130,7 @@ export default function OrganizationView() {
                 value={newSecretValue}
                 onChange={(e) => setNewSecretValue(e.target.value)}
                 placeholder="Enter secret value"
-                className="h-9 w-full rounded-md border border-[#30363D] bg-[#20252B] px-3 font-mono text-xs text-[#E6E8EB] focus:border-[#2F8F83] focus:outline-none"
+                className="h-9 w-full rounded-md border border-[#243656] bg-[#12203A] px-3 font-mono text-xs text-[#F1F5FA] focus:border-[#F59E3F] focus:outline-none"
               />
             </div>
             {secretFormError && (
@@ -1165,11 +1165,11 @@ export default function OrganizationView() {
         maxWidth="xs"
         fullWidth
       >
-        <div className="border border-[#30363D] bg-[#161A1F] p-5">
-          <h2 className="text-sm font-semibold text-[#E6E8EB]">
+        <div className="border border-[#243656] bg-[#0C1628] p-5">
+          <h2 className="text-sm font-semibold text-[#F1F5FA]">
             Delete Tenant Secret?
           </h2>
-          <p className="mt-1.5 text-xs text-[#9AA3AD]">
+          <p className="mt-1.5 text-xs text-[#9FB1CA]">
             This will permanently delete{" "}
             <span className="font-mono text-[#E4B87A]">
               {deleteTarget
@@ -1209,12 +1209,12 @@ export default function OrganizationView() {
       >
         <form
           onSubmit={(e) => void handleSubmitRoleUpdate(e)}
-          className="border border-[#30363D] bg-[#161A1F] p-5"
+          className="border border-[#243656] bg-[#0C1628] p-5"
         >
-          <h2 className="text-sm font-semibold text-[#E6E8EB]">
+          <h2 className="text-sm font-semibold text-[#F1F5FA]">
             Update User Role (Audited)
           </h2>
-          <p className="mt-1 text-xs text-[#9AA3AD]">
+          <p className="mt-1 text-xs text-[#9FB1CA]">
             Updating a role immediately revokes existing tokens for that user.
             Demoting the last ADMIN is blocked by the backend.
           </p>
@@ -1222,7 +1222,7 @@ export default function OrganizationView() {
             <div>
               <label
                 htmlFor="orynx-role-userid"
-                className="mb-1 block text-[11px] font-medium text-[#9AA3AD]"
+                className="mb-1 block text-[11px] font-medium text-[#9FB1CA]"
               >
                 Target User ID
               </label>
@@ -1233,13 +1233,13 @@ export default function OrganizationView() {
                 value={roleTargetUserId}
                 onChange={(e) => setRoleTargetUserId(e.target.value)}
                 placeholder="e.g. 2"
-                className="h-9 w-full rounded-md border border-[#30363D] bg-[#20252B] px-3 font-mono text-xs text-[#E6E8EB] focus:border-[#2F8F83] focus:outline-none"
+                className="h-9 w-full rounded-md border border-[#243656] bg-[#12203A] px-3 font-mono text-xs text-[#F1F5FA] focus:border-[#F59E3F] focus:outline-none"
               />
             </div>
             <div>
               <label
                 htmlFor="orynx-role-select"
-                className="mb-1 block text-[11px] font-medium text-[#9AA3AD]"
+                className="mb-1 block text-[11px] font-medium text-[#9FB1CA]"
               >
                 New Role
               </label>
@@ -1249,7 +1249,7 @@ export default function OrganizationView() {
                 onChange={(e) =>
                   setRoleSelection(e.target.value as "USER" | "ADMIN")
                 }
-                className="h-9 w-full rounded-md border border-[#30363D] bg-[#20252B] px-3 text-xs text-[#E6E8EB] focus:border-[#2F8F83] focus:outline-none"
+                className="h-9 w-full rounded-md border border-[#243656] bg-[#12203A] px-3 text-xs text-[#F1F5FA] focus:border-[#F59E3F] focus:outline-none"
               >
                 <option value="USER">USER</option>
                 <option value="ADMIN">ADMIN</option>
@@ -1267,7 +1267,7 @@ export default function OrganizationView() {
             <div>
               <label
                 htmlFor="orynx-role-reason"
-                className="mb-1 block text-[11px] font-medium text-[#9AA3AD]"
+                className="mb-1 block text-[11px] font-medium text-[#9FB1CA]"
               >
                 Audit Reason (Required)
               </label>
@@ -1277,7 +1277,7 @@ export default function OrganizationView() {
                 value={roleReason}
                 onChange={(e) => setRoleReason(e.target.value)}
                 placeholder="Reason recorded in auth_role_audit"
-                className="h-9 w-full rounded-md border border-[#30363D] bg-[#20252B] px-3 text-xs text-[#E6E8EB] focus:border-[#2F8F83] focus:outline-none"
+                className="h-9 w-full rounded-md border border-[#243656] bg-[#12203A] px-3 text-xs text-[#F1F5FA] focus:border-[#F59E3F] focus:outline-none"
               />
             </div>
             {roleFormError && (
@@ -1314,12 +1314,12 @@ export default function OrganizationView() {
       >
         <form
           onSubmit={(e) => void handleSubmitRevokeTokens(e)}
-          className="border border-[#30363D] bg-[#161A1F] p-5"
+          className="border border-[#243656] bg-[#0C1628] p-5"
         >
-          <h2 className="text-sm font-semibold text-[#E6E8EB]">
+          <h2 className="text-sm font-semibold text-[#F1F5FA]">
             Revoke All User Tokens
           </h2>
-          <p className="mt-1 text-xs text-[#9AA3AD]">
+          <p className="mt-1 text-xs text-[#9FB1CA]">
             Invalidates all active JWTs issued before now for the target user
             across Redis and PostgreSQL.
           </p>
@@ -1327,7 +1327,7 @@ export default function OrganizationView() {
             <div>
               <label
                 htmlFor="orynx-revoke-userid"
-                className="mb-1 block text-[11px] font-medium text-[#9AA3AD]"
+                className="mb-1 block text-[11px] font-medium text-[#9FB1CA]"
               >
                 Target User ID
               </label>
@@ -1338,13 +1338,13 @@ export default function OrganizationView() {
                 value={revokeTargetUserId}
                 onChange={(e) => setRevokeTargetUserId(e.target.value)}
                 placeholder="e.g. 2"
-                className="h-9 w-full rounded-md border border-[#30363D] bg-[#20252B] px-3 font-mono text-xs text-[#E6E8EB] focus:border-[#2F8F83] focus:outline-none"
+                className="h-9 w-full rounded-md border border-[#243656] bg-[#12203A] px-3 font-mono text-xs text-[#F1F5FA] focus:border-[#F59E3F] focus:outline-none"
               />
             </div>
             <div>
               <label
                 htmlFor="orynx-revoke-reason"
-                className="mb-1 block text-[11px] font-medium text-[#9AA3AD]"
+                className="mb-1 block text-[11px] font-medium text-[#9FB1CA]"
               >
                 Reason (Optional)
               </label>
@@ -1354,7 +1354,7 @@ export default function OrganizationView() {
                 value={revokeReason}
                 onChange={(e) => setRevokeReason(e.target.value)}
                 placeholder="e.g. Compromised session"
-                className="h-9 w-full rounded-md border border-[#30363D] bg-[#20252B] px-3 text-xs text-[#E6E8EB] focus:border-[#2F8F83] focus:outline-none"
+                className="h-9 w-full rounded-md border border-[#243656] bg-[#12203A] px-3 text-xs text-[#F1F5FA] focus:border-[#F59E3F] focus:outline-none"
               />
             </div>
             {revokeFormError && (

@@ -84,7 +84,7 @@ export default function ExecutionHistoryPanel({
         />
       ) : (
         <div className="space-y-2.5">
-          <div className="overflow-x-auto rounded-lg border border-[#30363D] bg-[#161A1F]">
+          <div className="overflow-x-auto rounded-lg border border-[#243656] bg-[#0C1628]">
             <Table size="small" aria-label="Workflow execution history">
               <TableHead>
                 <TableRow>
@@ -114,7 +114,7 @@ export default function ExecutionHistoryPanel({
                         </span>
                       </TableCell>
                       <TableCell>
-                        <span className="rounded border border-[#30363D] bg-[#111418] px-1.5 py-0.5 font-mono text-[11px] text-zinc-200">
+                        <span className="rounded border border-[#243656] bg-[#070E1B] px-1.5 py-0.5 font-mono text-[11px] text-zinc-200">
                           v{exec.versionNumber ?? 1}
                         </span>
                       </TableCell>

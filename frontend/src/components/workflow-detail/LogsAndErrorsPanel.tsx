@@ -73,16 +73,16 @@ export default function LogsAndErrorsPanel({
 
       <div
         role="note"
-        className="flex items-start gap-2.5 rounded-lg border border-[#30363D] bg-[#161A1F] px-3.5 py-2.5 text-xs text-[#9AA3AD]"
+        className="flex items-start gap-2.5 rounded-lg border border-[#243656] bg-[#0C1628] px-3.5 py-2.5 text-xs text-[#9FB1CA]"
       >
-        <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#4FB8A9]" />
+        <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#F7B267]" />
         <p className="leading-5">
           Raw container stdout/Loki log streaming is not exposed by a backend
           REST endpoint. Use task error diagnostics below or open any correlated
           W3C trace in{" "}
           <Link
             href="/observability"
-            className="text-[#4FB8A9] hover:text-[#66CBB8]"
+            className="text-[#F7B267] hover:text-[#66CBB8]"
           >
             Observability &amp; Traces
           </Link>{" "}
@@ -92,11 +92,11 @@ export default function LogsAndErrorsPanel({
 
       {workflowStatus?.toUpperCase() === "FAILED" && onRequestRetry && (
         <div className="flex flex-col justify-between gap-2.5 rounded-lg border border-[#D96C6C]/35 bg-[#D96C6C]/[0.07] px-3.5 py-2.5 sm:flex-row sm:items-center">
-          <div className="text-xs text-[#E6E8EB]">
+          <div className="text-xs text-[#F1F5FA]">
             <p className="font-medium text-[#E88B8B]">
               Execution-level recovery available
             </p>
-            <p className="mt-0.5 text-[11px] text-[#9AA3AD]">
+            <p className="mt-0.5 text-[11px] text-[#9FB1CA]">
               orchestrator-service retries at the workflow execution level (PATCH /retry); single-task retry endpoints are not exposed.
             </p>
           </div>
@@ -138,7 +138,7 @@ export default function LogsAndErrorsPanel({
                   <button
                     type="button"
                     onClick={() => onSelectTask(task.id)}
-                    className="truncate font-medium text-[#E6E8EB] hover:text-cyan-300"
+                    className="truncate font-medium text-[#F1F5FA] hover:text-cyan-300"
                   >
                     {task.name}{" "}
                     <span className="font-mono text-[11px] text-zinc-400">
@@ -156,18 +156,18 @@ export default function LogsAndErrorsPanel({
                 </div>
 
                 {task.errorMessage && (
-                  <p className="mt-2 break-words rounded border border-[#252A31] bg-[#111418] p-2 font-mono text-[11px] text-rose-200">
+                  <p className="mt-2 break-words rounded border border-[#1B2B48] bg-[#070E1B] p-2 font-mono text-[11px] text-rose-200">
                     {sanitizeDisplayText(task.errorMessage)}
                   </p>
                 )}
 
                 {diagnosis && (
-                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#9AA3AD]">
+                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#9FB1CA]">
                     <span>{diagnosis.guidance}</span>
                     {diagnosis.actionHref && diagnosis.actionLabel && (
                       <Link
                         href={diagnosis.actionHref}
-                        className="inline-flex items-center gap-1 font-medium text-[#4FB8A9] hover:text-[#66CBB8]"
+                        className="inline-flex items-center gap-1 font-medium text-[#F7B267] hover:text-[#66CBB8]"
                       >
                         {diagnosis.actionLabel}
                         <ExternalLink className="h-3 w-3" />
@@ -207,13 +207,13 @@ export default function LogsAndErrorsPanel({
             {errorEvents.map((ev, idx) => (
               <div
                 key={String(ev.eventId ?? ev.id ?? idx)}
-                className="rounded-md border border-[#30363D] bg-[#161A1F] p-3 text-xs"
+                className="rounded-md border border-[#243656] bg-[#0C1628] p-3 text-xs"
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex min-w-0 items-start gap-2">
                     <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
                     <div className="min-w-0">
-                      <p className="truncate font-medium text-[#E6E8EB]">
+                      <p className="truncate font-medium text-[#F1F5FA]">
                         {formatEventTitle(ev)}
                       </p>
                       {ev.message && (

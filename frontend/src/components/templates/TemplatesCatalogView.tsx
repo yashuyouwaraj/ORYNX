@@ -214,40 +214,40 @@ export default function TemplatesCatalogView() {
         title="Workflow Templates"
         subtitle="Curated DAG blueprints validated against OrynX task schemas and instantiated as standard workflows"
         actions={
-          <span className="rounded border border-[#30363D] bg-[#20252B] px-2.5 py-1 font-mono text-[11px] text-[#9AA3AD]">
+          <span className="rounded border border-[#243656] bg-[#12203A] px-2.5 py-1 font-mono text-[11px] text-[#9FB1CA]">
             {filteredTemplates.length} / {WORKFLOW_TEMPLATES.length} templates
           </span>
         }
       />
 
-      <div className="flex items-start gap-2.5 rounded-lg border border-[#30363D] bg-[#161A1F] px-3.5 py-2.5 text-xs text-[#9AA3AD]">
-        <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#4FB8A9]" />
+      <div className="flex items-start gap-2.5 rounded-lg border border-[#243656] bg-[#0C1628] px-3.5 py-2.5 text-xs text-[#9FB1CA]">
+        <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#F7B267]" />
         <p className="leading-relaxed">
-          <span className="font-medium text-[#E6E8EB]">
+          <span className="font-medium text-[#F1F5FA]">
             Frontend-curated blueprints:
           </span>{" "}
           Categories and templates are client-side definitions that instantiate
           standard workflows via{" "}
-          <span className="font-mono text-[#E6E8EB]">
+          <span className="font-mono text-[#F1F5FA]">
             POST /api/v1/workflows
           </span>
           . Secret values are never embedded; use{" "}
-          <span className="font-mono text-[#E6E8EB]">{"{{secret:KEY}}"}</span>{" "}
+          <span className="font-mono text-[#F1F5FA]">{"{{secret:KEY}}"}</span>{" "}
           references stored in Tenant Secrets.
         </p>
       </div>
 
       {/* Filter & Search Bar */}
-      <div className="flex flex-wrap items-center gap-2 rounded-lg border border-[#30363D] bg-[#161A1F] p-3">
+      <div className="flex flex-wrap items-center gap-2 rounded-lg border border-[#243656] bg-[#0C1628] p-3">
         <div className="relative min-w-[200px] flex-1">
-          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#737D88]" />
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#7489A8]" />
           <input
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search templates by name, description, or tag…"
             aria-label="Search workflow templates"
-            className="h-8 w-full rounded-md border border-[#30363D] bg-[#20252B] pl-8 pr-3 text-xs text-[#E6E8EB] placeholder:text-[#737D88] focus:border-[#2F8F83] focus:outline-none"
+            className="h-8 w-full rounded-md border border-[#243656] bg-[#12203A] pl-8 pr-3 text-xs text-[#F1F5FA] placeholder:text-[#7489A8] focus:border-[#F59E3F] focus:outline-none"
           />
         </div>
 
@@ -257,7 +257,7 @@ export default function TemplatesCatalogView() {
           onChange={(e) =>
             setCategory(e.target.value as TemplateCategory | "ALL")
           }
-          className="h-8 rounded-md border border-[#30363D] bg-[#20252B] px-2.5 text-xs text-[#E6E8EB] focus:border-[#2F8F83] focus:outline-none"
+          className="h-8 rounded-md border border-[#243656] bg-[#12203A] px-2.5 text-xs text-[#F1F5FA] focus:border-[#F59E3F] focus:outline-none"
         >
           <option value="ALL">All categories</option>
           {TEMPLATE_CATEGORIES.map((cat) => (
@@ -271,7 +271,7 @@ export default function TemplatesCatalogView() {
           aria-label="Sort workflow templates"
           value={sortBy}
           onChange={(e) => setSortBy(e.target.value as TemplateSortKey)}
-          className="h-8 rounded-md border border-[#30363D] bg-[#20252B] px-2.5 text-xs text-[#E6E8EB] focus:border-[#2F8F83] focus:outline-none"
+          className="h-8 rounded-md border border-[#243656] bg-[#12203A] px-2.5 text-xs text-[#F1F5FA] focus:border-[#F59E3F] focus:outline-none"
         >
           <option value="name_asc">Name (A–Z)</option>
           <option value="tasks_asc">Tasks (fewest)</option>
@@ -316,34 +316,34 @@ export default function TemplatesCatalogView() {
                   aria-pressed={isSelected}
                   className={`w-full rounded-lg border p-3.5 text-left transition-colors ${
                     isSelected
-                      ? "border-[#2F8F83] bg-[#20252B]"
-                      : "border-[#30363D] bg-[#161A1F] hover:border-[#414850] hover:bg-[#20252B]/60"
+                      ? "border-[#F59E3F] bg-[#12203A]"
+                      : "border-[#243656] bg-[#0C1628] hover:border-[#344D78] hover:bg-[#12203A]/60"
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <p className="truncate text-sm font-semibold text-[#E6E8EB]">
+                      <p className="truncate text-sm font-semibold text-[#F1F5FA]">
                         {tpl.name}
                       </p>
-                      <p className="mt-0.5 text-[11px] text-[#4FB8A9]">
+                      <p className="mt-0.5 text-[11px] text-[#F7B267]">
                         {tpl.category}
                       </p>
                     </div>
-                    <span className="shrink-0 rounded border border-[#414850] bg-[#272D34] px-1.5 py-0.5 font-mono text-[10px] text-[#9AA3AD]">
+                    <span className="shrink-0 rounded border border-[#344D78] bg-[#182948] px-1.5 py-0.5 font-mono text-[10px] text-[#9FB1CA]">
                       {tpl.draft.nodes.length} tasks
                     </span>
                   </div>
-                  <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-[#9AA3AD]">
+                  <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-[#9FB1CA]">
                     {tpl.description}
                   </p>
                   <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-                    <span className="rounded border border-[#30363D] bg-[#111418] px-1.5 py-0.5 font-mono text-[10px] text-[#E4B87A]">
+                    <span className="rounded border border-[#243656] bg-[#070E1B] px-1.5 py-0.5 font-mono text-[10px] text-[#E4B87A]">
                       {tpl.difficulty}
                     </span>
                     {tpl.tags.slice(0, 3).map((tag) => (
                       <span
                         key={tag}
-                        className="rounded border border-[#30363D] bg-[#111418] px-1.5 py-0.5 font-mono text-[10px] text-[#737D88]"
+                        className="rounded border border-[#243656] bg-[#070E1B] px-1.5 py-0.5 font-mono text-[10px] text-[#7489A8]"
                       >
                         #{tag}
                       </span>
@@ -358,7 +358,7 @@ export default function TemplatesCatalogView() {
         {/* Right: Template Detail & Read-Only DAG Preview */}
         <section className="lg:col-span-7">
           {selectedTemplate ? (
-            <div className="space-y-4 rounded-lg border border-[#30363D] bg-[#161A1F] p-4">
+            <div className="space-y-4 rounded-lg border border-[#243656] bg-[#0C1628] p-4">
               <SectionHeader
                 title={selectedTemplate.name}
                 subtitle={`${selectedTemplate.category} · ${selectedTemplate.complexityLabel} · ${selectedTemplate.difficulty}`}
@@ -374,15 +374,15 @@ export default function TemplatesCatalogView() {
                 }
               />
 
-              <p className="text-xs leading-relaxed text-[#9AA3AD]">
+              <p className="text-xs leading-relaxed text-[#9FB1CA]">
                 {selectedTemplate.description}
               </p>
 
               {/* Read-Only React Flow DAG Preview */}
               <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-[11px] text-[#737D88]">
-                  <span className="flex items-center gap-1.5 font-medium text-[#9AA3AD]">
-                    <GitBranch className="h-3.5 w-3.5 text-[#4FB8A9]" />
+                <div className="flex items-center justify-between text-[11px] text-[#7489A8]">
+                  <span className="flex items-center gap-1.5 font-medium text-[#9FB1CA]">
+                    <GitBranch className="h-3.5 w-3.5 text-[#F7B267]" />
                     Read-only DAG Preview
                   </span>
                   <span className="font-mono">
@@ -411,10 +411,10 @@ export default function TemplatesCatalogView() {
 
               {/* Task Breakdown */}
               <div className="space-y-2">
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-[#737D88]">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-[#7489A8]">
                   Task Structure
                 </p>
-                <div className="divide-y divide-[#30363D]/70 rounded-md border border-[#30363D] bg-[#20252B]">
+                <div className="divide-y divide-[#243656]/70 rounded-md border border-[#243656] bg-[#12203A]">
                   {selectedTemplate.taskSummaries.map((task) => (
                     <div
                       key={task.taskKey}
@@ -422,18 +422,18 @@ export default function TemplatesCatalogView() {
                     >
                       <div className="min-w-0">
                         <div className="flex items-center gap-2">
-                          <span className="font-mono font-semibold text-[#E6E8EB]">
+                          <span className="font-mono font-semibold text-[#F1F5FA]">
                             {task.taskKey}
                           </span>
-                          <span className="rounded border border-[#414850] bg-[#272D34] px-1.5 py-0.5 font-mono text-[10px] text-[#4FB8A9]">
+                          <span className="rounded border border-[#344D78] bg-[#182948] px-1.5 py-0.5 font-mono text-[10px] text-[#F7B267]">
                             {task.taskType}
                           </span>
                         </div>
-                        <p className="mt-0.5 text-[11px] text-[#9AA3AD]">
+                        <p className="mt-0.5 text-[11px] text-[#9FB1CA]">
                           {task.description}
                         </p>
                       </div>
-                      <span className="font-mono text-[10px] text-[#737D88]">
+                      <span className="font-mono text-[10px] text-[#7489A8]">
                         {task.dependsOn.length > 0
                           ? `after: ${task.dependsOn.join(", ")}`
                           : "root task"}
@@ -444,11 +444,11 @@ export default function TemplatesCatalogView() {
               </div>
 
               {/* Limitations */}
-              <div className="space-y-1 border-t border-[#30363D] pt-3">
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-[#737D88]">
+              <div className="space-y-1 border-t border-[#243656] pt-3">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-[#7489A8]">
                   Limitations & Notes
                 </p>
-                <ul className="space-y-1 text-xs text-[#9AA3AD]">
+                <ul className="space-y-1 text-xs text-[#9FB1CA]">
                   {selectedTemplate.limitations.map((lim) => (
                     <li key={lim} className="flex items-start gap-1.5">
                       <span className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-[#D6A35D]" />
@@ -477,19 +477,19 @@ export default function TemplatesCatalogView() {
       >
         <form
           onSubmit={(e) => void handleCreateFromTemplate(e)}
-          className="border border-[#30363D] bg-[#161A1F] p-5"
+          className="border border-[#243656] bg-[#0C1628] p-5"
         >
           <div className="flex items-center justify-between gap-2">
-            <h2 className="text-sm font-semibold text-[#E6E8EB]">
+            <h2 className="text-sm font-semibold text-[#F1F5FA]">
               Create Workflow from Template
             </h2>
-            <span className="font-mono text-[11px] text-[#4FB8A9]">
+            <span className="font-mono text-[11px] text-[#F7B267]">
               {selectedTemplate?.id}
             </span>
           </div>
-          <p className="mt-1 text-xs text-[#9AA3AD]">
+          <p className="mt-1 text-xs text-[#9FB1CA]">
             Instantiates a standard OrynX workflow validated against{" "}
-            <span className="font-mono text-[#E6E8EB]">DagValidator</span>.
+            <span className="font-mono text-[#F1F5FA]">DagValidator</span>.
           </p>
 
           {!hasAuthToken && (
@@ -502,7 +502,7 @@ export default function TemplatesCatalogView() {
             <div>
               <label
                 htmlFor="tpl-wf-name"
-                className="mb-1 block text-[11px] font-medium text-[#9AA3AD]"
+                className="mb-1 block text-[11px] font-medium text-[#9FB1CA]"
               >
                 Workflow Name
               </label>
@@ -512,14 +512,14 @@ export default function TemplatesCatalogView() {
                 value={wfName}
                 onChange={(e) => setWfName(e.target.value)}
                 placeholder="Enter workflow name"
-                className="h-9 w-full rounded-md border border-[#30363D] bg-[#20252B] px-3 text-xs text-[#E6E8EB] focus:border-[#2F8F83] focus:outline-none"
+                className="h-9 w-full rounded-md border border-[#243656] bg-[#12203A] px-3 text-xs text-[#F1F5FA] focus:border-[#F59E3F] focus:outline-none"
               />
             </div>
 
             <div>
               <label
                 htmlFor="tpl-wf-goal"
-                className="mb-1 block text-[11px] font-medium text-[#9AA3AD]"
+                className="mb-1 block text-[11px] font-medium text-[#9FB1CA]"
               >
                 Workflow Goal / Description
               </label>
@@ -529,7 +529,7 @@ export default function TemplatesCatalogView() {
                 value={wfGoal}
                 onChange={(e) => setWfGoal(e.target.value)}
                 placeholder="Describe workflow goal"
-                className="h-9 w-full rounded-md border border-[#30363D] bg-[#20252B] px-3 text-xs text-[#E6E8EB] focus:border-[#2F8F83] focus:outline-none"
+                className="h-9 w-full rounded-md border border-[#243656] bg-[#12203A] px-3 text-xs text-[#F1F5FA] focus:border-[#F59E3F] focus:outline-none"
               />
             </div>
 
@@ -537,7 +537,7 @@ export default function TemplatesCatalogView() {
               <div>
                 <label
                   htmlFor="tpl-url-override"
-                  className="mb-1 block text-[11px] font-medium text-[#9AA3AD]"
+                  className="mb-1 block text-[11px] font-medium text-[#9FB1CA]"
                 >
                   Primary HTTP_CALL URL
                 </label>
@@ -547,7 +547,7 @@ export default function TemplatesCatalogView() {
                   value={urlOverride}
                   onChange={(e) => setUrlOverride(e.target.value)}
                   placeholder="https://api.example.com/v1/endpoint"
-                  className="h-9 w-full rounded-md border border-[#30363D] bg-[#20252B] px-3 font-mono text-xs text-[#E6E8EB] focus:border-[#2F8F83] focus:outline-none"
+                  className="h-9 w-full rounded-md border border-[#243656] bg-[#12203A] px-3 font-mono text-xs text-[#F1F5FA] focus:border-[#F59E3F] focus:outline-none"
                 />
               </div>
             )}
@@ -556,7 +556,7 @@ export default function TemplatesCatalogView() {
               <div>
                 <label
                   htmlFor="tpl-timeout-override"
-                  className="mb-1 block text-[11px] font-medium text-[#9AA3AD]"
+                  className="mb-1 block text-[11px] font-medium text-[#9FB1CA]"
                 >
                   Task Timeout Override (ms, optional)
                 </label>
@@ -567,7 +567,7 @@ export default function TemplatesCatalogView() {
                   value={timeoutOverride}
                   onChange={(e) => setTimeoutOverride(e.target.value)}
                   placeholder="100 - 300000"
-                  className="h-9 w-full rounded-md border border-[#30363D] bg-[#20252B] px-3 font-mono text-xs text-[#E6E8EB] focus:border-[#2F8F83] focus:outline-none"
+                  className="h-9 w-full rounded-md border border-[#243656] bg-[#12203A] px-3 font-mono text-xs text-[#F1F5FA] focus:border-[#F59E3F] focus:outline-none"
                 />
               </div>
 
@@ -575,7 +575,7 @@ export default function TemplatesCatalogView() {
                 <div>
                   <label
                     htmlFor="tpl-scheduled-at"
-                    className="mb-1 block text-[11px] font-medium text-[#9AA3AD]"
+                    className="mb-1 block text-[11px] font-medium text-[#9FB1CA]"
                   >
                     Schedule At (your local time, stored in UTC — optional)
                   </label>
@@ -584,7 +584,7 @@ export default function TemplatesCatalogView() {
                     type="datetime-local"
                     value={scheduledAt}
                     onChange={(e) => setScheduledAt(e.target.value)}
-                    className="h-9 w-full rounded-md border border-[#30363D] bg-[#20252B] px-3 font-mono text-xs text-[#E6E8EB] focus:border-[#2F8F83] focus:outline-none"
+                    className="h-9 w-full rounded-md border border-[#243656] bg-[#12203A] px-3 font-mono text-xs text-[#F1F5FA] focus:border-[#F59E3F] focus:outline-none"
                   />
                 </div>
               )}

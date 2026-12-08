@@ -647,7 +647,7 @@ export default function WorkflowDetailView({
             <div className="flex flex-wrap items-center gap-2">
               {workflow && (
                 <>
-                  <span className="rounded border border-[#30363D] bg-[#161A1F] px-2 py-0.5 font-mono text-xs text-zinc-200">
+                  <span className="rounded border border-[#243656] bg-[#0C1628] px-2 py-0.5 font-mono text-xs text-zinc-200">
                     v{workflow.currentVersion ?? 1}
                   </span>
                   <StatusBadge status={workflow.status} size="md" />
@@ -881,7 +881,7 @@ export default function WorkflowDetailView({
         {/* Split Workspace + Inspector */}
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_350px]">
           <div className="min-w-0 space-y-4">
-            <div className="rounded-lg border border-[#30363D] bg-[#161A1F]">
+            <div className="rounded-lg border border-[#243656] bg-[#0C1628]">
               <Tabs
                 value={activeTab}
                 onChange={(_e, val: DetailTab) => setActiveTab(val)}
@@ -1054,12 +1054,12 @@ export default function WorkflowDetailView({
                       versions.map((ver) => (
                         <div
                           key={ver.id}
-                          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#30363D] bg-[#111418] px-3 py-2.5"
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#243656] bg-[#070E1B] px-3 py-2.5"
                         >
                           <div className="min-w-0 space-y-0.5">
                             <div className="flex items-center gap-2">
-                              <History className="h-3.5 w-3.5 text-[#3AA394]" />
-                              <span className="font-mono text-xs font-semibold text-[#E6E8EB]">
+                              <History className="h-3.5 w-3.5 text-[#FFA94D]" />
+                              <span className="font-mono text-xs font-semibold text-[#F1F5FA]">
                                 v{ver.versionNumber}
                               </span>
                               {ver.current && (
@@ -1146,7 +1146,7 @@ export default function WorkflowDetailView({
           {/* Desktop Right Inspector */}
           <aside
             aria-label="Task execution inspector"
-            className="hidden overflow-hidden rounded-lg border border-[#30363D] bg-[#161A1F] lg:block lg:max-h-[680px]"
+            className="hidden overflow-hidden rounded-lg border border-[#243656] bg-[#0C1628] lg:block lg:max-h-[680px]"
           >
             <TaskDetailInspector
               workflow={workflow}
@@ -1187,14 +1187,14 @@ export default function WorkflowDetailView({
         aria-labelledby="operational-confirm-dialog-title"
       >
         {confirmSpec && (
-          <div className="border border-[#30363D] bg-[#161A1F] p-5">
+          <div className="border border-[#243656] bg-[#0C1628] p-5">
             <h2
               id="operational-confirm-dialog-title"
-              className="text-sm font-semibold text-[#E6E8EB]"
+              className="text-sm font-semibold text-[#F1F5FA]"
             >
               {confirmSpec.title}
             </h2>
-            <p className="mt-1.5 text-xs leading-5 text-[#9AA3AD]">
+            <p className="mt-1.5 text-xs leading-5 text-[#9FB1CA]">
               {confirmSpec.description}
             </p>
             <div className="mt-5 flex justify-end gap-2">
@@ -1267,7 +1267,7 @@ export default function WorkflowDetailView({
                 setRunSubmitting(false);
               });
           }}
-          className="space-y-4 bg-[#11151B] p-6 text-[#E6E8EB]"
+          className="space-y-4 bg-[#11151B] p-6 text-[#F1F5FA]"
         >
           <div className="flex items-center justify-between border-b border-white/10 pb-3">
             <h2 className="text-sm font-semibold">
@@ -1286,13 +1286,13 @@ export default function WorkflowDetailView({
             </div>
           )}
           <label className="block text-xs">
-            <span className="mb-1 block text-[#9AA3AD]">
+            <span className="mb-1 block text-[#9FB1CA]">
               Workflow Version (optional)
             </span>
             <select
               value={runVersionInput}
               onChange={(e) => setRunVersionInput(e.target.value)}
-              className="w-full rounded border border-white/15 bg-black/40 px-3 py-2 text-xs text-[#E6E8EB]"
+              className="w-full rounded border border-white/15 bg-black/40 px-3 py-2 text-xs text-[#F1F5FA]"
             >
               <option value="">Latest Version</option>
               {versions.map((v) => (
@@ -1303,7 +1303,7 @@ export default function WorkflowDetailView({
             </select>
           </label>
           <label className="block text-xs">
-            <span className="mb-1 block text-[#9AA3AD]">
+            <span className="mb-1 block text-[#9FB1CA]">
               Runtime Input JSON (max 32 KB, accessible via{" "}
               <code>{"{{input.<path>}}"}</code>)
             </span>
@@ -1311,7 +1311,7 @@ export default function WorkflowDetailView({
               rows={6}
               value={runJsonInput}
               onChange={(e) => setRunJsonInput(e.target.value)}
-              className="w-full rounded border border-white/15 bg-black/40 p-3 font-mono text-xs text-[#E6E8EB]"
+              className="w-full rounded border border-white/15 bg-black/40 p-3 font-mono text-xs text-[#F1F5FA]"
               placeholder='{"customerId": 42, "region": "APAC"}'
             />
           </label>

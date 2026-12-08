@@ -301,10 +301,10 @@ export default function CommandPalette({
 
   const renderIcon = (group: CommandEntry["group"], id: string) => {
     if (group === "Trace Lookup") {
-      return <Activity className="h-3.5 w-3.5 text-[#4FB8A9]" aria-hidden="true" />;
+      return <Activity className="h-3.5 w-3.5 text-[#F7B267]" aria-hidden="true" />;
     }
     if (group === "Loaded Workflows") {
-      return <GitBranch className="h-3.5 w-3.5 text-[#4FB8A9]" aria-hidden="true" />;
+      return <GitBranch className="h-3.5 w-3.5 text-[#F7B267]" aria-hidden="true" />;
     }
     if (id === "action-toggle-sidebar") {
       return <PanelLeft className="h-3.5 w-3.5 text-zinc-400" aria-hidden="true" />;
@@ -338,8 +338,8 @@ export default function CommandPalette({
         },
       }}
     >
-      <div ref={panelRef} className="flex flex-col bg-[#161A1F]">
-        <div className="flex items-center gap-2.5 border-b border-[#30363D] px-3.5 py-2.5">
+      <div ref={panelRef} className="flex flex-col bg-[#0C1628]">
+        <div className="flex items-center gap-2.5 border-b border-[#243656] px-3.5 py-2.5">
           <Search className="h-4 w-4 shrink-0 text-zinc-500" aria-hidden="true" />
           <input
             ref={inputRef}
@@ -358,7 +358,7 @@ export default function CommandPalette({
                 ? `cmd-option-${safeActiveIndex}`
                 : undefined
             }
-            className="w-full bg-transparent text-[13px] text-[#EDEDEF] placeholder:text-zinc-500 focus:outline-none"
+            className="w-full bg-transparent text-[13px] text-[#F1F5FA] placeholder:text-zinc-500 focus:outline-none"
           />
           <kbd className="rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] text-zinc-500">
             ESC
@@ -394,8 +394,8 @@ export default function CommandPalette({
                   onClick={entry.onSelect}
                   className={`flex w-full items-center justify-between gap-3 rounded-md px-2.5 py-2 text-left transition-colors ${
                     isActive
-                      ? "bg-[#272D34] text-[#E6E8EB]"
-                      : "text-[#9AA3AD] hover:bg-[#20252B]"
+                      ? "bg-[#182948] text-[#F1F5FA]"
+                      : "text-[#9FB1CA] hover:bg-[#12203A]"
                   }`}
                 >
                   <div className="flex min-w-0 items-center gap-2.5">
@@ -428,7 +428,7 @@ export default function CommandPalette({
           )}
         </div>
 
-        <div className="flex items-center justify-between border-t border-[#30363D] bg-[#111418] px-3.5 py-2 text-[11px] text-[#737D88]">
+        <div className="flex items-center justify-between border-t border-[#243656] bg-[#070E1B] px-3.5 py-2 text-[11px] text-[#7489A8]">
           <div className="flex items-center gap-3">
             <span className="flex items-center gap-1">
               <kbd className="rounded border border-white/10 px-1 font-mono text-[10px]">

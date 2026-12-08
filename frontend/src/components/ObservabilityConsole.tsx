@@ -263,7 +263,7 @@ export default function ObservabilityConsole() {
                 />
               </StatStrip>
 
-              <div className="overflow-x-auto rounded-lg border border-[#30363D] bg-[#161A1F]">
+              <div className="overflow-x-auto rounded-lg border border-[#243656] bg-[#0C1628]">
                 <Table size="small" aria-label="Service telemetry coverage">
                   <TableHead>
                     <TableRow>
@@ -346,7 +346,7 @@ export default function ObservabilityConsole() {
                 placeholder="Enter 32-character hex W3C traceId (e.g. 4bf92f3577b34da6a3ce929d0e0e4736)"
                 value={traceInput}
                 onChange={(e) => setTraceInput(e.target.value)}
-                className="h-9 w-full rounded-md border border-[#30363D] bg-[#161A1F] pl-9 pr-3 font-mono text-xs text-[#E6E8EB] placeholder:text-zinc-500 focus:border-[#2F8F83] focus:outline-none"
+                className="h-9 w-full rounded-md border border-[#243656] bg-[#0C1628] pl-9 pr-3 font-mono text-xs text-[#F1F5FA] placeholder:text-zinc-500 focus:border-[#F59E3F] focus:outline-none"
               />
             </div>
             <Button
@@ -368,8 +368,8 @@ export default function ObservabilityConsole() {
           )}
 
           {traceResult ? (
-            <div className="space-y-4 rounded-lg border border-[#30363D] bg-[#161A1F] p-4">
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#252A31] pb-3">
+            <div className="space-y-4 rounded-lg border border-[#243656] bg-[#0C1628] p-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#1B2B48] pb-3">
                 <div>
                   <p className="text-[11px] uppercase tracking-wider text-zinc-500">
                     Trace ID
@@ -396,7 +396,7 @@ export default function ObservabilityConsole() {
               <div className="grid grid-cols-2 gap-4 text-xs sm:grid-cols-4">
                 <div>
                   <p className="text-[11px] text-zinc-500">Correlated Events</p>
-                  <p className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-[#E6E8EB]">
+                  <p className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-[#F1F5FA]">
                     {traceResult.eventCount}
                   </p>
                 </div>
@@ -416,7 +416,7 @@ export default function ObservabilityConsole() {
                   <p className="text-[11px] text-zinc-500">
                     Observed Span Window
                   </p>
-                  <p className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-[#E6E8EB]">
+                  <p className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-[#F1F5FA]">
                     {traceResult.durationMs !== null
                       ? `${traceResult.durationMs} ms`
                       : "-"}
@@ -432,7 +432,7 @@ export default function ObservabilityConsole() {
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2 border-t border-[#252A31] pt-3 font-mono text-[11px] text-zinc-400">
+              <div className="flex flex-wrap items-center gap-2 border-t border-[#1B2B48] pt-3 font-mono text-[11px] text-zinc-400">
                 <span>
                   Workflows:{" "}
                   {traceResult.workflowIds.length > 0
@@ -478,7 +478,7 @@ export default function ObservabilityConsole() {
                     return (
                       <div
                         key={String(event.eventId ?? event.id ?? idx)}
-                        className="rounded-md border border-[#30363D] bg-[#111418] p-3"
+                        className="rounded-md border border-[#243656] bg-[#070E1B] p-3"
                       >
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0">

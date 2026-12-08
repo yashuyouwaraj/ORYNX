@@ -404,7 +404,7 @@ function AuthenticatedWorkspace({ authToken }: { authToken: string }) {
                   {workflows.length > 0 && (
                     <select
                       aria-label="Select workflow for DAG view"
-                      className="h-[30px] rounded-md border border-[#30363D] bg-[#161A1F] px-2.5 text-xs text-zinc-200 focus:border-[#2F8F83] focus:outline-none"
+                      className="h-[30px] rounded-md border border-[#243656] bg-[#0C1628] px-2.5 text-xs text-zinc-200 focus:border-[#F59E3F] focus:outline-none"
                       value={selectedWorkflowId ?? ""}
                       onChange={(e) => {
                         const id = Number(e.target.value);
@@ -435,14 +435,14 @@ function AuthenticatedWorkspace({ authToken }: { authToken: string }) {
                   <div
                     role="group"
                     aria-label="Graph view mode"
-                    className="inline-flex overflow-hidden rounded-md border border-[#30363D] bg-[#161A1F] p-0.5 text-xs"
+                    className="inline-flex overflow-hidden rounded-md border border-[#243656] bg-[#0C1628] p-0.5 text-xs"
                   >
                     <button
                       type="button"
                       onClick={() => setGraphViewMode("overview")}
                       className={`rounded px-2.5 py-1 text-xs font-medium transition-colors ${
                         graphViewMode === "overview"
-                          ? "bg-[#272D34] text-[#E6E8EB]"
+                          ? "bg-[#182948] text-[#F1F5FA]"
                           : "text-zinc-400 hover:text-zinc-200"
                       }`}
                     >
@@ -454,7 +454,7 @@ function AuthenticatedWorkspace({ authToken }: { authToken: string }) {
                       disabled={workflowTasks.length === 0}
                       className={`rounded px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-40 ${
                         graphViewMode === "dag"
-                          ? "bg-[#272D34] text-[#E6E8EB]"
+                          ? "bg-[#182948] text-[#F1F5FA]"
                           : "text-zinc-400 hover:text-zinc-200"
                       }`}
                     >
@@ -474,7 +474,7 @@ function AuthenticatedWorkspace({ authToken }: { authToken: string }) {
 
           {/* Right Rail: Tabbed Inspector */}
           <aside className="min-w-0">
-            <div className="overflow-hidden rounded-lg border border-[#30363D] bg-[#161A1F]">
+            <div className="overflow-hidden rounded-lg border border-[#243656] bg-[#0C1628]">
               <Tabs
                 value={inspectorTab}
                 onChange={(_e, val: InspectorTab) => setInspectorTab(val)}
@@ -521,10 +521,10 @@ function AuthenticatedWorkspace({ authToken }: { authToken: string }) {
                         {workflowHealth.map((wf, index) => (
                           <div
                             key={`${wf.workflowName}-${index}`}
-                            className="rounded-md border border-[#30363D] bg-[#111418] p-3"
+                            className="rounded-md border border-[#243656] bg-[#070E1B] p-3"
                           >
                             <div className="flex items-center justify-between gap-2">
-                              <p className="truncate text-xs font-medium text-[#E6E8EB]">
+                              <p className="truncate text-xs font-medium text-[#F1F5FA]">
                                 {wf.workflowName}
                               </p>
                               <StatusBadge status={wf.health} />
@@ -545,7 +545,7 @@ function AuthenticatedWorkspace({ authToken }: { authToken: string }) {
                 {inspectorTab === "performance" && (
                   <div className="space-y-3">
                     {performanceSummary && (
-                      <div className="grid grid-cols-2 gap-2 rounded-md border border-[#30363D] bg-[#111418] p-3 text-xs">
+                      <div className="grid grid-cols-2 gap-2 rounded-md border border-[#243656] bg-[#070E1B] p-3 text-xs">
                         <div>
                           <p className="text-[11px] text-zinc-500">Fastest</p>
                           <p className="mt-0.5 truncate font-medium text-emerald-400">
@@ -580,7 +580,7 @@ function AuthenticatedWorkspace({ authToken }: { authToken: string }) {
                         description="Duration benchmarks populate after workflows finish."
                       />
                     ) : (
-                      <div className="max-h-[380px] divide-y divide-white/[0.06] overflow-y-auto rounded-md border border-[#30363D] bg-[#111418]">
+                      <div className="max-h-[380px] divide-y divide-white/[0.06] overflow-y-auto rounded-md border border-[#243656] bg-[#070E1B]">
                         {performance.map((wf, index) => (
                           <div
                             key={`${wf.workflowName}-${index}`}
@@ -612,10 +612,10 @@ function AuthenticatedWorkspace({ authToken }: { authToken: string }) {
                         {activityFeed.map((event, index) => (
                           <div
                             key={`${event.workflowId}-${index}`}
-                            className="rounded-md border border-[#30363D] bg-[#111418] p-3"
+                            className="rounded-md border border-[#243656] bg-[#070E1B] p-3"
                           >
                             <div className="flex items-start justify-between gap-2">
-                              <p className="min-w-0 truncate text-xs font-medium text-[#E6E8EB]">
+                              <p className="min-w-0 truncate text-xs font-medium text-[#F1F5FA]">
                                 {event.workflowName}
                               </p>
                               <StatusBadge status={event.status} />

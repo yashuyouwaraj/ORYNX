@@ -666,7 +666,7 @@ export default function ScheduleDetailView({
         >
           <form
             onSubmit={(e) => void handleSaveEdit(e)}
-            className="space-y-4 bg-[#0f172a] p-6 text-slate-100"
+            className="space-y-4 bg-[#0C1628] p-6 text-slate-100"
           >
             <h3 className="text-base font-semibold">Edit Schedule</h3>
             {editError && (
@@ -798,7 +798,7 @@ export default function ScheduleDetailView({
           maxWidth="xs"
           fullWidth
         >
-          <div className="space-y-4 bg-[#0f172a] p-5 text-slate-100">
+          <div className="space-y-4 bg-[#0C1628] p-5 text-slate-100">
             <h3 className="text-base font-semibold">Delete Schedule?</h3>
             <p className="text-sm text-slate-300">
               Delete this recurring schedule permanently?
