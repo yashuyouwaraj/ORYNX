@@ -129,6 +129,7 @@ metadata:
     app.kubernetes.io/name: orchestrator-service
 data:
   OTEL_SERVICE_NAME: "orchestrator-service"
+  AUTH_SERVICE_URL: "http://auth-service.orynx.svc.cluster.local:8081"
   PLANNING_SERVICE_URL: "http://planning-service.orynx.svc.cluster.local:8083"
   MEMORY_SERVICE_URL: "http://memory-service.orynx.svc.cluster.local:8086"
   ORYNX_MEMORY_SERVICE_ENABLED: "false"

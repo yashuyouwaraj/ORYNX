@@ -4,6 +4,8 @@ export interface ServiceObservabilityStatus {
   name: string;
   role: string;
   telemetryStatus: string;
+  statusSource?: string;
+  liveHealthChecked?: boolean;
 }
 
 export interface ObservabilityOverview {
