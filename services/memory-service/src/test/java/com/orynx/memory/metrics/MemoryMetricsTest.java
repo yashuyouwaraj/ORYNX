@@ -14,6 +14,8 @@ import com.orynx.memory.security.ScopeOwnershipVerifier;
 import com.orynx.memory.service.MemoryService;
 import io.micrometer.core.instrument.Meter;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import io.micrometer.prometheusmetrics.PrometheusConfig;
+import io.micrometer.prometheusmetrics.PrometheusMeterRegistry;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -127,5 +129,20 @@ class MemoryMetricsTest {
                     assertThat(forbiddenTags).doesNotContain(tag.getKey())
             );
         }
+    }
+
+    @Test
+    void exportsExpectedPrometheusSeriesNamesForGrafanaDashboards() {
+        PrometheusMeterRegistry prometheusRegistry = new PrometheusMeterRegistry(PrometheusConfig.DEFAULT);
+        MemoryMetrics metrics = new MemoryMetrics(prometheusRegistry);
+
+        metrics.recordOperation("upsert", "created", 1_000_000L);
+        metrics.recordSnapshotEntries(3);
+
+        String scrape = prometheusRegistry.scrape();
+        assertThat(scrape).contains("orynx_memory_operations_total{operation=\"upsert\",outcome=\"created\"} 1.0");
+        assertThat(scrape).contains("orynx_memory_operation_duration_seconds_sum{operation=\"upsert\"}");
+        assertThat(scrape).contains("orynx_memory_operation_duration_seconds_count{operation=\"upsert\"} 1");
+        assertThat(scrape).contains("orynx_memory_operation_duration_seconds_max{operation=\"upsert\"}");
     }
 }
