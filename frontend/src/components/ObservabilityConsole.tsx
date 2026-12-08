@@ -265,6 +265,7 @@ export default function ObservabilityConsole() {
                     <TableRow>
                       <TableCell>Service</TableCell>
                       <TableCell>Responsibility</TableCell>
+                      <TableCell>Source</TableCell>
                       <TableCell align="right">Telemetry</TableCell>
                     </TableRow>
                   </TableHead>
@@ -279,6 +280,14 @@ export default function ObservabilityConsole() {
                         <TableCell>
                           <span className="text-xs text-zinc-300">
                             {svc.role}
+                          </span>
+                        </TableCell>
+                        <TableCell>
+                          <span className="text-[11px] font-medium text-zinc-400">
+                            {svc.liveHealthChecked ||
+                            svc.statusSource === "LIVE_HEALTH_PROBE"
+                              ? "Live Probe"
+                              : "Static Inventory"}
                           </span>
                         </TableCell>
                         <TableCell align="right">
