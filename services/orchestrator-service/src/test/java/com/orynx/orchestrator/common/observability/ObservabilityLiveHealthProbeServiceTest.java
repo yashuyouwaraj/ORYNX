@@ -13,12 +13,16 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.actuate.health.Health;
 import org.springframework.boot.actuate.health.HealthEndpoint;
+import org.yaml.snakeyaml.Yaml;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneId;
@@ -292,6 +296,55 @@ class ObservabilityLiveHealthProbeServiceTest {
         assertThat(probeService.isExecutorShutdown()).isFalse();
         probeService.shutdown();
         assertThat(probeService.isExecutorShutdown()).isTrue();
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void deploymentConfigsProvideAuthServiceUrlWithoutEnablingLiveHealthByDefault() throws IOException {
+        Path repoRoot = resolveRepoRoot();
+        Yaml yaml = new Yaml();
+
+        Map<String, Object> compose = yaml.load(Files.readString(repoRoot.resolve("docker-compose.yml")));
+        Map<String, Object> services = (Map<String, Object>) compose.get("services");
+        Map<String, Object> orchestrator = (Map<String, Object>) services.get("orchestrator-service");
+        Map<String, Object> composeEnv = (Map<String, Object>) orchestrator.get("environment");
+        assertThat(composeEnv)
+                .containsEntry("AUTH_SERVICE_URL", "http://auth-service:8081")
+                .containsKey("PLANNING_SERVICE_URL")
+                .containsKey("MEMORY_SERVICE_URL")
+                .doesNotContainKey("ORYNX_OBSERVABILITY_LIVE_HEALTH_ENABLED");
+
+        Map<String, Object> k8sOrchestratorData = null;
+        try (InputStream is = Files.newInputStream(repoRoot.resolve("infra/kubernetes/10-configmaps.yaml"))) {
+            for (Object doc : yaml.loadAll(is)) {
+                Map<String, Object> map = (Map<String, Object>) doc;
+                Map<String, Object> meta = (Map<String, Object>) map.get("metadata");
+                if (meta != null && "orchestrator-service-config".equals(meta.get("name"))) {
+                    k8sOrchestratorData = (Map<String, Object>) map.get("data");
+                    break;
+                }
+            }
+        }
+        assertThat(k8sOrchestratorData)
+                .isNotNull()
+                .containsEntry("AUTH_SERVICE_URL", "http://auth-service.orynx.svc.cluster.local:8081")
+                .containsKey("PLANNING_SERVICE_URL")
+                .containsKey("MEMORY_SERVICE_URL")
+                .doesNotContainKey("ORYNX_OBSERVABILITY_LIVE_HEALTH_ENABLED");
+
+        String appProps = Files.readString(
+                repoRoot.resolve("services/orchestrator-service/src/main/resources/application.properties"));
+        assertThat(appProps).contains(
+                "orynx.observability.live-health.enabled=${ORYNX_OBSERVABILITY_LIVE_HEALTH_ENABLED:false}");
+    }
+
+    private static Path resolveRepoRoot() {
+        Path current = Path.of("").toAbsolutePath();
+        while (current != null && !Files.exists(current.resolve("docker-compose.yml"))) {
+            current = current.getParent();
+        }
+        assertThat(current).isNotNull();
+        return current;
     }
 
     private static HttpServer startHealthServer(int statusCode, String body, AtomicInteger counter) throws IOException {
