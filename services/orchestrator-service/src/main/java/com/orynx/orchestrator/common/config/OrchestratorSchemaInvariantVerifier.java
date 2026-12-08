@@ -83,6 +83,10 @@ public class OrchestratorSchemaInvariantVerifier implements ApplicationRunner {
                 List.of("CREATED", "RUNNING", "PAUSED", "COMPLETED", "FAILED", "CANCELLED"), violations);
         verifyCheckConstraintTokens("workflow_tasks", "workflow_tasks_status_check",
                 List.of("PENDING", "RUNNING", "RETRYING", "COMPLETED", "FAILED", "SKIPPED", "CANCELLED"), violations);
+        verifyCheckConstraintTokens("workflow_tasks", "chk_workflow_tasks_priority",
+                List.of("LOW", "NORMAL", "HIGH", "CRITICAL"), violations);
+        verifyCheckConstraintTokens("workflow_execution_tasks", "chk_wf_exec_tasks_priority",
+                List.of("LOW", "NORMAL", "HIGH", "CRITICAL"), violations);
         verifyCheckConstraintTokens("orchestrator_outbox_events", "chk_orch_outbox_status",
                 List.of("PENDING", "CLAIMED", "RETRY_WAIT", "PUBLISHED", "DEAD_LETTERED"), violations);
         verifyCheckConstraintExists("orchestrator_outbox_events", "chk_orch_outbox_attempts", violations);
@@ -146,6 +150,8 @@ public class OrchestratorSchemaInvariantVerifier implements ApplicationRunner {
 
         // 5. Required NOT NULL columns
         verifyNotNull("workflows", "current_version", violations);
+        verifyNotNull("workflow_tasks", "priority", violations);
+        verifyNotNull("workflow_execution_tasks", "priority", violations);
         for (String col : List.of("workflow_id", "name", "schedule_type", "cron_expression", "timezone",
                 "enabled", "paused", "version_policy", "missed_fire_policy", "concurrency_policy",
                 "schedule_generation", "version", "created_at", "updated_at")) {

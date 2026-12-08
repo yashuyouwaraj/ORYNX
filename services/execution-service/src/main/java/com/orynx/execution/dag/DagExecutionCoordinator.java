@@ -62,6 +62,11 @@ public class DagExecutionCoordinator {
     private static final int DEFAULT_MAX_CONFIG_BYTES = 16_384;
     private static final int DEFAULT_MAX_OUTPUT_BYTES = 32_768;
     private static final int DEFAULT_MAX_NESTING_DEPTH = 8;
+    private static final String DEFAULT_PRIORITY = "NORMAL";
+    private static final Comparator<DagNode> READY_NODE_COMPARATOR = Comparator
+            .comparingInt((DagNode node) -> node.priorityRank).reversed()
+            .thenComparingInt(node -> node.executionOrder)
+            .thenComparing(node -> node.taskKey, Comparator.nullsLast(String::compareTo));
 
     public enum ExecutionMode {
         INITIAL,
@@ -1523,8 +1528,9 @@ public class DagExecutionCoordinator {
             String agentKey = (req.getAgentKey() != null && !req.getAgentKey().isBlank())
                     ? req.getAgentKey().trim()
                     : null;
+            String priority = normalizePriority(req.getPriority());
 
-            DagNode node = new DagNode(key, req.getName(), type, order, timeoutMs, maxRetries, config, when, joinPolicy, retryPolicy, agentKey);
+            DagNode node = new DagNode(key, req.getName(), type, order, timeoutMs, maxRetries, config, when, joinPolicy, retryPolicy, agentKey, priority);
             nodes.put(key, node);
             keys.add(key);
         }
@@ -1747,11 +1753,13 @@ public class DagExecutionCoordinator {
         String dependsOnJson;
 
         final String agentKey;
+        final String priority;
+        final int priorityRank;
 
         DagNode(String taskKey, String name, String taskType, int executionOrder,
                 long timeoutMs, int maxRetries, Map<String, Object> config,
                 Map<String, Object> when, String joinPolicy,
-                RetryBackoffCalculator.RetryPolicy retryPolicy, String agentKey) {
+                RetryBackoffCalculator.RetryPolicy retryPolicy, String agentKey, String priority) {
             this.taskKey = taskKey;
             this.name = name;
             this.taskType = taskType;
@@ -1763,7 +1771,29 @@ public class DagExecutionCoordinator {
             this.joinPolicy = joinPolicy;
             this.retryPolicy = retryPolicy;
             this.agentKey = agentKey;
+            this.priority = normalizePriority(priority);
+            this.priorityRank = priorityRank(this.priority);
         }
+    }
+
+    static String normalizePriority(String rawPriority) {
+        if (rawPriority == null || rawPriority.isBlank()) {
+            return DEFAULT_PRIORITY;
+        }
+        String normalized = rawPriority.trim().toUpperCase(Locale.ROOT);
+        return switch (normalized) {
+            case "LOW", "NORMAL", "HIGH", "CRITICAL" -> normalized;
+            default -> DEFAULT_PRIORITY;
+        };
+    }
+
+    static int priorityRank(String priority) {
+        return switch (normalizePriority(priority)) {
+            case "CRITICAL" -> 3;
+            case "HIGH" -> 2;
+            case "LOW" -> 0;
+            default -> 1;
+        };
     }
 
     private static final class DagRunState {
@@ -1787,7 +1817,7 @@ public class DagExecutionCoordinator {
         final Context parentOtelContext;
         final Map<String, String> callerMdc;
 
-        final ConcurrentLinkedQueue<DagNode> readyQueue = new ConcurrentLinkedQueue<>();
+        final PriorityBlockingQueue<DagNode> readyQueue = new PriorityBlockingQueue<>(16, READY_NODE_COMPARATOR);
         final AtomicInteger inFlight = new AtomicInteger(0);
         final Set<Thread> activeThreads = ConcurrentHashMap.newKeySet();
         final CompletableFuture<Void> completionFuture = new CompletableFuture<>();

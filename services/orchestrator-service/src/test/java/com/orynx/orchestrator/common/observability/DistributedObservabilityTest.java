@@ -342,6 +342,12 @@ class DistributedObservabilityTest {
                 "orynx_dag_task_timeouts_total",
                 "orynx_dag_recoveries_total"
         );
+        Set<String> memoryServiceMetrics = Set.of(
+                "orynx_memory_operations_total",
+                "orynx_memory_operation_duration_seconds_sum",
+                "orynx_memory_operation_duration_seconds_count",
+                "orynx_memory_operation_duration_seconds_max"
+        );
 
         // Verify Redis coordination histogram and admission counter in real PrometheusMeterRegistry
         assertThat(exportedMetrics).containsKey("orynx_redis_operation_duration_seconds_bucket");
@@ -375,7 +381,8 @@ class DistributedObservabilityTest {
                         while (m.find()) {
                             String metricName = m.group(1);
                             boolean exists = exportedMetrics.containsKey(metricName)
-                                    || executionServiceMetrics.contains(metricName);
+                                    || executionServiceMetrics.contains(metricName)
+                                    || memoryServiceMetrics.contains(metricName);
                             assertThat(exists)
                                     .as("Dashboard %s panel '%s' references nonexistent metric '%s' in expr: %s",
                                             dashFile.getFileName(), panel.path("title").asText(), metricName, expr)

@@ -5,12 +5,12 @@
 
 ---
 
-## 1. Architecture Overview & Dormant `observability-service` Decision
+## 1. Architecture Overview & Retired `observability-service` Placeholder
 
 OrynX uses an **in-process OpenTelemetry + Prometheus/Actuator + OTLP Collector + Tempo/Loki/Grafana** architecture rather than activating `services/observability-service`:
-- All 5 active services (`gateway-service`, `auth-service`, `orchestrator-service`, `planning-service`, `execution-service`) bundle `opentelemetry-javaagent-2.11.0.jar` in their container images and export OTLP telemetry to `otel-collector` (`4317`/`4318`) with bounded queues and timeouts.
+- All 7 active services (`gateway-service`, `auth-service`, `orchestrator-service`, `planning-service`, `execution-service`, `memory-service`, `realtime-service`) bundle `opentelemetry-javaagent-2.11.0.jar` in their container images and export OTLP telemetry to `otel-collector` (`4317`/`4318`) with bounded queues and timeouts.
 - `otel-collector` redacts sensitive headers/tokens/secrets and routes traces to **Tempo** and logs to **Loki**, while **Prometheus** scrapes Actuator/Micrometer metrics and **Grafana** correlates metrics, traces, and logs.
-- `services/observability-service` remains **dormant** because telemetry collection, storage, and visualization are already handled by OpenTelemetry, Tempo, Loki, Prometheus, and Grafana, while user-scoped workflow trace correlation belongs in `orchestrator-service` alongside `execution_events`.
+- `services/observability-service` is **retired as a placeholder** (not an active or planned deployable service) because telemetry collection, storage, alerting, and visualization are handled by OpenTelemetry, Tempo, Loki, Prometheus, and Grafana (`monitoring/`), while user-scoped workflow overview and tenant-scoped trace correlation belong in `orchestrator-service` alongside `execution_events`.
 
 ```mermaid
 flowchart LR
@@ -60,7 +60,7 @@ flowchart LR
 ## 4. Frontend Observability & Grafana
 
 - **Frontend (`/observability`)**:
-  - `ObservabilityConsole.tsx` + `src/app/observability/page.tsx` provide Platform & Telemetry Overview, 5-service status table, W3C `traceId` search, correlated workflow/execution/task event timeline, and optional Grafana Tempo deep-links (`NEXT_PUBLIC_GRAFANA_URL`).
+  - `ObservabilityConsole.tsx` + `src/app/observability/page.tsx` provide Platform & Telemetry Overview, 7-service status table, W3C `traceId` search, correlated workflow/execution/task event timeline, and optional Grafana Tempo deep-links (`NEXT_PUBLIC_GRAFANA_URL`).
   - `WorkflowTimeline.tsx` links events with `traceId` directly to `/observability?traceId=...`.
 - **Grafana (`monitoring/grafana/dashboards/orynx-trace-correlation.json`)**:
   - Provisioned dashboard tracking `orynx_workflows_started_total`, `orynx_workflows_completed_total`, `orynx_workflows_retried_total`, `orynx_workflows_duration_seconds_*`, and cross-service `http_server_requests_seconds_*` latency/5xx rates, validated by `DistributedObservabilityTest`.

@@ -291,4 +291,150 @@ class DagValidatorAndWorkflowTest {
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("agentKey");
     }
+
+    @Test
+    void validatesNormalizesAndDefaultsTaskPriority() {
+        List<CreateWorkflowTaskRequest> tasks = List.of(
+                CreateWorkflowTaskRequest.builder().taskKey("t-default").name("Default").dependsOn(List.of()).build(),
+                CreateWorkflowTaskRequest.builder().taskKey("t-blank").name("Blank").priority("   ").dependsOn(List.of()).build(),
+                CreateWorkflowTaskRequest.builder().taskKey("t-low").name("Low").priority(" low ").dependsOn(List.of()).build(),
+                CreateWorkflowTaskRequest.builder().taskKey("t-normal").name("Normal").priority("Normal").dependsOn(List.of()).build(),
+                CreateWorkflowTaskRequest.builder().taskKey("t-high").name("High").priority("high").dependsOn(List.of()).build(),
+                CreateWorkflowTaskRequest.builder().taskKey("t-crit").name("Critical").priority("CRITICAL").dependsOn(List.of()).build()
+        );
+
+        DagValidator.ValidatedDag dag = validator.validateAndNormalize(tasks);
+
+        assertThat(dag.topologicalTasks())
+                .extracting(DagValidator.ValidatedTaskSpec::taskKey, DagValidator.ValidatedTaskSpec::priority)
+                .containsExactlyInAnyOrder(
+                        org.assertj.core.groups.Tuple.tuple("t-default", "NORMAL"),
+                        org.assertj.core.groups.Tuple.tuple("t-blank", "NORMAL"),
+                        org.assertj.core.groups.Tuple.tuple("t-low", "LOW"),
+                        org.assertj.core.groups.Tuple.tuple("t-normal", "NORMAL"),
+                        org.assertj.core.groups.Tuple.tuple("t-high", "HIGH"),
+                        org.assertj.core.groups.Tuple.tuple("t-crit", "CRITICAL")
+                );
+
+        assertThatThrownBy(() -> validator.validateAndNormalize(List.of(
+                CreateWorkflowTaskRequest.builder().taskKey("bad").name("Bad").priority("URGENT").dependsOn(List.of()).build()
+        ))).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("unsupported priority");
+    }
+
+    @Test
+    void workflowServiceRoundTripsPriorityAcrossCreateUpdateVersionReadAndExecutionTasks() {
+        WorkflowRepository wfRepo = mock(WorkflowRepository.class);
+        WorkflowTaskRepository taskRepo = mock(WorkflowTaskRepository.class);
+        WorkflowExecutionRepository execRepo = mock(WorkflowExecutionRepository.class);
+        com.orynx.orchestrator.workflow.version.WorkflowVersionRepository versionRepo =
+                mock(com.orynx.orchestrator.workflow.version.WorkflowVersionRepository.class);
+        com.orynx.orchestrator.execution.WorkflowExecutionTaskRepository execTaskRepo =
+                mock(com.orynx.orchestrator.execution.WorkflowExecutionTaskRepository.class);
+
+        WorkflowService service = new WorkflowService(
+                wfRepo, mock(KafkaProducer.class), mock(WorkflowEventPublisher.class),
+                taskRepo, mock(WorkflowExecutionEngine.class),
+                mock(ExecutionRequestProducer.class), execRepo,
+                mock(WorkflowCancellationProducer.class), mock(WorkflowPauseProducer.class),
+                mock(WorkflowResumeProducer.class)
+        );
+        service.setWorkflowVersionRepository(versionRepo);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "workflowExecutionTaskRepository", execTaskRepo);
+
+        List<WorkflowTask> persistedTasks = new ArrayList<>();
+        when(wfRepo.save(any(Workflow.class))).thenAnswer(inv -> {
+            Workflow wf = inv.getArgument(0);
+            if (wf.getId() == null) {
+                wf.setId(42L);
+            }
+            return wf;
+        });
+        when(taskRepo.saveAll(any())).thenAnswer(inv -> {
+            persistedTasks.clear();
+            persistedTasks.addAll(inv.getArgument(0));
+            return persistedTasks;
+        });
+        when(taskRepo.findByWorkflowIdOrderByExecutionOrder(42L)).thenAnswer(inv -> List.copyOf(persistedTasks));
+        when(versionRepo.save(any())).thenAnswer(inv -> {
+            com.orynx.orchestrator.workflow.version.WorkflowVersion v = inv.getArgument(0);
+            if (v.getId() == null) {
+                org.springframework.test.util.ReflectionTestUtils.setField(
+                        v, "id", 100L + (v.getVersionNumber() != null ? v.getVersionNumber() : 1));
+            }
+            return v;
+        });
+
+        CreateWorkflowRequest createReq = new CreateWorkflowRequest();
+        createReq.setName("Priority-WF");
+        createReq.setGoal("Test priority round-trip");
+        createReq.setTasks(List.of(
+                CreateWorkflowTaskRequest.builder().taskKey("crit").name("Crit").priority("critical").dependsOn(List.of()).build(),
+                CreateWorkflowTaskRequest.builder().taskKey("def").name("Def").dependsOn(List.of()).build()
+        ));
+
+        Workflow created = service.createWorkflow(createReq, 7L);
+        assertThat(persistedTasks)
+                .extracting(WorkflowTask::getTaskKey, WorkflowTask::getPriority)
+                .containsExactlyInAnyOrder(
+                        org.assertj.core.groups.Tuple.tuple("crit", "CRITICAL"),
+                        org.assertj.core.groups.Tuple.tuple("def", "NORMAL")
+                );
+
+        // Legacy version JSON without a priority field normalizes to NORMAL on readback
+        com.orynx.orchestrator.workflow.version.WorkflowVersion legacyVersion =
+                com.orynx.orchestrator.workflow.version.WorkflowVersion.builder()
+                        .id(101L)
+                        .workflow(created)
+                        .versionNumber(1)
+                        .name("Priority-WF")
+                        .goal("Test priority round-trip")
+                        .definitionJson("{\"tasks\":[{\"taskKey\":\"legacy\",\"name\":\"Legacy\",\"taskType\":\"NOOP\",\"executionOrder\":1}]}")
+                        .createdAt(1000L)
+                        .createdByUserId(7L)
+                        .build();
+        when(wfRepo.findByIdAndUserId(42L, 7L)).thenReturn(Optional.of(created));
+        when(versionRepo.findByWorkflowIdAndVersionNumber(42L, 1)).thenReturn(Optional.of(legacyVersion));
+
+        var legacyDetail = service.getWorkflowVersion(42L, 1, 7L);
+        assertThat(legacyDetail.getDefinition().getTasks()).hasSize(1);
+        assertThat(legacyDetail.getDefinition().getTasks().get(0).getPriority()).isEqualTo("NORMAL");
+
+        // updateWorkflow creates a new version with updated priorities
+        com.orynx.orchestrator.workflow.dto.UpdateWorkflowRequest updateReq =
+                new com.orynx.orchestrator.workflow.dto.UpdateWorkflowRequest();
+        updateReq.setName("Priority-WF-v2");
+        updateReq.setGoal("Updated priorities");
+        updateReq.setExpectedVersion(1);
+        updateReq.setTasks(List.of(
+                CreateWorkflowTaskRequest.builder().taskKey("crit").name("Crit").priority("LOW").dependsOn(List.of()).build(),
+                CreateWorkflowTaskRequest.builder().taskKey("def").name("Def").priority("HIGH").dependsOn(List.of()).build()
+        ));
+
+        var v2Detail = service.updateWorkflow(42L, updateReq, 7L);
+        assertThat(v2Detail.getVersionNumber()).isEqualTo(2);
+        assertThat(v2Detail.getDefinition().getTasks())
+                .extracting(com.orynx.orchestrator.workflow.event.dto.TaskExecutionRequest::getTaskKey,
+                        com.orynx.orchestrator.workflow.event.dto.TaskExecutionRequest::getPriority)
+                .containsExactly(
+                        org.assertj.core.groups.Tuple.tuple("crit", "LOW"),
+                        org.assertj.core.groups.Tuple.tuple("def", "HIGH")
+                );
+
+        // Execution task readback preserves priority from WorkflowExecutionTask
+        WorkflowExecution exec = WorkflowExecution.builder().id(555L).workflow(created).status(WorkflowStatus.RUNNING).build();
+        when(execRepo.findByIdAndWorkflowId(555L, 42L)).thenReturn(Optional.of(exec));
+        when(execTaskRepo.findByExecutionIdOrderByExecutionOrderAscIdAsc(555L)).thenReturn(List.of(
+                com.orynx.orchestrator.execution.WorkflowExecutionTask.builder()
+                        .id(901L).executionId(555L).workflowId(42L).taskKey("crit").name("Crit")
+                        .taskType("NOOP").priority("HIGH").status(TaskStatus.PENDING).executionOrder(1).build()
+        ));
+        com.orynx.orchestrator.common.security.UserContext.set(7L, "test@orynx.local");
+        try {
+            List<WorkflowTask> execTasks = service.getExecutionTasks(42L, 555L);
+            assertThat(execTasks).hasSize(1);
+            assertThat(execTasks.get(0).getPriority()).isEqualTo("HIGH");
+        } finally {
+            com.orynx.orchestrator.common.security.UserContext.clear();
+        }
+    }
 }

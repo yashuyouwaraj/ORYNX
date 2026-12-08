@@ -11,8 +11,10 @@ Postman and client reference for the OrynX platform. All external and frontend A
 | Orchestrator service (`orchestrator-service`) | `8082` | `ORCHESTRATOR_SERVICE_URL` (default `http://localhost:8082`) | Internal Docker network or `127.0.0.1:8082:8082` for local debug |
 | Planning service (`planning-service`) | `8083` | `PLANNING_SERVICE_URL` (default `http://localhost:8083`) | Internal Docker network or `127.0.0.1:8083:8083` for local debug |
 | Execution service (`execution-service`) | `8084` | Kafka internal worker (no HTTP ingress) | Internal Docker network or `127.0.0.1:8084:8084` for local debug |
+| Realtime service (`realtime-service`) | `8085` | `REALTIME_WS_SERVICE_URL` (default `http://localhost:8085`) | Internal Docker network or `127.0.0.1:8085:8085` for local debug |
+| Memory service (`memory-service`) | `8086` | `MEMORY_SERVICE_URL` (default `http://localhost:8086`) | Internal Docker network or `127.0.0.1:8086:8086` for local debug |
 
-> **Security Note:** Backend services (`8081`–`8084`) listen on their default container interface so container-to-container calls (e.g. `http://auth-service:8081`, `http://orchestrator-service:8082`, `http://planning-service:8083`) work across Docker bridge networks. Host exposure is controlled at the Docker port-publishing boundary: internal backend services and backing stores must use `expose` or bind host ports exclusively to `127.0.0.1` (never `0.0.0.0:<port>`). Spring Boot Actuator exposes only `/actuator/health`, `/actuator/health/liveness`, and `/actuator/health/readiness` (`GET`/`HEAD`) with health details suppressed.
+> **Security Note:** Backend services (`8081`–`8086`) listen on their default container interface so container-to-container calls (e.g. `http://auth-service:8081`, `http://orchestrator-service:8082`, `http://planning-service:8083`, `http://realtime-service:8085`, `http://memory-service:8086`) work across Docker bridge networks. Host exposure is controlled at the Docker port-publishing boundary: internal backend services and backing stores must use `expose` or bind host ports exclusively to `127.0.0.1` (never `0.0.0.0:<port>`). Spring Boot Actuator exposes only `/actuator/health`, `/actuator/health/liveness`, and `/actuator/health/readiness` (`GET`/`HEAD`) with health details suppressed.
 
 ## Gateway Endpoints (`http://localhost:8080`)
 
@@ -66,6 +68,8 @@ Create workflow request body:
 
 `GET /api/v1/workflows` supports Spring pagination parameters such as `?page=0&size=20&sort=id,desc`.
 
+When `POST /api/v1/workflows` or `PUT /api/v1/workflows/{id}` includes a `tasks` array, each task accepts an optional `priority` (`LOW`, `NORMAL`, `HIGH`, or `CRITICAL`; defaults to `NORMAL` when omitted or blank). Clients read `priority` back from `GET /api/v1/workflows/{id}/tasks`, `GET /api/v1/workflows/{id}/executions/{executionId}/tasks`, and `GET /api/v1/workflows/{id}/versions/{versionNumber}` (legacy versions without stored priority normalize to `NORMAL`). Task priority is immutable on existing workflow versions and in-flight/historical executions; future runs can change task priority by creating a new workflow version via `PUT /api/v1/workflows/{id}`. Task priority orders ready tasks non-preemptively within an execution while preserving DAG dependencies and bounded concurrency.
+
 ### AI Workflow Endpoints
 
 ```text
@@ -97,10 +101,12 @@ Request body:
 }
 ```
 
-### Monitoring, Analytics & Timeline
+### Monitoring, Analytics, Observability & Timeline
 
 ```text
 GET http://localhost:8080/api/v1/platform/health
+GET http://localhost:8080/api/v1/observability/overview
+GET http://localhost:8080/api/v1/observability/traces/{traceId}
 GET http://localhost:8080/api/v1/analytics
 GET http://localhost:8080/api/v1/performance
 GET http://localhost:8080/api/v1/performance/summary

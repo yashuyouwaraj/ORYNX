@@ -101,6 +101,41 @@
         "enableLogDetails": true,
         "sortOrder": "Descending"
       }
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Memory Service Operations by Operation & Outcome (rate/s)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 24 },
+      "targets": [
+        {
+          "expr": "sum by (operation, outcome) (rate(orynx_memory_operations_total[5m]))",
+          "legendFormat": "{{operation}} {{outcome}}/s",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "ops" } }
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Memory Service Operation Latency (Avg & Max s)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 24 },
+      "targets": [
+        {
+          "expr": "sum by (operation) (rate(orynx_memory_operation_duration_seconds_sum[5m])) / clamp_min(sum by (operation) (rate(orynx_memory_operation_duration_seconds_count[5m])), 1e-12)",
+          "legendFormat": "{{operation}} avg (s)",
+          "refId": "A"
+        },
+        {
+          "expr": "max by (operation) (orynx_memory_operation_duration_seconds_max)",
+          "legendFormat": "{{operation}} max (s)",
+          "refId": "B"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "s" } }
     }
   ]
 }

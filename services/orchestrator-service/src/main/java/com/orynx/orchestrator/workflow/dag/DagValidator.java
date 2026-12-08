@@ -40,6 +40,8 @@ public class DagValidator {
     public static final double MAX_RETRY_MULTIPLIER = 10.0;
 
     public static final Set<String> ALLOWED_TASK_TYPES = Set.of("NOOP", "ECHO", "TRANSFORM", "SIMULATED", "HTTP_CALL", "HUMAN_WAIT");
+    public static final String DEFAULT_PRIORITY = "NORMAL";
+    public static final Set<String> ALLOWED_PRIORITIES = Set.of("LOW", "NORMAL", "HIGH", "CRITICAL");
     public static final Set<String> ALLOWED_HUMAN_WAIT_TYPES = Set.of("APPROVAL", "SIGNAL");
     public static final Set<String> ALLOWED_HUMAN_WAIT_CONFIG_KEYS = Set.of(
             "waitType", "prompt", "expectedSignalName", "timeoutSeconds", "capabilityKey", "capabilityVersion", "memoryWrites"
@@ -100,7 +102,8 @@ public class DagValidator {
             Map<String, Object> retryPolicy,
             int executionOrder,
             int depth,
-            String agentKey
+            String agentKey,
+            String priority
     ) {
         public ValidatedTaskSpec(
                 String taskKey,
@@ -116,7 +119,25 @@ public class DagValidator {
                 int executionOrder,
                 int depth
         ) {
-            this(taskKey, name, taskType, dependsOn, config, when, joinPolicy, timeoutMs, maxRetries, retryPolicy, executionOrder, depth, null);
+            this(taskKey, name, taskType, dependsOn, config, when, joinPolicy, timeoutMs, maxRetries, retryPolicy, executionOrder, depth, null, DEFAULT_PRIORITY);
+        }
+
+        public ValidatedTaskSpec(
+                String taskKey,
+                String name,
+                String taskType,
+                List<String> dependsOn,
+                Map<String, Object> config,
+                Map<String, Object> when,
+                String joinPolicy,
+                long timeoutMs,
+                int maxRetries,
+                Map<String, Object> retryPolicy,
+                int executionOrder,
+                int depth,
+                String agentKey
+        ) {
+            this(taskKey, name, taskType, dependsOn, config, when, joinPolicy, timeoutMs, maxRetries, retryPolicy, executionOrder, depth, agentKey, DEFAULT_PRIORITY);
         }
     }
 
@@ -334,6 +355,7 @@ public class DagValidator {
             }
 
             Map<String, Object> retryPolicy = validateRetryPolicy(key, req.getRetryPolicy());
+            String priority = normalizePriority(key, req.getPriority());
 
             validated.add(new ValidatedTaskSpec(
                     key,
@@ -348,11 +370,26 @@ public class DagValidator {
                     retryPolicy,
                     i + 1,
                     depthMap.getOrDefault(key, 1),
-                    agentKey
+                    agentKey,
+                    priority
             ));
         }
 
         return new ValidatedDag(List.copyOf(validated), totalEdges, maxDepth);
+    }
+
+    public static String normalizePriority(String taskKey, String rawPriority) {
+        if (rawPriority == null || rawPriority.isBlank()) {
+            return DEFAULT_PRIORITY;
+        }
+        String normalized = rawPriority.trim().toUpperCase(Locale.ROOT);
+        if (!ALLOWED_PRIORITIES.contains(normalized)) {
+            throw new IllegalArgumentException(
+                    "Task '" + taskKey + "' has unsupported priority '" + rawPriority
+                            + "'; allowed values: LOW, NORMAL, HIGH, CRITICAL"
+            );
+        }
+        return normalized;
     }
 
     private String normalizeOptionalAgentKey(String taskKey, String rawAgentKey) {
