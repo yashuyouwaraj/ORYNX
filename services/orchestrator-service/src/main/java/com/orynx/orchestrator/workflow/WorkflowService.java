@@ -1854,7 +1854,16 @@ public class WorkflowService {
             return null;
         }
         try {
-            return dagObjectMapper.readValue(json, com.orynx.orchestrator.workflow.version.WorkflowVersionDefinition.class);
+            com.orynx.orchestrator.workflow.version.WorkflowVersionDefinition def =
+                    dagObjectMapper.readValue(json, com.orynx.orchestrator.workflow.version.WorkflowVersionDefinition.class);
+            if (def != null && def.getTasks() != null) {
+                for (TaskExecutionRequest task : def.getTasks()) {
+                    if (task != null) {
+                        task.setPriority(normalizeTaskPriority(task.getPriority()));
+                    }
+                }
+            }
+            return def;
         } catch (Exception e) {
             log.warn("Failed to parse workflow version definitionJson: {}", e.getMessage());
             return null;
