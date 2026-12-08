@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import * as nodeModule from "node:module";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -48,9 +49,16 @@ registerHooks?.({
 });
 
 import {
+  AUTH_CHANGED_EVENT,
+  AUTH_TOKEN_KEY,
+  buildLoginRedirectUrl,
+  clearStoredAuthToken,
   decodeJwtProfile,
   getActiveAuthToken,
+  getStoredAuthToken,
+  isStructurallyValidJwt,
   isTokenExpired,
+  LEGACY_TOKEN_KEY,
   sanitizeRedirectPath,
   validateAuthCredentials,
 } from "../src/lib/auth/session.ts";
@@ -110,8 +118,73 @@ test("sanitizeRedirectPath prevents open redirects and isTokenExpired checks exp
 
   assert.equal(getActiveAuthToken(null, 2000), null);
   assert.equal(getActiveAuthToken(undefined, 2000), null);
+  assert.equal(getActiveAuthToken("", 2000), null);
+  assert.equal(getActiveAuthToken("   ", 2000), null);
+  assert.equal(getActiveAuthToken("invalid-token", 2000), null);
+  assert.equal(getActiveAuthToken("a.b", 2000), null);
+  assert.equal(getActiveAuthToken("a.not-json.c", 2000), null);
   assert.equal(getActiveAuthToken(expiredJwt, 2000), null);
   assert.equal(getActiveAuthToken(validJwt, 2000), validJwt);
+
+  assert.equal(isStructurallyValidJwt("invalid-token"), false);
+  assert.equal(isStructurallyValidJwt("a.not-json.c"), false);
+  assert.equal(isStructurallyValidJwt(validJwt), true);
+  assert.equal(isTokenExpired("invalid-token", 2000), true);
+
+  assert.equal(buildLoginRedirectUrl("/"), "/login");
+  assert.equal(buildLoginRedirectUrl("/login"), "/login");
+  assert.equal(buildLoginRedirectUrl("/register"), "/login");
+  assert.equal(
+    buildLoginRedirectUrl("/workspace"),
+    "/login?next=%2Fworkspace",
+  );
+  assert.equal(
+    buildLoginRedirectUrl("/workflows"),
+    "/login?next=%2Fworkflows",
+  );
+  assert.equal(
+    buildLoginRedirectUrl("/designer", "?workflowId=4"),
+    "/login?next=%2Fdesigner%3FworkflowId%3D4",
+  );
+  assert.equal(buildLoginRedirectUrl("//evil.example"), "/login");
+});
+
+test("clearStoredAuthToken removes primary and legacy tokens and dispatches AUTH_CHANGED_EVENT", () => {
+  const store = new Map<string, string>([
+    [AUTH_TOKEN_KEY, "bad-token"],
+    [LEGACY_TOKEN_KEY, "legacy-token"],
+  ]);
+  let eventCount = 0;
+  const prevWindow = (globalThis as { window?: unknown }).window;
+  const prevLocalStorage = (globalThis as { localStorage?: unknown }).localStorage;
+
+  const mockStorage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      store.set(k, v);
+    },
+    removeItem: (k: string) => {
+      store.delete(k);
+    },
+  };
+  (globalThis as { localStorage?: unknown }).localStorage = mockStorage;
+  (globalThis as { window?: unknown }).window = {
+    dispatchEvent: (ev: Event) => {
+      if (ev.type === AUTH_CHANGED_EVENT) eventCount += 1;
+      return true;
+    },
+  };
+
+  try {
+    assert.equal(getStoredAuthToken(), "bad-token");
+    clearStoredAuthToken();
+    assert.equal(getStoredAuthToken(), null);
+    assert.equal(store.size, 0);
+    assert.equal(eventCount, 1);
+  } finally {
+    (globalThis as { window?: unknown }).window = prevWindow;
+    (globalThis as { localStorage?: unknown }).localStorage = prevLocalStorage;
+  }
 });
 
 test("registerUser, loginUser, and logoutUser call backend auth endpoints with correlation headers", async () => {
@@ -191,4 +264,94 @@ test("registerUser, loginUser, and logoutUser call backend auth endpoints with c
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test("authenticated 401 response clears stored session tokens and fires AUTH_CHANGED_EVENT", async () => {
+  const { getPerformanceSummary } = await import("../src/services/api.ts");
+  const store = new Map<string, string>([
+    [AUTH_TOKEN_KEY, "revoked.jwt.token"],
+    [LEGACY_TOKEN_KEY, "legacy.jwt.token"],
+  ]);
+  let eventCount = 0;
+  const originalFetch = globalThis.fetch;
+  const prevWindow = (globalThis as { window?: unknown }).window;
+  const prevLocalStorage = (globalThis as { localStorage?: unknown }).localStorage;
+
+  (globalThis as { localStorage?: unknown }).localStorage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      store.set(k, v);
+    },
+    removeItem: (k: string) => {
+      store.delete(k);
+    },
+  };
+  (globalThis as { window?: unknown }).window = {
+    dispatchEvent: (ev: Event) => {
+      if (ev.type === AUTH_CHANGED_EVENT) eventCount += 1;
+      return true;
+    },
+  };
+  globalThis.fetch = (async () => {
+    return new Response(
+      JSON.stringify({ error: "Unauthorized" }),
+      { status: 401, headers: { "Content-Type": "application/json" } },
+    );
+  }) as typeof fetch;
+
+  try {
+    await assert.rejects(
+      () => getPerformanceSummary("revoked.jwt.token"),
+      /status=401/,
+    );
+    assert.equal(getStoredAuthToken(), null);
+    assert.equal(store.size, 0);
+    assert.equal(eventCount, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+    (globalThis as { window?: unknown }).window = prevWindow;
+    (globalThis as { localStorage?: unknown }).localStorage = prevLocalStorage;
+  }
+});
+
+test("landingContent references existing public/assets files and required CTA routes", async () => {
+  const { LANDING_ASSETS, LANDING_CTAS, LANDING_FEATURES } = await import(
+    "../src/data/landingContent.ts"
+  );
+  const publicDir = path.resolve(
+    path.dirname(fileURLToPath(import.meta.url)),
+    "..",
+    "public",
+  );
+
+  const assetPaths = [
+    LANDING_ASSETS.background,
+    LANDING_ASSETS.logo,
+    LANDING_ASSETS.dashboard,
+    ...LANDING_FEATURES.map((f) => f.iconSrc),
+  ];
+  for (const rawAssetPath of assetPaths) {
+    const decodedRel = decodeURIComponent(rawAssetPath).replace(/^\/+/, "");
+    const absPath = path.join(publicDir, decodedRel);
+    assert.equal(
+      fs.existsSync(absPath),
+      true,
+      `Expected landing asset to exist: ${absPath}`,
+    );
+  }
+
+  assert.deepEqual(
+    LANDING_FEATURES.map((f) => f.title),
+    [
+      "Build Workflows",
+      "Schedule Runs",
+      "Human Approvals",
+      "Monitor & Operate",
+    ],
+  );
+  assert.equal(LANDING_CTAS.getStartedHref, "/register");
+  assert.equal(LANDING_CTAS.learnMoreHref, "#features");
+  assert.equal(LANDING_CTAS.loginHref, "/login");
+  assert.equal(LANDING_CTAS.registerHref, "/register");
+  assert.equal(LANDING_CTAS.workspaceHref, "/workspace");
 });

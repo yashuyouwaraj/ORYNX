@@ -25,7 +25,7 @@ test("navigation config exposes only real application routes and resolves contex
   assert.deepEqual(
     PRIMARY_NAV_ITEMS.map((item) => item.href),
     [
-      "/",
+      "/workspace",
       "/workflows",
       "/schedules",
       "/approvals",

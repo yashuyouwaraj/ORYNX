@@ -180,7 +180,7 @@ export default function ObservabilityConsole() {
             title="Trace Correlation & Service Telemetry"
             subtitle="Follow W3C trace context across OrynX services, workflow executions, and lifecycle audit events."
             breadcrumbs={[
-              { label: "Workspace", href: "/" },
+              { label: "Workspace", href: "/workspace" },
               { label: "Observability" },
             ]}
             actions={
@@ -194,7 +194,7 @@ export default function ObservabilityConsole() {
                 </Button>
                 <Button
                   component={Link}
-                  href="/"
+                  href="/workspace"
                   variant="outlined"
                   startIcon={<ArrowLeft className="h-3.5 w-3.5" />}
                 >

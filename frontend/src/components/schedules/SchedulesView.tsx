@@ -53,7 +53,11 @@ import type {
   Workflow,
   WorkflowSchedule,
 } from "@/types/workflow";
-import { AUTH_CHANGED_EVENT, getStoredAuthToken } from "@/lib/auth/session";
+import {
+  AUTH_CHANGED_EVENT,
+  getActiveAuthToken,
+  getStoredAuthToken,
+} from "@/lib/auth/session";
 import { getBrowserTimeZone } from "@/utils/schedulingHelpers";
 
 const PAGE_SIZE = 20;
@@ -79,7 +83,7 @@ const CRON_PRESETS = [
 type ScheduleFilterState = "ALL" | "ACTIVE" | "PAUSED" | "DISABLED";
 
 function readAuthToken(): string | undefined {
-  return getStoredAuthToken() ?? undefined;
+  return getActiveAuthToken(getStoredAuthToken()) ?? undefined;
 }
 
 function formatEpochInZone(epochMs: number | null | undefined, tz: string): string {
@@ -178,8 +182,12 @@ export default function SchedulesView() {
   );
 
   const loadData = useCallback(async (targetPage: number) => {
-    const gen = ++fetchGenRef.current;
     const token = readAuthToken();
+    if (!token) {
+      setLoading(false);
+      return;
+    }
+    const gen = ++fetchGenRef.current;
     setLoading(true);
     setError(null);
     try {
@@ -214,8 +222,14 @@ export default function SchedulesView() {
   }, []);
 
   useEffect(() => {
-    const gen = ++fetchGenRef.current;
     const token = readAuthToken();
+    if (!token) {
+      const idleTimer = window.setTimeout(() => {
+        setLoading(false);
+      }, 0);
+      return () => window.clearTimeout(idleTimer);
+    }
+    const gen = ++fetchGenRef.current;
     Promise.all([
       getSchedulesPage(token, page, PAGE_SIZE),
       getWorkflowsPage(token, 0, 100),

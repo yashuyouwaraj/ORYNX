@@ -18,7 +18,7 @@ export const PRIMARY_NAV_ITEMS: NavItem[] = [
   {
     id: "workspace",
     label: "Workspace",
-    href: "/",
+    href: "/workspace",
     shortcut: "G W",
     description: "Workflow execution, DAG topology, and live timeline",
   },
@@ -286,6 +286,12 @@ export function resolveRouteContext(pathname: string): {
     return {
       title: "Observability & Traces",
       section: "Telemetry",
+    };
+  }
+  if (pathname === "/workspace" || pathname.startsWith("/workspace/")) {
+    return {
+      title: "Control Plane",
+      section: "Workspace",
     };
   }
   return {

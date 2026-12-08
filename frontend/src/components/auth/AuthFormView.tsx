@@ -56,7 +56,7 @@ export default function AuthFormView({ mode }: AuthFormViewProps) {
         typeof window !== "undefined"
           ? new URLSearchParams(window.location.search).get("next")
           : null;
-      router.push(sanitizeRedirectPath(rawNext, "/"));
+      router.push(sanitizeRedirectPath(rawNext, "/workspace"));
     } catch (err) {
       const msg =
         err instanceof Error ? err.message : "Authentication request failed.";
@@ -185,7 +185,17 @@ export default function AuthFormView({ mode }: AuthFormViewProps) {
               {isRegister ? "Already have an account?" : "Need an account?"}
             </span>
             <Link
-              href={isRegister ? "/login" : "/register"}
+              href={(() => {
+                const rawNext =
+                  typeof window !== "undefined"
+                    ? new URLSearchParams(window.location.search).get("next")
+                    : null;
+                const safeNext = rawNext ? sanitizeRedirectPath(rawNext, "") : "";
+                const base = isRegister ? "/login" : "/register";
+                return safeNext
+                  ? `${base}?next=${encodeURIComponent(safeNext)}`
+                  : base;
+              })()}
               className="font-medium text-[#5CC2B6] hover:underline"
             >
               {isRegister ? "Sign in" : "Register"}
