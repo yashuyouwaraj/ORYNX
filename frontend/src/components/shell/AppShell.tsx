@@ -43,6 +43,7 @@ import {
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import {
   AUTH_CHANGED_EVENT,
+  buildLoginRedirectUrl,
   clearStoredAuthToken,
   decodeJwtProfile,
   getActiveAuthToken,
@@ -101,7 +102,20 @@ export default function AppShell({
   const activeAuthToken = getActiveAuthToken(authToken);
   const hasToken = Boolean(activeAuthToken);
   const tokenExpired = Boolean(authToken) && isTokenExpired(authToken);
-  const authProfile = decodeJwtProfile(authToken);
+  const authProfile = decodeJwtProfile(activeAuthToken);
+
+  useEffect(() => {
+    if (pathname === "/" || pathname.startsWith("/login") || pathname.startsWith("/register")) {
+      return;
+    }
+    if (!hasToken) {
+      if (authToken) {
+        clearStoredAuthToken();
+      }
+      const search = typeof window !== "undefined" ? window.location.search : "";
+      router.replace(buildLoginRedirectUrl(pathname, search));
+    }
+  }, [authToken, hasToken, pathname, router]);
 
   const handleSignOut = async () => {
     if (signingOut) return;
@@ -162,7 +176,7 @@ export default function AppShell({
         if (keyLower === "w") {
           e.preventDefault();
           clearChord();
-          router.push("/");
+          router.push("/workspace");
           return;
         }
         if (keyLower === "o") {
@@ -344,7 +358,7 @@ export default function AppShell({
             }`}
         >
           <Link
-            href="/"
+            href="/workspace"
             onClick={() => isMobile && setMobileNavOpen(false)}
             className="flex min-w-0 items-center gap-2.5 focus-visible:outline-none"
           >
@@ -387,8 +401,8 @@ export default function AppShell({
 
               {section.items.map((item) => {
                 const active =
-                  item.href === "/"
-                    ? pathname === "/"
+                  item.href === "/workspace"
+                    ? pathname === "/workspace"
                     : pathname.startsWith(item.href);
                 const showPendingBadge =
                   item.id === "approvals" && pendingApprovalsCount > 0;
@@ -620,7 +634,7 @@ export default function AppShell({
                 <Lock className="h-5 w-5" aria-hidden="true" />
               </div>
               <h1 className="text-base font-semibold text-[#E6E8EB]">
-                {tokenExpired ? "Session expired" : "Sign in required"}
+                {tokenExpired ? "Session expired" : "Redirecting to sign in..."}
               </h1>
               <p className="mt-1.5 text-xs leading-5 text-[#9AA3AD]">
                 {tokenExpired
@@ -629,7 +643,7 @@ export default function AppShell({
               </p>
               <div className="mt-5 flex items-center justify-center gap-2.5">
                 <Link
-                  href={`/login?next=${encodeURIComponent(pathname)}`}
+                  href={buildLoginRedirectUrl(pathname)}
                   className="rounded-md bg-[#2F8F83] px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-[#287B70]"
                 >
                   Sign in

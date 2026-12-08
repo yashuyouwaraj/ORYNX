@@ -65,6 +65,7 @@ import type {
   RegisterCapabilityPayload,
 } from "@/types/capability";
 import type { CreateWorkflowPayload } from "@/lib/designer/types";
+import { clearStoredAuthToken } from "@/lib/auth/session";
 import {
   createSafeApiErrorContext,
   generateTraceContext,
@@ -166,6 +167,9 @@ const fetchWithCorrelation = async (
     headers: createHeaders(token, traceCtx),
   });
   if (!response.ok) {
+    if (response.status === 401 && token) {
+      clearStoredAuthToken();
+    }
     const safeCtx = createSafeApiErrorContext(url, response.status, traceCtx);
     const serverMsg = await extractSafeServerError(response);
     const suffix = serverMsg ? `: ${serverMsg}` : "";
@@ -476,6 +480,9 @@ export const triggerWorkflowAction = async (
     headers: createHeaders(token, traceCtx),
   });
   if (!res.ok) {
+    if (res.status === 401 && token) {
+      clearStoredAuthToken();
+    }
     const safeCtx = createSafeApiErrorContext(url, res.status, traceCtx);
     throw new Error(
       `Failed to ${action} workflow (status=${safeCtx.status}, correlationId=${safeCtx.correlationId}, traceId=${safeCtx.traceId})`,
@@ -498,6 +505,9 @@ const mutateWithCorrelation = async <T>(
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
   });
   if (!res.ok) {
+    if (res.status === 401 && token) {
+      clearStoredAuthToken();
+    }
     const safeCtx = createSafeApiErrorContext(url, res.status, traceCtx);
     const serverMsg = await extractSafeServerError(res);
     const suffix = serverMsg ? `: ${serverMsg}` : "";
