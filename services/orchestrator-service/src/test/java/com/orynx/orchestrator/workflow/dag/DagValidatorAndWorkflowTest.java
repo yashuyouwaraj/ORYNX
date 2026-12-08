@@ -291,4 +291,33 @@ class DagValidatorAndWorkflowTest {
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("agentKey");
     }
+
+    @Test
+    void validatesNormalizesAndDefaultsTaskPriority() {
+        List<CreateWorkflowTaskRequest> tasks = List.of(
+                CreateWorkflowTaskRequest.builder().taskKey("t-default").name("Default").dependsOn(List.of()).build(),
+                CreateWorkflowTaskRequest.builder().taskKey("t-blank").name("Blank").priority("   ").dependsOn(List.of()).build(),
+                CreateWorkflowTaskRequest.builder().taskKey("t-low").name("Low").priority(" low ").dependsOn(List.of()).build(),
+                CreateWorkflowTaskRequest.builder().taskKey("t-normal").name("Normal").priority("Normal").dependsOn(List.of()).build(),
+                CreateWorkflowTaskRequest.builder().taskKey("t-high").name("High").priority("high").dependsOn(List.of()).build(),
+                CreateWorkflowTaskRequest.builder().taskKey("t-crit").name("Critical").priority("CRITICAL").dependsOn(List.of()).build()
+        );
+
+        DagValidator.ValidatedDag dag = validator.validateAndNormalize(tasks);
+
+        assertThat(dag.topologicalTasks())
+                .extracting(DagValidator.ValidatedTaskSpec::taskKey, DagValidator.ValidatedTaskSpec::priority)
+                .containsExactlyInAnyOrder(
+                        org.assertj.core.groups.Tuple.tuple("t-default", "NORMAL"),
+                        org.assertj.core.groups.Tuple.tuple("t-blank", "NORMAL"),
+                        org.assertj.core.groups.Tuple.tuple("t-low", "LOW"),
+                        org.assertj.core.groups.Tuple.tuple("t-normal", "NORMAL"),
+                        org.assertj.core.groups.Tuple.tuple("t-high", "HIGH"),
+                        org.assertj.core.groups.Tuple.tuple("t-crit", "CRITICAL")
+                );
+
+        assertThatThrownBy(() -> validator.validateAndNormalize(List.of(
+                CreateWorkflowTaskRequest.builder().taskKey("bad").name("Bad").priority("URGENT").dependsOn(List.of()).build()
+        ))).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("unsupported priority");
+    }
 }

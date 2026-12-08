@@ -19,6 +19,7 @@ Workflow creation (`POST /api/v1/workflows`) accepts an optional `tasks` array w
 - `config`: structured key/value map
 - `timeoutMs`: bounded `[100..300000]` (default `30000`)
 - `maxRetries`: bounded `[0..10]` (default `2`)
+- `priority`: optional task priority (`LOW`, `NORMAL`, `HIGH`, `CRITICAL`; default `NORMAL`)
 
 ### Kahn's Algorithm Validation & Payload Bounds (`DagValidator`)
 Rejected with `HTTP 400` prior to persistence:
@@ -28,7 +29,7 @@ Rejected with `HTTP 400` prior to persistence:
 - Maximum graph depth: `32`
 - Maximum task `config` serialized size: `16,384` bytes (`16 KB`), max nesting depth `8`, max top-level keys `64`
 - Maximum total workflow `config` payload across all tasks: `262,144` bytes (`256 KB`)
-- Unsupported `taskType` or out-of-bounds `timeoutMs` / `maxRetries`
+- **Unsupported `taskType`, `priority`, or out-of-bounds `timeoutMs` / `maxRetries`**
 - Disconnected DAG components are permitted.
 
 ### Backward Compatibility
@@ -75,7 +76,10 @@ Rejected with `HTTP 400` prior to persistence:
   - **`RESUME`**: User-initiated resume (`resumeWorkflow`); for DAG workflows, `orchestrator-service` checks task statuses (never `lastCompletedExecutionOrder`), publishes the full DAG graph with `completedTaskKeys`, and `execution-service` hydrates `COMPLETED` checkpoints + upstream outputs to execute only incomplete tasks.
 - **Completion Watermark (`lastCompletedExecutionOrder`)**: Retained strictly for presentation and legacy linear compatibility. For DAG workflows, `ExecutionEventConsumer` and `DagExecutionCoordinator` advance it only to the highest contiguous completed `executionOrder` prefix so out-of-order parallel siblings never imply lower-order tasks are complete.
 - **Failure Propagation**: When a branch task exhausts retries, transitive downstream dependents are deterministically marked `SKIPPED` (persisted in checkpoints and emitted via `TaskCompletedEvent(skipped=true)`).
-- **Task Priority (Deferred)**: Ready DAG tasks are dispatched in bounded FIFO order via `ConcurrentLinkedQueue`; per-task priority scheduling (`LOW`/`NORMAL`/`HIGH`/`CRITICAL`) is intentionally deferred.
+- **Task Priority (`LOW` / `NORMAL` / `HIGH` / `CRITICAL`)**:
+  - `orchestrator-service` validates and normalizes optional task `priority` (default `NORMAL`) in `DagValidator`, persists it durably in `workflow_tasks`, `workflow_execution_tasks`, and immutable `WorkflowVersionDefinition` snapshots, and includes it on `TaskExecutionRequest` dispatches.
+  - `execution-service` orders ready DAG nodes (`remainingDeps == 0`) in `DagExecutionCoordinator` using a `PriorityBlockingQueue` ordered by `(priorityRank DESC, executionOrder ASC, taskKey ASC)`, preserving DAG dependency constraints, bounded `maxPerWorkflowConcurrency`, and deterministic tie-breaking for equal priorities.
+  - **Scope / Non-Preemption**: Priority applies non-preemptively to ready tasks within a workflow execution's `readyQueue` (it does not preempt already-running tasks or reorder across separate Kafka-queued workflow executions).
 
 ---
 
