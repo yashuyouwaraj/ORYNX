@@ -75,6 +75,7 @@ Rejected with `HTTP 400` prior to persistence:
   - **`RESUME`**: User-initiated resume (`resumeWorkflow`); for DAG workflows, `orchestrator-service` checks task statuses (never `lastCompletedExecutionOrder`), publishes the full DAG graph with `completedTaskKeys`, and `execution-service` hydrates `COMPLETED` checkpoints + upstream outputs to execute only incomplete tasks.
 - **Completion Watermark (`lastCompletedExecutionOrder`)**: Retained strictly for presentation and legacy linear compatibility. For DAG workflows, `ExecutionEventConsumer` and `DagExecutionCoordinator` advance it only to the highest contiguous completed `executionOrder` prefix so out-of-order parallel siblings never imply lower-order tasks are complete.
 - **Failure Propagation**: When a branch task exhausts retries, transitive downstream dependents are deterministically marked `SKIPPED` (persisted in checkpoints and emitted via `TaskCompletedEvent(skipped=true)`).
+- **Task Priority (Deferred)**: Ready DAG tasks are dispatched in bounded FIFO order via `ConcurrentLinkedQueue`; per-task priority scheduling (`LOW`/`NORMAL`/`HIGH`/`CRITICAL`) is intentionally deferred.
 
 ---
 
