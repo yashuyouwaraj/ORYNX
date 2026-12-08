@@ -7,6 +7,7 @@ import io.micrometer.core.instrument.Timer;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
+import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
@@ -32,6 +33,21 @@ public class ExecutionMetrics {
     private final Timer executionFailureDuration;
     private final Timer checkpointDuration;
     private final MeterRegistry registry;
+    private static final Set<String> KNOWN_TASK_TYPES = Set.of(
+            "NOOP", "ECHO", "TRANSFORM", "SIMULATED", "HTTP_CALL", "HUMAN_WAIT"
+    );
+    private static final Set<String> KNOWN_DAG_OUTCOMES = Set.of(
+            "COMPLETED", "FAILED", "SKIPPED", "TIMED_OUT", "CANCELLED", "WAITING_HUMAN", "UNKNOWN"
+    );
+    private static final Set<String> KNOWN_RETRY_OUTCOMES = Set.of(
+            "SUCCEEDED_AFTER_RETRY",
+            "EXHAUSTED",
+            "CANCELLED_DURING_BACKOFF",
+            "FENCED_DURING_BACKOFF",
+            "PAUSED_DURING_BACKOFF",
+            "SHUTDOWN_DURING_BACKOFF",
+            "UNKNOWN"
+    );
     private static final Set<String> KNOWN_KAFKA_TOPICS = Set.of(
             "workflow-execution",
             "workflow-cancelled",
@@ -124,8 +140,8 @@ public class ExecutionMetrics {
     }
 
     public void recordDagTaskOutcome(String taskType, String outcome, long durationMs) {
-        String safeType = (taskType == null || taskType.isBlank()) ? "NOOP" : taskType.toUpperCase();
-        String safeOutcome = (outcome == null || outcome.isBlank()) ? "UNKNOWN" : outcome.toUpperCase();
+        String safeType = normalizeTaskTypeTag(taskType);
+        String safeOutcome = normalizeDagOutcomeTag(outcome);
         Counter.builder("orynx.dag.tasks")
                 .tag("task_type", safeType)
                 .tag("outcome", safeOutcome)
@@ -160,7 +176,7 @@ public class ExecutionMetrics {
     }
 
     public void recordDagTaskRetryDelay(String taskType, long delayMs, boolean retryAfterUsed) {
-        String safeType = (taskType == null || taskType.isBlank()) ? "NOOP" : taskType.toUpperCase();
+        String safeType = normalizeTaskTypeTag(taskType);
         String source = retryAfterUsed ? "RETRY_AFTER" : "BACKOFF";
         Timer.builder("orynx.dag.task.retry.delay")
                 .tag("task_type", safeType)
@@ -171,14 +187,38 @@ public class ExecutionMetrics {
     }
 
     public void recordDagTaskRetryOutcome(String taskType, String outcome) {
-        String safeType = (taskType == null || taskType.isBlank()) ? "NOOP" : taskType.toUpperCase();
-        String safeOutcome = (outcome == null || outcome.isBlank()) ? "UNKNOWN" : outcome.toUpperCase();
+        String safeType = normalizeTaskTypeTag(taskType);
+        String safeOutcome = normalizeRetryOutcomeTag(outcome);
         Counter.builder("orynx.dag.task.retry.outcomes")
                 .tag("task_type", safeType)
                 .tag("outcome", safeOutcome)
-                .description("DAG task retry outcomes (EXHAUSTED, CANCELLED_DURING_BACKOFF, FENCED_DURING_BACKOFF, PAUSED_DURING_BACKOFF)")
+                .description("DAG task retry outcomes (SUCCEEDED_AFTER_RETRY, EXHAUSTED, CANCELLED_DURING_BACKOFF, FENCED_DURING_BACKOFF, PAUSED_DURING_BACKOFF, SHUTDOWN_DURING_BACKOFF)")
                 .register(registry)
                 .increment();
+    }
+
+    private static String normalizeTaskTypeTag(String taskType) {
+        if (taskType == null || taskType.isBlank()) {
+            return "NOOP";
+        }
+        String normalized = taskType.trim().toUpperCase(Locale.ROOT);
+        return KNOWN_TASK_TYPES.contains(normalized) ? normalized : "OTHER";
+    }
+
+    private static String normalizeDagOutcomeTag(String outcome) {
+        if (outcome == null || outcome.isBlank()) {
+            return "UNKNOWN";
+        }
+        String normalized = outcome.trim().toUpperCase(Locale.ROOT);
+        return KNOWN_DAG_OUTCOMES.contains(normalized) ? normalized : "OTHER";
+    }
+
+    private static String normalizeRetryOutcomeTag(String outcome) {
+        if (outcome == null || outcome.isBlank()) {
+            return "UNKNOWN";
+        }
+        String normalized = outcome.trim().toUpperCase(Locale.ROOT);
+        return KNOWN_RETRY_OUTCOMES.contains(normalized) ? normalized : "OTHER";
     }
 
     private String normalizeHttpMethodTag(String method) {
