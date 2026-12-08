@@ -1,10 +1,12 @@
 package com.orynx.execution.handler;
 
+import com.orynx.execution.dag.DagExecutionProperties;
 import com.orynx.execution.observability.ExecutionMetrics;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -57,6 +59,55 @@ class TaskHandlerRegistryAndMetricsHardeningTest {
                 .tag("task_type", "ECHO").tag("outcome", "SUCCEEDED_AFTER_RETRY").counter().count()).isEqualTo(1.0);
         assertThat(meterRegistry.get("orynx.dag.task.retry.outcomes")
                 .tag("task_type", "OTHER").tag("outcome", "OTHER").counter().count()).isEqualTo(1.0);
+    }
+
+    @Test
+    void transformHandlerRespectsConfiguredMaxTransformPartsAndFailsNonRetryablyOnDeterministicErrors() {
+        DagExecutionProperties props = new DagExecutionProperties();
+        props.setMaxTransformParts(2);
+        TransformTaskHandler handler = new TransformTaskHandler(props);
+
+        TaskHandlerResult okResult = handler.execute(TaskHandlerContext.builder()
+                .taskKey("concat-ok")
+                .config(Map.of("operation", "CONCAT", "delimiter", "-", "parts", List.of("a", "b")))
+                .build());
+        assertThat(okResult.isSuccess()).isTrue();
+        assertThat(okResult.getOutput()).containsEntry("result", "a-b");
+
+        TaskHandlerResult tooManyParts = handler.execute(TaskHandlerContext.builder()
+                .taskKey("concat-too-many")
+                .config(Map.of("operation", "CONCAT", "parts", List.of("a", "b", "c")))
+                .build());
+        assertThat(tooManyParts.isSuccess()).isFalse();
+        assertThat(tooManyParts.isRetryable()).isFalse();
+        assertThat(tooManyParts.getErrorMessage()).contains("2");
+
+        TaskHandlerResult unsupportedOp = handler.execute(TaskHandlerContext.builder()
+                .taskKey("bad-op")
+                .config(Map.of("operation", "EVAL_SCRIPT"))
+                .build());
+        assertThat(unsupportedOp.isSuccess()).isFalse();
+        assertThat(unsupportedOp.isRetryable()).isFalse();
+
+        String oversized = "x".repeat(TransformTaskHandler.DEFAULT_MAX_STRING_CHARS + 1);
+        TaskHandlerResult oversizedInput = handler.execute(TaskHandlerContext.builder()
+                .taskKey("oversized-upper")
+                .config(Map.of("operation", "UPPERCASE", "value", oversized))
+                .build());
+        assertThat(oversizedInput.isSuccess()).isFalse();
+        assertThat(oversizedInput.isRetryable()).isFalse();
+    }
+
+    @Test
+    void noopHandlerReturnsNonRetryableFailureWhenCancelled() throws Exception {
+        NoopTaskHandler handler = new NoopTaskHandler();
+        TaskHandlerResult cancelled = handler.execute(TaskHandlerContext.builder()
+                .taskKey("noop-cancel")
+                .cancellationCheck(() -> true)
+                .build());
+        assertThat(cancelled.isSuccess()).isFalse();
+        assertThat(cancelled.isRetryable()).isFalse();
+        assertThat(cancelled.getErrorMessage()).contains("cancelled");
     }
 
     private static TaskHandler stubHandler(String taskType) {
