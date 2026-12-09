@@ -51,4 +51,10 @@ public class WorkflowExecution {
 
     @Column(name = "output_json", columnDefinition = "TEXT")
     private String outputJson;
+
+    @Column(name = "user_id")
+    private Long userId;
+
+    @Column(name = "idempotency_key", length = 128)
+    private String idempotencyKey;
 }
