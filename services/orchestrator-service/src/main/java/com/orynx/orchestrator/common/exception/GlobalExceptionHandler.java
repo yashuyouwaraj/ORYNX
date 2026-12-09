@@ -14,6 +14,9 @@ import com.orynx.orchestrator.common.response.ApiErrorResponse;
 import com.orynx.orchestrator.hitl.HumanWaitConflictException;
 import com.orynx.orchestrator.hitl.HumanWaitNotFoundException;
 import com.orynx.orchestrator.hitl.HumanWaitValidationException;
+import com.orynx.orchestrator.form.FormTriggerConflictException;
+import com.orynx.orchestrator.form.FormTriggerNotFoundException;
+import com.orynx.orchestrator.form.FormValidationException;
 import com.orynx.orchestrator.webhook.WebhookTriggerConflictException;
 import com.orynx.orchestrator.webhook.WebhookTriggerNotFoundException;
 import com.orynx.orchestrator.webhook.WebhookUnauthorizedException;
@@ -330,6 +333,48 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(WebhookValidationException.class)
     @ResponseStatus(HttpStatus.BAD_REQUEST)
     public ResponseEntity<ApiErrorResponse> handleWebhookValidation(WebhookValidationException ex, HttpServletRequest request) {
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(
+                ApiErrorResponse.builder()
+                        .timestamp(Instant.now().toString())
+                        .status(HttpStatus.BAD_REQUEST.value())
+                        .error(ex.getMessage())
+                        .path(request.getRequestURI())
+                        .requestId(request.getHeader("X-Request-ID"))
+                        .build()
+        );
+    }
+
+    @ExceptionHandler(FormTriggerNotFoundException.class)
+    @ResponseStatus(HttpStatus.NOT_FOUND)
+    public ResponseEntity<ApiErrorResponse> handleFormNotFound(FormTriggerNotFoundException ex, HttpServletRequest request) {
+        return ResponseEntity.status(HttpStatus.NOT_FOUND).body(
+                ApiErrorResponse.builder()
+                        .timestamp(Instant.now().toString())
+                        .status(HttpStatus.NOT_FOUND.value())
+                        .error(ex.getMessage())
+                        .path(request.getRequestURI())
+                        .requestId(request.getHeader("X-Request-ID"))
+                        .build()
+        );
+    }
+
+    @ExceptionHandler(FormTriggerConflictException.class)
+    @ResponseStatus(HttpStatus.CONFLICT)
+    public ResponseEntity<ApiErrorResponse> handleFormConflict(FormTriggerConflictException ex, HttpServletRequest request) {
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(
+                ApiErrorResponse.builder()
+                        .timestamp(Instant.now().toString())
+                        .status(HttpStatus.CONFLICT.value())
+                        .error(ex.getMessage())
+                        .path(request.getRequestURI())
+                        .requestId(request.getHeader("X-Request-ID"))
+                        .build()
+        );
+    }
+
+    @ExceptionHandler(FormValidationException.class)
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    public ResponseEntity<ApiErrorResponse> handleFormValidation(FormValidationException ex, HttpServletRequest request) {
         return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(
                 ApiErrorResponse.builder()
                         .timestamp(Instant.now().toString())
