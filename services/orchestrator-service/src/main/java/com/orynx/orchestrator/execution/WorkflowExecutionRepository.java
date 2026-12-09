@@ -27,6 +27,12 @@ public interface WorkflowExecutionRepository extends JpaRepository<WorkflowExecu
 
     Optional<WorkflowExecution> findByIdAndWorkflowId(Long id, Long workflowId);
 
+    Optional<WorkflowExecution> findByWorkflowIdAndUserIdAndIdempotencyKey(
+            Long workflowId,
+            Long userId,
+            String idempotencyKey
+    );
+
     long countByWorkflowIdAndStatusIn(Long workflowId, Collection<WorkflowStatus> statuses);
 
     /**

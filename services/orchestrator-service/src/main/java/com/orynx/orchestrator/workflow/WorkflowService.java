@@ -94,6 +94,9 @@ public class WorkflowService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.orynx.orchestrator.memory.OrganizationalMemoryService organizationalMemoryService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.transaction.PlatformTransactionManager transactionManager;
+
     @org.springframework.beans.factory.annotation.Value("${orynx.execution.default-max-concurrent-per-workflow:10}")
     private int defaultMaxConcurrentExecutions = 10;
 
@@ -1512,31 +1515,74 @@ public class WorkflowService {
         return toVersionDetailResponse(version, workflow.getCurrentVersion());
     }
 
-    @Transactional
     public WorkflowExecutionResponse startExecution(
             Long workflowId,
             com.orynx.orchestrator.workflow.dto.StartWorkflowExecutionRequest request
     ) {
-        return startExecution(workflowId, request, UserContext.getUserId());
+        return startExecution(workflowId, request, UserContext.getUserId(), false, null);
     }
 
-    @Transactional
     public WorkflowExecutionResponse startExecution(
             Long workflowId,
             com.orynx.orchestrator.workflow.dto.StartWorkflowExecutionRequest request,
             Long userId
     ) {
-        return startExecution(workflowId, request, userId, false);
+        return startExecution(workflowId, request, userId, false, null);
     }
 
-    @Transactional
     public WorkflowExecutionResponse startExecution(
             Long workflowId,
             com.orynx.orchestrator.workflow.dto.StartWorkflowExecutionRequest request,
             Long userId,
             boolean forbidOverlap
     ) {
+        return startExecution(workflowId, request, userId, forbidOverlap, null);
+    }
+
+    public WorkflowExecutionResponse startExecution(
+            Long workflowId,
+            com.orynx.orchestrator.workflow.dto.StartWorkflowExecutionRequest request,
+            Long userId,
+            boolean forbidOverlap,
+            String idempotencyKey
+    ) {
+        String normalizedKey = com.orynx.orchestrator.execution.ExecutionIdempotencyKeyValidator
+                .normalizeAndValidate(idempotencyKey);
+        try {
+            return executeInTransaction(() ->
+                    startExecutionTransactional(workflowId, request, userId, forbidOverlap, normalizedKey)
+            );
+        } catch (org.springframework.dao.DataIntegrityViolationException ex) {
+            if (normalizedKey != null && userId != null) {
+                Optional<WorkflowExecution> existing = findExistingExecutionByIdempotencyKeyInNewTx(
+                        workflowId, userId, normalizedKey
+                );
+                if (existing.isPresent()) {
+                    return toExecutionResponse(existing.get());
+                }
+            }
+            throw ex;
+        }
+    }
+
+    private WorkflowExecutionResponse startExecutionTransactional(
+            Long workflowId,
+            com.orynx.orchestrator.workflow.dto.StartWorkflowExecutionRequest request,
+            Long userId,
+            boolean forbidOverlap,
+            String normalizedKey
+    ) {
         Workflow workflow = getWorkflowForUpdate(workflowId, userId);
+
+        if (normalizedKey != null) {
+            Optional<WorkflowExecution> existingOpt =
+                    workflowExecutionRepository.findByWorkflowIdAndUserIdAndIdempotencyKey(
+                            workflowId, workflow.getUserId(), normalizedKey
+                    );
+            if (existingOpt != null && existingOpt.isPresent()) {
+                return toExecutionResponse(existingOpt.get());
+            }
+        }
 
         int maxConcurrent = workflow.getMaxConcurrentExecutions() != null
                 ? workflow.getMaxConcurrentExecutions()
@@ -1617,9 +1663,13 @@ public class WorkflowService {
                     .versionId(pinnedVersion != null ? pinnedVersion.getId() : null)
                     .versionNumber(pinnedVersion != null ? pinnedVersion.getVersionNumber() : updatedWorkflow.getCurrentVersion())
                     .inputJson(inputJson)
+                    .userId(updatedWorkflow.getUserId())
+                    .idempotencyKey(normalizedKey)
                     .build();
 
-            WorkflowExecution savedExecution = workflowExecutionRepository.save(execution);
+            WorkflowExecution savedExecution = normalizedKey != null
+                    ? workflowExecutionRepository.saveAndFlush(execution)
+                    : workflowExecutionRepository.save(execution);
             if (savedExecution == null) {
                 savedExecution = execution;
             }
@@ -1671,18 +1721,7 @@ public class WorkflowService {
                 workflowMetrics.recordWorkflowStarted();
             }
 
-            return WorkflowExecutionResponse.builder()
-                    .id(savedExecution.getId())
-                    .status(savedExecution.getStatus())
-                    .startedAt(savedExecution.getStartedAt())
-                    .completedAt(savedExecution.getCompletedAt())
-                    .durationMs(savedExecution.getDurationMs())
-                    .executionGeneration(savedExecution.getExecutionGeneration())
-                    .versionId(savedExecution.getVersionId())
-                    .versionNumber(savedExecution.getVersionNumber())
-                    .inputJson(savedExecution.getInputJson())
-                    .outputJson(savedExecution.getOutputJson())
-                    .build();
+            return toExecutionResponse(savedExecution);
         } catch (Exception e) {
             if (workflowAdmissionController != null && admittedByThisCall) {
                 try {
@@ -1694,6 +1733,39 @@ public class WorkflowService {
             }
             throw e;
         }
+    }
+
+    private <T> T executeInTransaction(java.util.function.Supplier<T> action) {
+        if (transactionManager == null) {
+            return action.get();
+        }
+        org.springframework.transaction.support.TransactionTemplate template =
+                new org.springframework.transaction.support.TransactionTemplate(transactionManager);
+        return template.execute(status -> action.get());
+    }
+
+    private Optional<WorkflowExecution> findExistingExecutionByIdempotencyKeyInNewTx(
+            Long workflowId,
+            Long userId,
+            String idempotencyKey
+    ) {
+        if (transactionManager == null) {
+            Optional<WorkflowExecution> found = workflowExecutionRepository
+                    .findByWorkflowIdAndUserIdAndIdempotencyKey(workflowId, userId, idempotencyKey);
+            return found != null ? found : Optional.empty();
+        }
+        org.springframework.transaction.support.TransactionTemplate readTx =
+                new org.springframework.transaction.support.TransactionTemplate(transactionManager);
+        readTx.setPropagationBehavior(
+                org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW
+        );
+        readTx.setReadOnly(true);
+        Optional<WorkflowExecution> found = readTx.execute(status ->
+                workflowExecutionRepository.findByWorkflowIdAndUserIdAndIdempotencyKey(
+                        workflowId, userId, idempotencyKey
+                )
+        );
+        return found != null ? found : Optional.empty();
     }
 
     private com.orynx.orchestrator.workflow.version.WorkflowVersion persistNewVersion(

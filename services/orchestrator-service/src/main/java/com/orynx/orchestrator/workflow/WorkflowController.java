@@ -65,9 +65,16 @@ public class WorkflowController {
     @PostMapping("/{id}/executions")
     public WorkflowExecutionResponse startExecution(
             @PathVariable Long id,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
             @Valid @RequestBody(required = false) StartWorkflowExecutionRequest request
     ) {
-        return workflowService.startExecution(id, request);
+        return workflowService.startExecution(
+                id,
+                request,
+                com.orynx.orchestrator.common.security.UserContext.getUserId(),
+                false,
+                idempotencyKey
+        );
     }
 
     @GetMapping
