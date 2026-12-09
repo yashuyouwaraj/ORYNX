@@ -86,6 +86,12 @@ public class ExecutionEventConsumer {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.orynx.orchestrator.memory.TaskMemoryWriteBackService taskMemoryWriteBackService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.orynx.orchestrator.chain.WorkflowChainDispatcher workflowChainDispatcher;
+
+    @org.springframework.beans.factory.annotation.Value("${orynx.chain.after-commit-wakeup:true}")
+    private boolean chainAfterCommitWakeup = true;
+
     public void setTaskMemoryWriteBackService(com.orynx.orchestrator.memory.TaskMemoryWriteBackService taskMemoryWriteBackService) {
         this.taskMemoryWriteBackService = taskMemoryWriteBackService;
     }
@@ -644,6 +650,30 @@ public class ExecutionEventConsumer {
 
         if (workflowAdmissionController != null && remainingRunning == 0) {
             workflowAdmissionController.release(workflow.getId(), workflow.getUserId());
+        }
+
+        if (targetStatus == WorkflowStatus.COMPLETED
+                && execution != null
+                && execution.getId() != null
+                && workflowChainDispatcher != null) {
+            int enqueued = workflowChainDispatcher.enqueueForCompletedParent(workflow, execution);
+            if (enqueued > 0
+                    && chainAfterCommitWakeup
+                    && org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
+                org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                        new org.springframework.transaction.support.TransactionSynchronization() {
+                            @Override
+                            public void afterCommit() {
+                                try {
+                                    workflowChainDispatcher.pollAndDispatchOnce();
+                                } catch (Exception ex) {
+                                    log.warn("Post-commit chain dispatch wakeup failed for parent execution {}: {}",
+                                            execution.getId(), ex.getMessage());
+                                }
+                            }
+                        }
+                );
+            }
         }
 
         log.info(

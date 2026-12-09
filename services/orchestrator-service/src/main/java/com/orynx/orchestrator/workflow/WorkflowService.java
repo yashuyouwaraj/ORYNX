@@ -137,10 +137,10 @@ public class WorkflowService {
 
         Workflow dependsOn = null;
         if (request.getDependsOnWorkflowId() != null) {
-            dependsOn = workflowRepository.findById(request.getDependsOnWorkflowId())
-                    .orElseThrow(() -> new WorkflowNotFoundException(
-                            "Dependent workflow not found with id: " + request.getDependsOnWorkflowId()
-                    ));
+            dependsOn = getWorkflow(request.getDependsOnWorkflowId(), userId);
+        }
+        if (Boolean.TRUE.equals(request.getAutoTriggerOnDependency()) && dependsOn == null) {
+            throw new IllegalArgumentException("autoTriggerOnDependency requires dependsOnWorkflowId");
         }
 
         Workflow workflow = Workflow.builder()
@@ -150,6 +150,7 @@ public class WorkflowService {
                 .goal(request.getGoal())
                 .status(WorkflowStatus.CREATED)
                 .dependsOnWorkflow(dependsOn)
+                .autoTriggerOnDependency(Boolean.TRUE.equals(request.getAutoTriggerOnDependency()))
                 .userId(userId)
                 .build();
 
@@ -1402,6 +1403,10 @@ public class WorkflowService {
                 throw new IllegalArgumentException("Workflow cannot depend on itself");
             }
             dependsOn = getWorkflow(request.getDependsOnWorkflowId(), userId);
+            validateNoDependencyCycle(workflowId, dependsOn);
+        }
+        if (Boolean.TRUE.equals(request.getAutoTriggerOnDependency()) && dependsOn == null) {
+            throw new IllegalArgumentException("autoTriggerOnDependency requires dependsOnWorkflowId");
         }
 
         int nextVersion = currentVersion + 1;
@@ -1441,6 +1446,11 @@ public class WorkflowService {
             workflow.setScheduled(request.getScheduledAt() != null);
         }
         workflow.setDependsOnWorkflow(dependsOn);
+        if (dependsOn == null) {
+            workflow.setAutoTriggerOnDependency(false);
+        } else if (request.getAutoTriggerOnDependency() != null) {
+            workflow.setAutoTriggerOnDependency(Boolean.TRUE.equals(request.getAutoTriggerOnDependency()));
+        }
         workflow.setCurrentVersion(nextVersion);
         workflow.setCurrentVersionId(savedVersion.getId());
         workflowRepository.save(workflow);
@@ -1546,11 +1556,56 @@ public class WorkflowService {
             boolean forbidOverlap,
             String idempotencyKey
     ) {
+        return startExecutionInternal(workflowId, request, userId, forbidOverlap, idempotencyKey, false, null, null, 0);
+    }
+
+    public WorkflowExecutionResponse startChainedExecution(
+            Long workflowId,
+            com.orynx.orchestrator.workflow.dto.StartWorkflowExecutionRequest request,
+            Long userId,
+            String idempotencyKey,
+            Long parentExecutionId,
+            int chainDepth
+    ) {
+        return startExecutionInternal(
+                workflowId,
+                request,
+                userId,
+                false,
+                idempotencyKey,
+                true,
+                parentExecutionId,
+                "WORKFLOW_CHAIN",
+                chainDepth
+        );
+    }
+
+    private WorkflowExecutionResponse startExecutionInternal(
+            Long workflowId,
+            com.orynx.orchestrator.workflow.dto.StartWorkflowExecutionRequest request,
+            Long userId,
+            boolean forbidOverlap,
+            String idempotencyKey,
+            boolean bypassDependencyStatusGate,
+            Long parentExecutionId,
+            String triggerSource,
+            int chainDepth
+    ) {
         String normalizedKey = com.orynx.orchestrator.execution.ExecutionIdempotencyKeyValidator
                 .normalizeAndValidate(idempotencyKey);
         try {
             return executeInTransaction(() ->
-                    startExecutionTransactional(workflowId, request, userId, forbidOverlap, normalizedKey)
+                    startExecutionTransactional(
+                            workflowId,
+                            request,
+                            userId,
+                            forbidOverlap,
+                            normalizedKey,
+                            bypassDependencyStatusGate,
+                            parentExecutionId,
+                            triggerSource,
+                            chainDepth
+                    )
             );
         } catch (org.springframework.dao.DataIntegrityViolationException ex) {
             if (normalizedKey != null && userId != null) {
@@ -1570,7 +1625,11 @@ public class WorkflowService {
             com.orynx.orchestrator.workflow.dto.StartWorkflowExecutionRequest request,
             Long userId,
             boolean forbidOverlap,
-            String normalizedKey
+            String normalizedKey,
+            boolean bypassDependencyStatusGate,
+            Long parentExecutionId,
+            String triggerSource,
+            int chainDepth
     ) {
         Workflow workflow = getWorkflowForUpdate(workflowId, userId);
 
@@ -1606,7 +1665,7 @@ public class WorkflowService {
         String inputJson = com.orynx.orchestrator.execution.ExecutionInputValidator
                 .validateAndSerialize(request != null ? request.getInput() : null);
 
-        if (workflow.getDependsOnWorkflow() != null) {
+        if (!bypassDependencyStatusGate && workflow.getDependsOnWorkflow() != null) {
             Workflow dependency = workflow.getDependsOnWorkflow();
             if (dependency.getStatus() != WorkflowStatus.COMPLETED) {
                 throw new IllegalStateException(String.format(
@@ -1665,6 +1724,9 @@ public class WorkflowService {
                     .inputJson(inputJson)
                     .userId(updatedWorkflow.getUserId())
                     .idempotencyKey(normalizedKey)
+                    .parentExecutionId(parentExecutionId)
+                    .triggerSource(triggerSource)
+                    .chainDepth(Math.max(0, chainDepth))
                     .build();
 
             WorkflowExecution savedExecution = normalizedKey != null
@@ -2465,6 +2527,28 @@ public class WorkflowService {
         }
     }
 
+    private void validateNoDependencyCycle(Long workflowId, Workflow candidateParent) {
+        java.util.Set<Long> visited = new java.util.HashSet<>();
+        visited.add(workflowId);
+        Workflow cursor = candidateParent;
+        int hops = 0;
+        while (cursor != null && hops < 32) {
+            Long cursorId = cursor.getId();
+            if (cursorId != null && !visited.add(cursorId)) {
+                throw new IllegalArgumentException(
+                        "Dependency cycle detected involving workflow " + workflowId
+                );
+            }
+            cursor = cursor.getDependsOnWorkflow();
+            hops++;
+        }
+        if (cursor != null) {
+            throw new IllegalArgumentException(
+                    "Workflow dependency chain exceeds maximum allowed depth of 32"
+            );
+        }
+    }
+
     private WorkflowExecutionResponse toExecutionResponse(WorkflowExecution execution) {
         return WorkflowExecutionResponse.builder()
                 .id(execution.getId())
@@ -2477,6 +2561,9 @@ public class WorkflowService {
                 .versionNumber(execution.getVersionNumber())
                 .inputJson(execution.getInputJson())
                 .outputJson(execution.getOutputJson())
+                .parentExecutionId(execution.getParentExecutionId())
+                .triggerSource(execution.getTriggerSource())
+                .chainDepth(execution.getChainDepth())
                 .build();
     }
 

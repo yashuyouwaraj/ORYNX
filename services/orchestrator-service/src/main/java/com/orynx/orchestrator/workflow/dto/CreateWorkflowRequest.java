@@ -21,6 +21,8 @@ public class CreateWorkflowRequest {
 
     private Long dependsOnWorkflowId;
 
+    private Boolean autoTriggerOnDependency;
+
     @Valid
     private List<CreateWorkflowTaskRequest> tasks;
 }

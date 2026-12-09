@@ -19,4 +19,7 @@ public class WorkflowExecutionResponse {
     private Integer versionNumber;
     private String inputJson;
     private String outputJson;
+    private Long parentExecutionId;
+    private String triggerSource;
+    private Integer chainDepth;
 }

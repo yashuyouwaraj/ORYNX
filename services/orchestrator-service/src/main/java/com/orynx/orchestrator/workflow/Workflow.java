@@ -61,4 +61,8 @@ public class Workflow {
 
     @Column(name = "max_concurrent_executions")
     private Integer maxConcurrentExecutions;
+
+    @Column(name = "auto_trigger_on_dependency", nullable = false)
+    @Builder.Default
+    private Boolean autoTriggerOnDependency = false;
 }

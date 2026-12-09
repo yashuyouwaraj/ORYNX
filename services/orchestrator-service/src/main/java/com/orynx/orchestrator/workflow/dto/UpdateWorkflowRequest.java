@@ -24,6 +24,8 @@ public class UpdateWorkflowRequest {
 
     private Long dependsOnWorkflowId;
 
+    private Boolean autoTriggerOnDependency;
+
     @NotNull
     @Min(1)
     private Integer expectedVersion;

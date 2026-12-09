@@ -54,6 +54,8 @@ public interface WorkflowRepository extends JpaRepository<Workflow, Long> {
 
     List<Workflow> findByDependsOnWorkflowId(Long workflowId);
 
+    List<Workflow> findByDependsOnWorkflowIdAndAutoTriggerOnDependencyTrue(Long workflowId);
+
     List<Workflow> findByStatusOrderByIdDesc(WorkflowStatus status);
 
     long countByStatus(WorkflowStatus status);
