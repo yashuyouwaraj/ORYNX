@@ -36,6 +36,8 @@ public class UserContextFilter extends OncePerRequestFilter {
     private static final List<String> PUBLIC_PATH_PREFIXES = List.of(
             "/api/v1/platform",
             "/api/v1/webhooks/ingest/",
+            "/api/v1/forms/public/",
+            "/api/v1/forms/submit/",
             "/ws"
     );
 

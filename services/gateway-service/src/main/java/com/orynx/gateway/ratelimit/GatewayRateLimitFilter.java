@@ -82,6 +82,9 @@ public class GatewayRateLimitFilter implements GlobalFilter, Ordered {
         if (normalized.startsWith("/api/v1/webhooks/ingest/")) {
             return "webhook_ingest";
         }
+        if (normalized.startsWith("/api/v1/forms/submit/")) {
+            return "form_submit";
+        }
         return "api";
     }
 
@@ -102,6 +105,15 @@ public class GatewayRateLimitFilter implements GlobalFilter, Ordered {
             String rawTriggerKey = slash >= 0 ? suffix.substring(0, slash) : suffix;
             String safeTriggerKey = sanitizeKeySegment(rawTriggerKey, "invalid");
             return "trigger:" + safeTriggerKey + ":ip:" + clientIp;
+        }
+        if ("form_submit".equals(tier)) {
+            String normalized = normalizePath(rawPath);
+            String prefix = "/api/v1/forms/submit/";
+            String suffix = normalized.startsWith(prefix) ? normalized.substring(prefix.length()) : "";
+            int slash = suffix.indexOf('/');
+            String rawFormKey = slash >= 0 ? suffix.substring(0, slash) : suffix;
+            String safeFormKey = sanitizeKeySegment(rawFormKey, "invalid");
+            return "form:" + safeFormKey + ":ip:" + clientIp;
         }
         return "ip:" + clientIp;
     }

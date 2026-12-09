@@ -52,6 +52,23 @@ public class GatewayRateLimitService {
     private final long apiLimit;
     private final long authLimit;
     private final long webhookIngestLimit;
+    private final long formSubmitLimit;
+
+    public GatewayRateLimitService(
+            ReactiveStringRedisTemplate redisTemplate,
+            MeterRegistry meterRegistry,
+            boolean enabled,
+            boolean failClosed,
+            String keyPrefix,
+            long redisTimeoutMs,
+            long windowSeconds,
+            long apiLimit,
+            long authLimit,
+            long webhookIngestLimit
+    ) {
+        this(redisTemplate, meterRegistry, enabled, failClosed, keyPrefix, redisTimeoutMs,
+                windowSeconds, apiLimit, authLimit, webhookIngestLimit, 30L);
+    }
 
     @Autowired
     public GatewayRateLimitService(
@@ -64,7 +81,8 @@ public class GatewayRateLimitService {
             @Value("${orynx.rate-limit.window-seconds:60}") long windowSeconds,
             @Value("${orynx.rate-limit.api-limit:120}") long apiLimit,
             @Value("${orynx.rate-limit.auth-limit:20}") long authLimit,
-            @Value("${orynx.rate-limit.webhook-ingest-limit:60}") long webhookIngestLimit
+            @Value("${orynx.rate-limit.webhook-ingest-limit:60}") long webhookIngestLimit,
+            @Value("${orynx.rate-limit.form-submit-limit:30}") long formSubmitLimit
     ) {
         this.redisTemplate = redisTemplate;
         this.meterRegistry = meterRegistry;
@@ -76,6 +94,7 @@ public class GatewayRateLimitService {
         this.apiLimit = Math.max(1L, apiLimit);
         this.authLimit = Math.max(1L, authLimit);
         this.webhookIngestLimit = Math.max(1L, webhookIngestLimit);
+        this.formSubmitLimit = Math.max(1L, formSubmitLimit);
     }
 
     public boolean isEnabled() {
@@ -86,6 +105,7 @@ public class GatewayRateLimitService {
         return switch (tier) {
             case "auth" -> authLimit;
             case "webhook_ingest" -> webhookIngestLimit;
+            case "form_submit" -> formSubmitLimit;
             default -> apiLimit;
         };
     }
