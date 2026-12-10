@@ -10,7 +10,7 @@ export type JoinPolicy = "ALL_SUCCESS" | "ANY_SUCCESS";
 
 export type TaskPriority = "LOW" | "NORMAL" | "HIGH" | "CRITICAL";
 
-export type WorkflowTriggerMode = "MANUAL" | "SCHEDULE" | "WEBHOOK";
+export type WorkflowTriggerMode = "MANUAL" | "SCHEDULE" | "WEBHOOK" | "FORM";
 
 export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 

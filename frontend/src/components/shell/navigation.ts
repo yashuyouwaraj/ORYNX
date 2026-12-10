@@ -51,6 +51,13 @@ export const PRIMARY_NAV_ITEMS: NavItem[] = [
     description: "Inbound HMAC webhook triggers and delivery audit history",
   },
   {
+    id: "forms",
+    label: "Forms",
+    href: "/forms",
+    shortcut: "G U",
+    description: "Public form triggers, field schemas, and submission audit history",
+  },
+  {
     id: "workers",
     label: "Workers",
     href: "/workers",
@@ -150,6 +157,7 @@ export const NAV_SECTIONS: NavSection[] = [
       "designer",
       "templates",
       "webhooks",
+      "forms",
       "integrations",
       "capabilities",
       "agents",
@@ -211,6 +219,12 @@ export function resolveRouteContext(pathname: string): {
   if (pathname === "/webhooks" || pathname.startsWith("/webhooks/")) {
     return {
       title: "Webhook Triggers",
+      section: "Connectivity",
+    };
+  }
+  if (pathname === "/forms" || pathname.startsWith("/forms/")) {
+    return {
+      title: "Form Triggers",
       section: "Connectivity",
     };
   }

@@ -24,6 +24,7 @@ import {
 import {
   CalendarClock,
   CheckCircle2,
+  ClipboardList,
   Download,
   ExternalLink,
   History,
@@ -797,6 +798,7 @@ function WorkflowDesignerInner() {
               { id: "MANUAL", label: "Manual", icon: Play },
               { id: "SCHEDULE", label: "Cron Schedule", icon: CalendarClock },
               { id: "WEBHOOK", label: "Inbound Webhook", icon: Webhook },
+              { id: "FORM", label: "Form Submission", icon: ClipboardList },
             ] as const
           ).map((opt) => {
             const Icon = opt.icon;
@@ -836,6 +838,15 @@ function WorkflowDesignerInner() {
               <ExternalLink className="h-3 w-3" aria-hidden="true" />
             </Link>
           )}
+          {triggerMode === "FORM" && (
+            <Link
+              href="/forms"
+              className="ml-1 inline-flex items-center gap-1 text-[#F7B267] hover:underline"
+            >
+              Configure in Forms
+              <ExternalLink className="h-3 w-3" aria-hidden="true" />
+            </Link>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -866,7 +877,7 @@ function WorkflowDesignerInner() {
             <span className="text-zinc-500">
               {workflowId !== null
                 ? "No executions yet — click Run to start"
-                : "Save workflow to enable Run, Schedules, or Webhooks"}
+                : "Save workflow to enable Run, Schedules, Webhooks, or Forms"}
             </span>
           )}
         </div>
