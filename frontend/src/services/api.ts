@@ -37,6 +37,13 @@ import type {
   WebhookTrigger,
 } from "@/types/webhook";
 import type {
+  CreateFormTriggerPayload,
+  FormSubmission,
+  FormSubmitResponse,
+  FormTrigger,
+  PublicFormMetadata,
+} from "@/types/form";
+import type {
   Agent,
   AgentListQuery,
   AgentMessage,
@@ -1197,6 +1204,177 @@ export const getWebhookDeliveriesPage = async (
     | WebhookDelivery[]
     | PageEnvelope<WebhookDelivery>;
   return unwrapPageEnvelope(data, page, size);
+};
+
+// ── Slice 1B-2: Form Triggers & Public Hosted Form ───────────────────────────
+
+export const getFormTriggersPage = async (
+  token?: string,
+  page = 0,
+  size = DEFAULT_PAGE_SIZE,
+): Promise<PageEnvelope<FormTrigger>> => {
+  const response = await fetchWithCorrelation(
+    `${API_BASE_URL}/api/v1/forms/triggers?page=${page}&size=${size}`,
+    token,
+    "Failed to fetch form triggers",
+  );
+  const data = (await response.json()) as
+    | FormTrigger[]
+    | PageEnvelope<FormTrigger>;
+  return unwrapPageEnvelope(data, page, size);
+};
+
+export const createFormTrigger = async (
+  payload: CreateFormTriggerPayload,
+  token?: string,
+): Promise<FormTrigger> => {
+  return mutateWithCorrelation<FormTrigger>(
+    `${API_BASE_URL}/api/v1/forms/triggers`,
+    "POST",
+    token,
+    payload,
+    "Failed to register form trigger",
+  );
+};
+
+export const enableFormTrigger = async (
+  triggerId: number,
+  token?: string,
+): Promise<FormTrigger> => {
+  return mutateWithCorrelation<FormTrigger>(
+    `${API_BASE_URL}/api/v1/forms/triggers/${triggerId}/enable`,
+    "POST",
+    token,
+    undefined,
+    "Failed to enable form trigger",
+  );
+};
+
+export const disableFormTrigger = async (
+  triggerId: number,
+  token?: string,
+): Promise<FormTrigger> => {
+  return mutateWithCorrelation<FormTrigger>(
+    `${API_BASE_URL}/api/v1/forms/triggers/${triggerId}/disable`,
+    "POST",
+    token,
+    undefined,
+    "Failed to disable form trigger",
+  );
+};
+
+export const deleteFormTrigger = async (
+  triggerId: number,
+  token?: string,
+): Promise<void> => {
+  return mutateWithCorrelation<void>(
+    `${API_BASE_URL}/api/v1/forms/triggers/${triggerId}`,
+    "DELETE",
+    token,
+    undefined,
+    "Failed to delete form trigger",
+  );
+};
+
+export const getFormSubmissionsPage = async (
+  triggerId: number,
+  token?: string,
+  page = 0,
+  size = DEFAULT_PAGE_SIZE,
+): Promise<PageEnvelope<FormSubmission>> => {
+  const response = await fetchWithCorrelation(
+    `${API_BASE_URL}/api/v1/forms/triggers/${triggerId}/submissions?page=${page}&size=${size}`,
+    token,
+    "Failed to fetch form submissions",
+  );
+  const data = (await response.json()) as
+    | FormSubmission[]
+    | PageEnvelope<FormSubmission>;
+  return unwrapPageEnvelope(data, page, size);
+};
+
+export class PublicFormApiError extends Error {
+  status: number;
+  retryAfterSeconds?: number;
+
+  constructor(message: string, status: number, retryAfterSeconds?: number) {
+    super(message);
+    this.name = "PublicFormApiError";
+    this.status = status;
+    this.retryAfterSeconds = retryAfterSeconds;
+  }
+}
+
+async function parsePublicFormError(
+  response: Response,
+  fallbackMessage: string,
+): Promise<PublicFormApiError> {
+  const retryAfterRaw = response.headers.get("Retry-After");
+  const retryAfterParsed = retryAfterRaw ? Number(retryAfterRaw) : NaN;
+  const retryAfterSeconds = Number.isFinite(retryAfterParsed)
+    ? retryAfterParsed
+    : undefined;
+  let message = fallbackMessage;
+  try {
+    const body = (await response.json()) as {
+      error?: string;
+      message?: string;
+    };
+    if (body?.error) {
+      message = body.error;
+    } else if (body?.message) {
+      message = body.message;
+    }
+  } catch {
+    // Keep fallback message when body is non-JSON
+  }
+  return new PublicFormApiError(message, response.status, retryAfterSeconds);
+}
+
+/**
+ * Unauthenticated public form metadata lookup.
+ * Never attaches Authorization headers and never clears any stored user session.
+ */
+export const getPublicFormMetadata = async (
+  formKey: string,
+): Promise<PublicFormMetadata> => {
+  const response = await fetch(
+    `${API_BASE_URL}/api/v1/forms/public/${encodeURIComponent(formKey)}`,
+    {
+      method: "GET",
+      cache: "no-store",
+    },
+  );
+  if (!response.ok) {
+    throw await parsePublicFormError(response, "Form is unavailable");
+  }
+  return (await response.json()) as PublicFormMetadata;
+};
+
+/**
+ * Unauthenticated public form submission with mandatory Idempotency-Key.
+ * Never attaches Authorization headers and never clears any stored user session.
+ */
+export const submitPublicForm = async (
+  formKey: string,
+  payload: Record<string, unknown>,
+  idempotencyKey: string,
+): Promise<FormSubmitResponse> => {
+  const response = await fetch(
+    `${API_BASE_URL}/api/v1/forms/submit/${encodeURIComponent(formKey)}`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Idempotency-Key": idempotencyKey,
+      },
+      body: JSON.stringify(payload),
+    },
+  );
+  if (!response.ok) {
+    throw await parsePublicFormError(response, "Failed to submit form");
+  }
+  return (await response.json()) as FormSubmitResponse;
 };
 
 // ---------------------------------------------------------------------------

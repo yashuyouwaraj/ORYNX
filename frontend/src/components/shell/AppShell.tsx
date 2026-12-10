@@ -13,6 +13,7 @@ import {
   Building2,
   CalendarClock,
   ChevronRight,
+  ClipboardList,
   Cpu,
   Database,
   GitBranch,
@@ -40,6 +41,7 @@ import {
   NAV_SECTIONS,
   resolveRouteContext,
 } from "@/components/shell/navigation";
+import { isPublicFormPath } from "@/lib/forms/helpers";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import {
   AUTH_CHANGED_EVENT,
@@ -105,7 +107,12 @@ export default function AppShell({
   const authProfile = decodeJwtProfile(activeAuthToken);
 
   useEffect(() => {
-    if (pathname === "/" || pathname.startsWith("/login") || pathname.startsWith("/register")) {
+    if (
+      pathname === "/" ||
+      pathname.startsWith("/login") ||
+      pathname.startsWith("/register") ||
+      isPublicFormPath(pathname)
+    ) {
       return;
     }
     if (!hasToken) {
@@ -342,6 +349,9 @@ export default function AppShell({
     }
     if (id === "webhooks") {
       return <Webhook className={cls} aria-hidden="true" />;
+    }
+    if (id === "forms") {
+      return <ClipboardList className={cls} aria-hidden="true" />;
     }
     if (id === "analytics") {
       return <BarChart3 className={cls} aria-hidden="true" />;
