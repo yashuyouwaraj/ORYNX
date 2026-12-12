@@ -53,4 +53,87 @@ class CorrelationIdFilterTest {
         assertThat(reqId).doesNotContain("\r", "\n", "Injected");
         assertThat(corrId).isEqualTo(reqId);
     }
+
+    @Test
+    void validTraceparentReturnsLowercaseTraceId() {
+        String traceparent = "00-abcdef1234567890abcdef1234567890-1234567890abcdef-01";
+        String result = CorrelationIdFilter.extractTraceIdFromTraceparent(traceparent);
+        assertThat(result).isEqualTo("abcdef1234567890abcdef1234567890");
+    }
+
+    @Test
+    void allZeroTraceIdReturnsNull() {
+        String traceparent = "00-00000000000000000000000000000000-1234567890abcdef-01";
+        String result = CorrelationIdFilter.extractTraceIdFromTraceparent(traceparent);
+        assertThat(result).isNull();
+    }
+
+    @Test
+    void allZeroParentIdReturnsNull() {
+        String traceparent = "00-abcdef1234567890abcdef1234567890-0000000000000000-01";
+        String result = CorrelationIdFilter.extractTraceIdFromTraceparent(traceparent);
+        assertThat(result).isNull();
+    }
+
+    @Test
+    void versionFfReturnsNull() {
+        String traceparent = "ff-abcdef1234567890abcdef1234567890-1234567890abcdef-01";
+        String result = CorrelationIdFilter.extractTraceIdFromTraceparent(traceparent);
+        assertThat(result).isNull();
+
+        String traceparentUpper = "FF-abcdef1234567890abcdef1234567890-1234567890abcdef-01";
+        String resultUpper = CorrelationIdFilter.extractTraceIdFromTraceparent(traceparentUpper);
+        assertThat(resultUpper).isNull();
+    }
+
+    @Test
+    void uppercaseHexReturnsLowercaseTraceId() {
+        String traceparent = "00-ABCDEF1234567890ABCDEF1234567890-1234567890ABCDEF-01";
+        String result = CorrelationIdFilter.extractTraceIdFromTraceparent(traceparent);
+        assertThat(result).isEqualTo("abcdef1234567890abcdef1234567890");
+    }
+
+    @Test
+    void surroundingWhitespaceIsTrimmed() {
+        String traceparent = " 00-abcdef1234567890abcdef1234567890-1234567890abcdef-01 ";
+        String result = CorrelationIdFilter.extractTraceIdFromTraceparent(traceparent);
+        assertThat(result).isEqualTo("abcdef1234567890abcdef1234567890");
+    }
+
+    @Test
+    void invalidTraceparentDoesNotSetResponseTraceId() {
+        MockServerWebExchange exchange = MockServerWebExchange.from(
+                MockServerHttpRequest.get("/api/v1/workflows")
+                        .header("traceparent", "ff-abcdef1234567890abcdef1234567890-1234567890abcdef-01")
+                        .build()
+        );
+        AtomicReference<ServerWebExchange> captured = new AtomicReference<>();
+
+        filter.filter(exchange, ex -> {
+            captured.set(ex);
+            return Mono.empty();
+        }).block();
+
+        assertThat(captured.get().getResponse().getHeaders().getFirst("X-Trace-Id")).isNull();
+    }
+
+    @Test
+    void duplicateRequestIdHeadersUseFirstValueAndForwardOneValue() {
+        MockServerWebExchange exchange = MockServerWebExchange.from(
+                MockServerHttpRequest.get("/api/v1/workflows")
+                        .header(CorrelationIdFilter.HEADER, "first-request", "second-request")
+                        .build()
+        );
+        AtomicReference<ServerWebExchange> captured = new AtomicReference<>();
+
+        filter.filter(exchange, ex -> {
+            captured.set(ex);
+            return Mono.empty();
+        }).block();
+
+        assertThat(captured.get().getRequest().getHeaders().get(CorrelationIdFilter.HEADER))
+                .containsExactly("first-request");
+        assertThat(captured.get().getResponse().getHeaders().get(CorrelationIdFilter.HEADER))
+                .containsExactly("first-request");
+    }
 }

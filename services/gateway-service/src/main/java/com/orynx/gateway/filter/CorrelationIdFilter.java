@@ -18,6 +18,8 @@ public class CorrelationIdFilter implements GlobalFilter, Ordered {
     public static final String CORRELATION_HEADER = "X-Correlation-ID";
     private static final int MAX_ID_LENGTH = 128;
     private static final Pattern SAFE_ID_PATTERN = Pattern.compile("^[A-Za-z0-9._:/-]{1,128}$");
+    private static final Pattern TRACEPARENT_PATTERN = Pattern.compile(
+            "^(?![fF]{2}-)([0-9a-fA-F]{2})-((?!0{32})[0-9a-fA-F]{32})-((?!0{16})[0-9a-fA-F]{16})-([0-9a-fA-F]{2})$");
 
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, GatewayFilterChain chain) {
@@ -32,13 +34,7 @@ public class CorrelationIdFilter implements GlobalFilter, Ordered {
             currentSpan.setAttribute("orynx.correlation.id", correlationId);
             traceId = currentSpan.getSpanContext().getTraceId();
         } else {
-            String tp = reqHeaders.getFirst("traceparent");
-            if (tp != null && tp.trim().matches("^([0-9a-fA-F]{2})-([0-9a-fA-F]{32})-([0-9a-fA-F]{16})-([0-9a-fA-F]{2})$")) {
-                String candidate = tp.trim().split("-")[1].toLowerCase(java.util.Locale.ROOT);
-                if (!"00000000000000000000000000000000".equals(candidate)) {
-                    traceId = candidate;
-                }
-            }
+            traceId = extractTraceIdFromTraceparent(reqHeaders.getFirst("traceparent"));
         }
 
         ServerWebExchange mutated = exchange.mutate()
@@ -56,6 +52,14 @@ public class CorrelationIdFilter implements GlobalFilter, Ordered {
         }
 
         return chain.filter(mutated);
+    }
+
+    static String extractTraceIdFromTraceparent(String traceparent) {
+        if (traceparent == null) {
+            return null;
+        }
+        java.util.regex.Matcher matcher = TRACEPARENT_PATTERN.matcher(traceparent.trim());
+        return matcher.matches() ? matcher.group(2).toLowerCase(java.util.Locale.ROOT) : null;
     }
 
     public static String sanitizeOrNull(String raw) {
