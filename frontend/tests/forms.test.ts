@@ -52,9 +52,17 @@ import {
 
 test("form helpers validate formKey, field schemas, and public URL paths", () => {
   assert.equal(buildPublicFormPath("contact-intake"), "/forms/public/contact-intake");
+  assert.equal(buildPublicFormPath("  contact-intake  "), "/forms/public/contact-intake");
+  assert.equal(buildPublicFormPath("  lead intake  "), "/forms/public/lead%20intake");
   assert.equal(isPublicFormPath("/forms/public/contact-intake"), true);
   assert.equal(isPublicFormPath("/forms"), false);
   assert.equal(isPublicFormPath("/forms/triggers"), false);
+  assert.equal(isPublicFormPath("/forms/public"), false);
+  assert.equal(isPublicFormPath("/forms/public/"), false);
+  assert.equal(isPublicFormPath("/forms/public/   "), false);
+  assert.equal(isPublicFormPath("/forms/public/contact-intake/"), false);
+  assert.equal(isPublicFormPath("/forms/public/contact-intake/extra"), false);
+  assert.equal(isPublicFormPath("/forms/public//contact-intake"), false);
 
   const key1 = generateFormIdempotencyKey();
   const key2 = generateFormIdempotencyKey();

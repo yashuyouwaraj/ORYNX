@@ -15,4 +15,6 @@ public interface WebhookTriggerRepository extends JpaRepository<WebhookTrigger, 
     boolean existsByTriggerKey(String triggerKey);
 
     Page<WebhookTrigger> findByUserId(Long userId, Pageable pageable);
+
+    Page<WebhookTrigger> findByWorkflowIdAndUserId(Long workflowId, Long userId, Pageable pageable);
 }

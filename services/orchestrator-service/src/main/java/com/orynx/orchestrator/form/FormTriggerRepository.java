@@ -13,5 +13,7 @@ public interface FormTriggerRepository extends JpaRepository<FormTrigger, Long> 
 
     Page<FormTrigger> findByUserId(Long userId, Pageable pageable);
 
+    Page<FormTrigger> findByWorkflowIdAndUserId(Long workflowId, Long userId, Pageable pageable);
+
     Optional<FormTrigger> findByIdAndUserId(Long id, Long userId);
 }

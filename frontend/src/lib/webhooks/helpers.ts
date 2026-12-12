@@ -1,7 +1,15 @@
 import type { CreateWebhookTriggerPayload } from "../../types/webhook";
 
-const TRIGGER_KEY_REGEX = /^[a-z0-9][a-z0-9._-]{2,63}$/;
-const EVENT_TYPE_REGEX = /^[A-Za-z0-9._-]{2,64}$/;
+// Mirrors the orchestrator's authoritative validation:
+// WebhookSecurityValidator.TRIGGER_KEY_PATTERN / EVENT_TYPE_PATTERN and
+// MIN_SECRET_LENGTH / MAX_SECRET_LENGTH.
+const TRIGGER_KEY_REGEX = /^[a-z0-9][a-z0-9_-]{2,63}$/;
+const EVENT_TYPE_REGEX = /^[a-z0-9][a-z0-9._-]{1,63}$/;
+const MIN_SECRET_LENGTH = 16;
+const MAX_SECRET_LENGTH = 256;
+// Mirrors WebhookSecurityValidator.validateProvidedSecret, which rejects any
+// character <= 0x20 and 0x7F.
+const SECRET_CONTROL_CHARACTERS = /[\u0000-\u0020\u007F]/;
 
 export interface CreateWebhookTriggerFormInput {
   workflowId: string;
@@ -12,47 +20,72 @@ export interface CreateWebhookTriggerFormInput {
   replayWindowSeconds?: string;
 }
 
+export type CreateWebhookTriggerField =
+  | "triggerKey"
+  | "name"
+  | "eventType"
+  | "signingSecret"
+  | "replayWindowSeconds";
+export type CreateWebhookTriggerFieldErrors = Partial<Record<CreateWebhookTriggerField, string>>;
+
 export type CreateWebhookTriggerValidationResult =
   | { ok: true; payload: CreateWebhookTriggerPayload }
   | { ok: false; error: string };
 
-export function validateCreateWebhookTriggerForm(
+export type CreateWebhookTriggerFieldsValidationResult =
+  | { ok: true; payload: CreateWebhookTriggerPayload }
+  | { ok: false; error: string; fieldErrors: CreateWebhookTriggerFieldErrors };
+
+export function validateCreateWebhookTriggerFields(
   input: CreateWebhookTriggerFormInput,
-): CreateWebhookTriggerValidationResult {
+): CreateWebhookTriggerFieldsValidationResult {
+  const fieldErrors: CreateWebhookTriggerFieldErrors = {};
+  let error: string | null = null;
+  const addFieldError = (field: CreateWebhookTriggerField, message: string) => {
+    fieldErrors[field] = message;
+    if (error === null) error = message;
+  };
+
   const workflowId = Number(input.workflowId);
   if (!Number.isInteger(workflowId) || workflowId <= 0) {
-    return { ok: false, error: "Select a valid target workflow." };
+    error = "Select a valid target workflow.";
   }
 
   const triggerKey = input.triggerKey.trim().toLowerCase();
   if (!TRIGGER_KEY_REGEX.test(triggerKey)) {
-    return {
-      ok: false,
-      error:
-        "Trigger key must be 3-64 lowercase characters (^[a-z0-9][a-z0-9._-]{2,63}$).",
-    };
+    addFieldError(
+      "triggerKey",
+      "Trigger key must be 3-64 lowercase characters (a-z, 0-9, '-', '_'), starting with alphanumeric.",
+    );
   }
 
   const name = input.name.trim();
   if (!name || name.length > 120) {
-    return { ok: false, error: "Name is required (max 120 characters)." };
+    addFieldError("name", "Name is required (max 120 characters).");
   }
 
-  const eventType = input.eventType.trim();
+  const eventType = input.eventType.trim().toLowerCase();
   if (!EVENT_TYPE_REGEX.test(eventType)) {
-    return {
-      ok: false,
-      error: "Event type must be 2-64 characters matching ^[A-Za-z0-9._-]{2,64}$.",
-    };
+    addFieldError(
+      "eventType",
+      "Event type must be 2-64 characters matching ^[a-z0-9][a-z0-9._-]{1,63}$.",
+    );
   }
 
   const rawSecret = input.signingSecret?.trim() ?? "";
-  if (rawSecret.length > 0 && rawSecret.length < 16) {
-    return {
-      ok: false,
-      error:
-        "Custom signing secret must be at least 16 characters (or leave blank to auto-generate).",
-    };
+  if (
+    rawSecret.length > 0 &&
+    (rawSecret.length < MIN_SECRET_LENGTH || rawSecret.length > MAX_SECRET_LENGTH)
+  ) {
+    addFieldError(
+      "signingSecret",
+      `Custom signing secret must be between ${MIN_SECRET_LENGTH} and ${MAX_SECRET_LENGTH} characters (or leave blank to auto-generate).`,
+    );
+  } else if (rawSecret.length > 0 && SECRET_CONTROL_CHARACTERS.test(rawSecret)) {
+    addFieldError(
+      "signingSecret",
+      "Custom signing secret must not contain whitespace or control characters.",
+    );
   }
 
   let replayWindowSeconds: number | undefined;
@@ -60,13 +93,16 @@ export function validateCreateWebhookTriggerForm(
   if (rawWindow !== "") {
     const num = Number(rawWindow);
     if (!Number.isInteger(num) || num < 30 || num > 3600) {
-      return {
-        ok: false,
-        error: "Replay window must be an integer between 30 and 3600 seconds.",
-      };
+      addFieldError(
+        "replayWindowSeconds",
+        "Replay window must be an integer between 30 and 3600 seconds.",
+      );
+    } else {
+      replayWindowSeconds = num;
     }
-    replayWindowSeconds = num;
   }
+
+  if (error !== null) return { ok: false, error, fieldErrors };
 
   return {
     ok: true,
@@ -79,6 +115,13 @@ export function validateCreateWebhookTriggerForm(
       ...(replayWindowSeconds !== undefined ? { replayWindowSeconds } : {}),
     },
   };
+}
+
+export function validateCreateWebhookTriggerForm(
+  input: CreateWebhookTriggerFormInput,
+): CreateWebhookTriggerValidationResult {
+  const result = validateCreateWebhookTriggerFields(input);
+  return result.ok ? result : { ok: false, error: result.error };
 }
 
 export function buildWebhookIngressPath(triggerKey: string): string {

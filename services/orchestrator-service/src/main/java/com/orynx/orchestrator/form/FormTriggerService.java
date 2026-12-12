@@ -113,6 +113,14 @@ public class FormTriggerService {
     }
 
     @Transactional(readOnly = true)
+    public Page<FormTriggerResponse> listTriggersForWorkflow(Long workflowId, Pageable pageable) {
+        Long userId = requireCurrentUserId();
+        Pageable bounded = boundPageable(pageable);
+        return triggerRepository.findByWorkflowIdAndUserId(workflowId, userId, bounded)
+                .map(t -> FormTriggerResponse.fromEntity(t, FormSchemaValidator.deserializeFields(t.getFieldsJson())));
+    }
+
+    @Transactional(readOnly = true)
     public FormTriggerResponse getTrigger(Long triggerId) {
         Long userId = requireCurrentUserId();
         FormTrigger entity = triggerRepository.findByIdAndUserId(triggerId, userId)
