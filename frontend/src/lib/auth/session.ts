@@ -85,7 +85,7 @@ export function sanitizeRedirectPath(
     trimmed.startsWith("//") ||
     trimmed.startsWith("/\\") ||
     trimmed.includes("://") ||
-    /[\r\n\t]/.test(trimmed)
+    /[\u0000-\u001F\u007F]/.test(trimmed)
   ) {
     return fallback;
   }
