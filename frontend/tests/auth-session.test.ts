@@ -106,7 +106,13 @@ test("sanitizeRedirectPath prevents open redirects and isTokenExpired checks exp
   assert.equal(sanitizeRedirectPath("/designer?workflowId=4"), "/designer?workflowId=4");
   assert.equal(sanitizeRedirectPath("https://evil.example"), "/");
   assert.equal(sanitizeRedirectPath("//evil.example"), "/");
+  assert.equal(sanitizeRedirectPath("/workflows\u0000evil"), "/");
+  assert.equal(sanitizeRedirectPath("/workflows\u007Fevil"), "/");
+  assert.equal(sanitizeRedirectPath("/workflows\revil"), "/");
+  assert.equal(sanitizeRedirectPath("/workflows\tevil"), "/");
   assert.equal(sanitizeRedirectPath(null), "/");
+  assert.equal(sanitizeRedirectPath("/workflows\u0000evil", ""), "");
+  assert.equal(sanitizeRedirectPath("//evil.example", "/workspace"), "/workspace");
 
   const expiredPayload = Buffer.from(JSON.stringify({ exp: 1000 })).toString("base64url");
   const validPayload = Buffer.from(JSON.stringify({ exp: 9999999999 })).toString("base64url");
