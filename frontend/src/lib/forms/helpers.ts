@@ -19,8 +19,10 @@ const SUPPORTED_FIELD_TYPES: ReadonlySet<string> = new Set([
 
 export const MAX_FORM_TEXT_LENGTH = 4_000;
 
+const PUBLIC_FORM_PATH_PREFIX = "/forms/public/";
+
 export function buildPublicFormPath(formKey: string): string {
-  return `/forms/public/${encodeURIComponent(formKey)}`;
+  return `${PUBLIC_FORM_PATH_PREFIX}${encodeURIComponent(formKey.trim())}`;
 }
 
 export function buildPublicFormUrl(formKey: string, origin?: string): string {
@@ -35,7 +37,11 @@ export function buildPublicFormUrl(formKey: string, origin?: string): string {
 }
 
 export function isPublicFormPath(pathname: string): boolean {
-  return pathname.startsWith("/forms/public/");
+  if (!pathname.startsWith(PUBLIC_FORM_PATH_PREFIX)) {
+    return false;
+  }
+  const formKey = pathname.slice(PUBLIC_FORM_PATH_PREFIX.length);
+  return formKey.trim().length > 0 && !formKey.includes("/");
 }
 
 export function generateFormIdempotencyKey(): string {
@@ -68,74 +74,97 @@ export interface CreateFormTriggerInput {
   fields: CreateFormTriggerFieldDraft[];
 }
 
+export type CreateFormTriggerFieldErrorKey =
+  | "formKey"
+  | "name"
+  | "description"
+  | "fields"
+  | `fields.${number}.name`
+  | `fields.${number}.label`
+  | `fields.${number}.type`
+  | `fields.${number}.options`;
+export type CreateFormTriggerFieldErrors = Partial<Record<CreateFormTriggerFieldErrorKey, string>>;
+
 export type CreateFormTriggerValidationResult =
   | { ok: true; payload: CreateFormTriggerPayload }
   | { ok: false; error: string };
 
-export function validateCreateFormTriggerForm(
+export type CreateFormTriggerFieldsValidationResult =
+  | { ok: true; payload: CreateFormTriggerPayload }
+  | { ok: false; error: string; fieldErrors: CreateFormTriggerFieldErrors };
+
+export function validateCreateFormTriggerFields(
   input: CreateFormTriggerInput,
-): CreateFormTriggerValidationResult {
+): CreateFormTriggerFieldsValidationResult {
+  const fieldErrors: CreateFormTriggerFieldErrors = {};
+  let error: string | null = null;
+  const addFieldError = (field: CreateFormTriggerFieldErrorKey, message: string) => {
+    fieldErrors[field] = message;
+    if (error === null) error = message;
+  };
+
   const workflowId = Number(input.workflowId);
   if (!Number.isInteger(workflowId) || workflowId <= 0) {
-    return { ok: false, error: "Select a valid target workflow." };
+    return { ok: false, error: "Select a valid target workflow.", fieldErrors };
   }
 
   const formKey = input.formKey.trim().toLowerCase();
   if (!FORM_KEY_REGEX.test(formKey)) {
-    return {
-      ok: false,
-      error:
-        "Form key must be 3-64 lowercase characters (a-z, 0-9, '-', '_'), starting with alphanumeric.",
-    };
+    addFieldError(
+      "formKey",
+      "Form key must be 3-64 lowercase characters (a-z, 0-9, '-', '_'), starting with alphanumeric.",
+    );
   }
 
   const name = input.name.trim();
   if (!name || name.length > 120) {
-    return { ok: false, error: "Name is required (max 120 characters)." };
+    addFieldError("name", "Name is required (max 120 characters).");
   }
 
   const description = input.description?.trim() ?? "";
   if (description.length > 500) {
-    return { ok: false, error: "Description must not exceed 500 characters." };
+    addFieldError("description", "Description must not exceed 500 characters.");
   }
 
   if (!Array.isArray(input.fields) || input.fields.length === 0) {
-    return { ok: false, error: "Add at least one form field." };
+    addFieldError("fields", "Add at least one form field.");
+    return { ok: false, error: error ?? "Add at least one form field.", fieldErrors };
   }
   if (input.fields.length > 50) {
-    return { ok: false, error: "Form cannot exceed 50 fields." };
+    addFieldError("fields", "Form cannot exceed 50 fields.");
+    return { ok: false, error: error ?? "Form cannot exceed 50 fields.", fieldErrors };
   }
 
   const seenNames = new Set<string>();
   const normalizedFields: FormFieldDefinition[] = [];
 
-  for (const field of input.fields) {
+  for (const [index, field] of input.fields.entries()) {
     const fieldName = field.name.trim();
     if (!FIELD_NAME_REGEX.test(fieldName)) {
-      return {
-        ok: false,
-        error: `Invalid field name "${fieldName}". Start with a letter and use letters, digits, ., _, or -.`,
-      };
+      addFieldError(
+        `fields.${index}.name`,
+        `Invalid field name "${fieldName}". Start with a letter and use letters, digits, ., _, or -.`,
+      );
+    } else if (seenNames.has(fieldName)) {
+      addFieldError(`fields.${index}.name`, `Duplicate field name "${fieldName}".`);
+    } else {
+      seenNames.add(fieldName);
     }
-    if (seenNames.has(fieldName)) {
-      return { ok: false, error: `Duplicate field name "${fieldName}".` };
-    }
-    seenNames.add(fieldName);
 
     const label = field.label.trim();
     if (!label || label.length > 120) {
-      return {
-        ok: false,
-        error: `Field "${fieldName}" label must be 1-120 characters.`,
-      };
+      addFieldError(
+        `fields.${index}.label`,
+        `Field "${fieldName}" label must be 1-120 characters.`,
+      );
     }
 
     const type = field.type.trim().toLowerCase();
     if (!SUPPORTED_FIELD_TYPES.has(type)) {
-      return {
-        ok: false,
-        error: `Unsupported field type "${field.type}" for "${fieldName}".`,
-      };
+      addFieldError(
+        `fields.${index}.type`,
+        `Unsupported field type "${field.type}" for "${fieldName}".`,
+      );
     }
 
     let options: string[] | undefined;
@@ -145,17 +174,17 @@ export function validateCreateFormTriggerForm(
         .map((opt) => opt.trim())
         .filter((opt) => opt.length > 0);
       if (parsedOptions.length === 0 || parsedOptions.length > 50) {
-        return {
-          ok: false,
-          error: `Select field "${fieldName}" must include 1-50 comma-separated options.`,
-        };
-      }
-      for (const opt of parsedOptions) {
-        if (opt.length > 120) {
-          return {
-            ok: false,
-            error: `Option "${opt}" in "${fieldName}" exceeds 120 characters.`,
-          };
+        addFieldError(
+          `fields.${index}.options`,
+          `Select field "${fieldName}" must include 1-50 comma-separated options.`,
+        );
+      } else {
+        const oversizedOption = parsedOptions.find((opt) => opt.length > 120);
+        if (oversizedOption) {
+          addFieldError(
+            `fields.${index}.options`,
+            `Option "${oversizedOption}" in "${fieldName}" exceeds 120 characters.`,
+          );
         }
       }
       options = parsedOptions;
@@ -170,6 +199,8 @@ export function validateCreateFormTriggerForm(
     });
   }
 
+  if (error !== null) return { ok: false, error, fieldErrors };
+
   return {
     ok: true,
     payload: {
@@ -180,6 +211,13 @@ export function validateCreateFormTriggerForm(
       fields: normalizedFields,
     },
   };
+}
+
+export function validateCreateFormTriggerForm(
+  input: CreateFormTriggerInput,
+): CreateFormTriggerValidationResult {
+  const result = validateCreateFormTriggerFields(input);
+  return result.ok ? result : { ok: false, error: result.error };
 }
 
 export type PublicFormValidationResult =

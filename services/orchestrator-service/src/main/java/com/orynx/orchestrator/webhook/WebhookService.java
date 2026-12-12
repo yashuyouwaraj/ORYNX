@@ -116,6 +116,14 @@ public class WebhookService {
     }
 
     @Transactional(readOnly = true)
+    public Page<WebhookTriggerResponse> listTriggersForWorkflow(Long workflowId, Pageable pageable) {
+        Long userId = requireCurrentUserId();
+        Pageable bounded = boundPageable(pageable);
+        return triggerRepository.findByWorkflowIdAndUserId(workflowId, userId, bounded)
+                .map(t -> WebhookTriggerResponse.fromEntity(t, null));
+    }
+
+    @Transactional(readOnly = true)
     public WebhookTriggerResponse getTrigger(Long triggerId) {
         Long userId = requireCurrentUserId();
         WebhookTrigger entity = triggerRepository.findByIdAndUserId(triggerId, userId)

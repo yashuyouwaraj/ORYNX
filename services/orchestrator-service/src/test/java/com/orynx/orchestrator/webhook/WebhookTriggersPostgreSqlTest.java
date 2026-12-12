@@ -7,6 +7,7 @@ import com.orynx.orchestrator.workflow.WorkflowRepository;
 import com.orynx.orchestrator.workflow.WorkflowService;
 import com.orynx.orchestrator.workflow.dto.CreateWorkflowRequest;
 import com.orynx.orchestrator.workflow.dto.CreateWorkflowTaskRequest;
+import com.orynx.orchestrator.workflow.dto.UpdateWorkflowRequest;
 import com.orynx.orchestrator.execution.WorkflowExecutionRepository;
 import com.orynx.orchestrator.kafka.KafkaProducer;
 import com.orynx.orchestrator.workflow.WorkflowStatus;
@@ -20,6 +21,7 @@ import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
@@ -124,6 +126,9 @@ class WebhookTriggersPostgreSqlTest {
 
     @Autowired
     private WebhookDeliveryRepository webhookDeliveryRepository;
+
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
 
     @MockBean
     private KafkaProducer kafkaProducer;
@@ -313,6 +318,209 @@ class WebhookTriggersPostgreSqlTest {
                         .header("X-Webhook-Delivery", "deliv-0003")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(validPayload))
+                .andExpect(status().isConflict());
+    }
+
+    @Test
+    void workflowTriggerFacadeAggregatesOwnedConfigurationWithLegacyMetadataAndSafePaging() throws Exception {
+        String ownerJwt = mintJwt(303L);
+        String otherUserJwt = mintJwt(404L);
+
+        CreateWorkflowTaskRequest task = new CreateWorkflowTaskRequest();
+        task.setTaskKey("echo");
+        task.setName("Echo");
+        task.setTaskType("ECHO");
+        task.setConfig(Map.of("message", "facade"));
+
+        CreateWorkflowRequest wfReq = new CreateWorkflowRequest();
+        wfReq.setName("Slice 2 Facade WF");
+        wfReq.setGoal("Aggregate live triggers");
+        wfReq.setTasks(List.of(task));
+        Workflow wf = workflowService.createWorkflow(wfReq, 303L);
+        wf.setScheduled(true);
+        wf.setScheduledAt(java.time.LocalDateTime.of(2027, 1, 15, 10, 30));
+        wf = workflowRepository.saveAndFlush(wf);
+
+        long firstScheduleId = -1L;
+        long secondScheduleId = -1L;
+        for (String name : List.of("Facade schedule one", "Facade schedule two")) {
+            MvcResult scheduleRes = mockMvc.perform(post("/api/v1/schedules")
+                            .header("Authorization", ownerJwt)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(Map.of(
+                                    "workflowId", wf.getId(),
+                                    "name", name,
+                                    "cronExpression", "0 0 9 * * *",
+                                    "timezone", "UTC",
+                                    "enabled", false,
+                                    "versionPolicy", "PINNED_VERSION",
+                                    "pinnedVersionNumber", 1,
+                                    "missedFirePolicy", "SKIP",
+                                    "concurrencyPolicy", "FORBID_OVERLAPPING"
+                            ))))
+                    .andExpect(status().isCreated())
+                    .andReturn();
+            long id = objectMapper.readTree(scheduleRes.getResponse().getContentAsString()).get("id").asLong();
+            if (firstScheduleId < 0) firstScheduleId = id;
+            else secondScheduleId = id;
+        }
+
+        MvcResult webhookRes = mockMvc.perform(post("/api/v1/webhooks/triggers")
+                        .header("Authorization", ownerJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "workflowId", wf.getId(),
+                                "triggerKey", "slice2-facade-hook",
+                                "name", "Facade Hook",
+                                "eventType", "facade.event",
+                                "replayWindowSeconds", 300
+                        ))))
+                .andExpect(status().isCreated())
+                .andReturn();
+        long webhookId = objectMapper.readTree(webhookRes.getResponse().getContentAsString()).get("id").asLong();
+
+        MvcResult formRes = mockMvc.perform(post("/api/v1/forms/triggers")
+                        .header("Authorization", ownerJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "workflowId", wf.getId(),
+                                "formKey", "slice2-facade-form",
+                                "name", "Facade Form",
+                                "fields", List.of(Map.of(
+                                        "name", "email",
+                                        "label", "Email",
+                                        "type", "email",
+                                        "required", true
+                                ))
+                        ))))
+                .andExpect(status().isCreated())
+                .andReturn();
+        long formId = objectMapper.readTree(formRes.getResponse().getContentAsString()).get("id").asLong();
+
+        mockMvc.perform(get("/api/v1/workflows/{id}/triggers", wf.getId())
+                        .header("Authorization", ownerJwt)
+                        .param("size", "1")
+                        .param("sort", "nextFireAt,asc"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.workflowId").value(wf.getId()))
+                .andExpect(jsonPath("$.currentVersion").value(1))
+                .andExpect(jsonPath("$.legacySchedule.scheduled").value(true))
+                .andExpect(jsonPath("$.legacySchedule.scheduledAt").value("2027-01-15T10:30"))
+                .andExpect(jsonPath("$.schedules.totalElements").value(2))
+                .andExpect(jsonPath("$.schedules.content.length()").value(1))
+                .andExpect(jsonPath("$.schedules.content[0].id").value(secondScheduleId))
+                .andExpect(jsonPath("$.schedules.content[0].pinnedVersionNumber").value(1))
+                .andExpect(jsonPath("$.webhooks.content[0].id").value(webhookId))
+                .andExpect(jsonPath("$.webhooks.content[0].signingSecret").doesNotExist())
+                .andExpect(jsonPath("$.forms.content[0].id").value(formId));
+
+        mockMvc.perform(get("/api/v1/workflows/{id}/triggers", wf.getId()))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/v1/workflows/{id}/triggers", wf.getId())
+                        .header("Authorization", otherUserJwt))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(get("/api/v1/workflows/{id}/triggers", wf.getId() + 100000)
+                        .header("Authorization", ownerJwt))
+                .andExpect(status().isNotFound());
+
+        // The facade is read-only; authoritative resources remain reloadable and independently managed.
+        mockMvc.perform(get("/api/v1/schedules/{id}", firstScheduleId).header("Authorization", ownerJwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.enabled").value(false));
+        mockMvc.perform(get("/api/v1/webhooks/triggers/{id}", webhookId).header("Authorization", ownerJwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.enabled").value(true));
+        mockMvc.perform(get("/api/v1/forms/triggers/{id}", formId).header("Authorization", ownerJwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.enabled").value(true));
+    }
+
+    @Test
+    void webhookUsesCurrentImmutableVersionAtDispatchAndKeepsIdempotentOutboxSemantics() throws Exception {
+        String ownerJwt = mintJwt(707L);
+        CreateWorkflowTaskRequest task = new CreateWorkflowTaskRequest();
+        task.setTaskKey("noop");
+        task.setName("Versioned task");
+        task.setTaskType("NOOP");
+
+        CreateWorkflowRequest createReq = new CreateWorkflowRequest();
+        createReq.setName("Versioned Webhook WF");
+        createReq.setGoal("Resolve current version when an event arrives");
+        createReq.setTasks(List.of(task));
+        Workflow wf = workflowService.createWorkflow(createReq, 707L);
+
+        MvcResult createdRes = mockMvc.perform(post("/api/v1/webhooks/triggers")
+                        .header("Authorization", ownerJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "workflowId", wf.getId(),
+                                "triggerKey", "slice2-versioned-hook",
+                                "name", "Versioned Hook",
+                                "eventType", "version.event"
+                        ))))
+                .andExpect(status().isCreated())
+                .andReturn();
+        JsonNode created = objectMapper.readTree(createdRes.getResponse().getContentAsString());
+        long triggerId = created.get("id").asLong();
+        String secret = created.get("signingSecret").asText();
+
+        UpdateWorkflowRequest updateReq = new UpdateWorkflowRequest();
+        updateReq.setName("Versioned Webhook WF v2");
+        updateReq.setGoal("Version 2 must be snapshotted");
+        updateReq.setExpectedVersion(1);
+        updateReq.setTasks(List.of(task));
+        workflowService.updateWorkflow(wf.getId(), updateReq, 707L);
+
+        long timestamp = Instant.now().getEpochSecond();
+        byte[] payload = "{\"event\":\"version-check\"}".getBytes(StandardCharsets.UTF_8);
+        String signature = "sha256=" + WebhookSecurityValidator.computeHmacSha256Hex(secret, timestamp, payload);
+        MvcResult dispatchRes = mockMvc.perform(post("/api/v1/webhooks/ingest/slice2-versioned-hook")
+                        .header("X-Webhook-Signature", signature)
+                        .header("X-Webhook-Timestamp", String.valueOf(timestamp))
+                        .header("X-Webhook-Delivery", "slice2-version-delivery-1")
+                        .header("X-Webhook-Event", "version.event")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.status").value("DISPATCHED"))
+                .andReturn();
+        long executionId = objectMapper.readTree(dispatchRes.getResponse().getContentAsString())
+                .get("executionId").asLong();
+
+        var execution = workflowExecutionRepository.findById(executionId).orElseThrow();
+        assertThat(execution.getVersionNumber()).isEqualTo(2);
+        assertThat(execution.getVersionId()).isEqualTo(
+                workflowRepository.findById(wf.getId()).orElseThrow().getCurrentVersionId()
+        );
+        Long outboxCount = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM orchestrator_outbox_events WHERE aggregate_id = ? AND event_type = 'WorkflowExecutionRequestEvent'",
+                Long.class,
+                String.valueOf(wf.getId())
+        );
+        assertThat(outboxCount).isEqualTo(1L);
+
+        mockMvc.perform(post("/api/v1/webhooks/ingest/slice2-versioned-hook")
+                        .header("X-Webhook-Signature", signature)
+                        .header("X-Webhook-Timestamp", String.valueOf(timestamp))
+                        .header("X-Webhook-Delivery", "slice2-version-delivery-1")
+                        .header("X-Webhook-Event", "version.event")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.duplicate").value(true))
+                .andExpect(jsonPath("$.executionId").value(executionId));
+        assertThat(workflowExecutionRepository.findByWorkflowIdOrderByStartedAtDesc(wf.getId())).hasSize(1);
+
+        mockMvc.perform(post("/api/v1/webhooks/triggers/{id}/disable", triggerId).header("Authorization", ownerJwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.enabled").value(false));
+        mockMvc.perform(post("/api/v1/webhooks/ingest/slice2-versioned-hook")
+                        .header("X-Webhook-Signature", signature)
+                        .header("X-Webhook-Timestamp", String.valueOf(timestamp))
+                        .header("X-Webhook-Delivery", "slice2-version-delivery-disabled")
+                        .header("X-Webhook-Event", "version.event")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
                 .andExpect(status().isConflict());
     }
 }

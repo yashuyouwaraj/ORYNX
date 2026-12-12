@@ -94,6 +94,18 @@ public class DurableScheduleService {
     }
 
     @Transactional(readOnly = true)
+    public Page<ScheduleResponse> listSchedulesForWorkflow(Long workflowId, Pageable pageable) {
+        Long ownerId = requireUserId(UserContext.getUserId());
+        Pageable normalized = PaginationUtils.normalize(
+                pageable,
+                Sort.by(Sort.Direction.DESC, "id"),
+                SetOfScheduleSortFields()
+        );
+        return scheduleRepository.findByWorkflowIdAndUserId(workflowId, ownerId, normalized)
+                .map(this::toResponse);
+    }
+
+    @Transactional(readOnly = true)
     public ScheduleResponse getSchedule(Long scheduleId) {
         return getSchedule(scheduleId, UserContext.getUserId());
     }

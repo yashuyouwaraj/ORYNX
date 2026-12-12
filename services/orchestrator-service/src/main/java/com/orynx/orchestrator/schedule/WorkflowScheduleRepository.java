@@ -20,6 +20,9 @@ public interface WorkflowScheduleRepository extends JpaRepository<WorkflowSchedu
     Page<WorkflowSchedule> findByUserIdOrderByIdDesc(Long userId, Pageable pageable);
 
     @EntityGraph(attributePaths = "workflow")
+    Page<WorkflowSchedule> findByWorkflowIdAndUserId(Long workflowId, Long userId, Pageable pageable);
+
+    @EntityGraph(attributePaths = "workflow")
     Page<WorkflowSchedule> findAllByOrderByIdDesc(Pageable pageable);
 
     @EntityGraph(attributePaths = "workflow")

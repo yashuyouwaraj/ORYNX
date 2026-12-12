@@ -72,6 +72,7 @@ import type {
   RegisterCapabilityPayload,
 } from "@/types/capability";
 import type { CreateWorkflowPayload } from "@/lib/designer/types";
+import type { WorkflowTriggersResponse } from "@/types/trigger";
 import { clearStoredAuthToken } from "@/lib/auth/session";
 import {
   createSafeApiErrorContext,
@@ -122,7 +123,7 @@ const unwrapPageEnvelope = <T>(
   };
 };
 
-const API_BASE_URL =
+export const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8080";
 
 const createHeaders = (
@@ -442,6 +443,18 @@ export const getWorkflowById = async (
     `${API_BASE_URL}/api/v1/workflows/${workflowId}`,
     token,
     "Failed to fetch workflow",
+  );
+  return response.json();
+};
+
+export const getWorkflowTriggers = async (
+  workflowId: number,
+  token?: string,
+): Promise<WorkflowTriggersResponse> => {
+  const response = await fetchWithCorrelation(
+    `${API_BASE_URL}/api/v1/workflows/${workflowId}/triggers?page=0&size=100`,
+    token,
+    "Failed to fetch workflow trigger configuration",
   );
   return response.json();
 };

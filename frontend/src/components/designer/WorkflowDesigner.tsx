@@ -56,6 +56,7 @@ import {
 
 import NodeInspector from "@/components/designer/NodeInspector";
 import NodePalette from "@/components/designer/NodePalette";
+import TriggerConfigurationPanel from "@/components/designer/TriggerConfigurationPanel";
 import TaskNode, { type TaskFlowNode } from "@/components/designer/TaskNode";
 import AppShell from "@/components/shell/AppShell";
 import { ErrorState } from "@/components/ui/StateViews";
@@ -87,9 +88,18 @@ import {
 import type { Agent } from "@/types/agent";
 import type { Capability } from "@/types/capability";
 import type { WorkflowVersionSummary } from "@/types/workflow";
+import type { WorkflowTriggerSummary } from "@/types/trigger";
 
 const nodeTypes: NodeTypes = {
   taskNode: TaskNode,
+};
+
+const DEFAULT_TRIGGER_SUMMARY: WorkflowTriggerSummary = {
+  mode: "MANUAL",
+  configuredCount: 0,
+  activeCount: 0,
+  partiallyLoaded: false,
+  label: "Manual start",
 };
 
 function WorkflowDesignerInner() {
@@ -150,6 +160,19 @@ function WorkflowDesignerInner() {
   const [loadingWorkflow, setLoadingWorkflow] = useState(false);
   const [saving, setSaving] = useState(false);
   const [triggerMode, setTriggerMode] = useState<WorkflowTriggerMode>("MANUAL");
+  const [triggerPanelOpen, setTriggerPanelOpen] = useState(false);
+  const [triggerDirty, setTriggerDirty] = useState(false);
+  const [triggerSummaryState, setTriggerSummaryState] = useState<{
+    workflowId: number | null;
+    summary: WorkflowTriggerSummary;
+  }>({ workflowId: null, summary: DEFAULT_TRIGGER_SUMMARY });
+  // The summary belongs to the workflow it was loaded for; a workflow switch
+  // falls back to "no triggers" until the new configuration arrives.
+  const triggerSummary =
+    triggerSummaryState.workflowId === workflowId ? triggerSummaryState.summary : DEFAULT_TRIGGER_SUMMARY;
+  const handleTriggerSummaryChange = useCallback((summary: WorkflowTriggerSummary) => {
+    setTriggerSummaryState({ workflowId, summary });
+  }, [workflowId]);
   const [runningWorkflow, setRunningWorkflow] = useState(false);
   const [scopedExecution, setScopedExecution] =
     useState<ScopedWorkflowExecution | null>(null);
@@ -807,7 +830,21 @@ function WorkflowDesignerInner() {
               <button
                 key={opt.id}
                 type="button"
-                onClick={() => setTriggerMode(opt.id)}
+                onClick={() => {
+                  setTriggerPanelOpen(true);
+                  if (triggerDirty && triggerMode !== opt.id) {
+                    // Switching trigger type with unsaved changes is blocked by the
+                    // panel's own confirmation flow; say so instead of silently
+                    // keeping the previous mode.
+                    setFeedbackError(
+                      "Unsaved trigger changes: save or discard them in the trigger panel before switching trigger type.",
+                    );
+                    return;
+                  }
+                  setTriggerMode(opt.id);
+                }}
+                aria-pressed={selected}
+                aria-label={`Configure ${opt.label} trigger`}
                 className={`inline-flex cursor-pointer items-center gap-1 rounded px-2 py-0.5 font-medium transition-colors ${
                   selected
                     ? "border border-[#F59E3F]/50 bg-[#F59E3F]/15 text-[#FBD09B]"
@@ -820,12 +857,21 @@ function WorkflowDesignerInner() {
             );
           })}
 
+          <button
+            type="button"
+            onClick={() => setTriggerPanelOpen(true)}
+            className="ml-1 inline-flex items-center gap-1 rounded border border-[#344D78] bg-[#12203A] px-2 py-1 text-[11px] font-medium text-[#F1F5FA] hover:border-[#F59E3F]"
+          >
+            <SlidersHorizontal className="h-3 w-3 text-[#F7B267]" aria-hidden="true" />
+            {triggerSummary.label}
+          </button>
+
           {triggerMode === "SCHEDULE" && (
             <Link
               href="/schedules"
               className="ml-1 inline-flex items-center gap-1 text-[#F7B267] hover:underline"
             >
-              Configure in Schedules
+              Manage Schedules
               <ExternalLink className="h-3 w-3" aria-hidden="true" />
             </Link>
           )}
@@ -834,7 +880,7 @@ function WorkflowDesignerInner() {
               href="/webhooks"
               className="ml-1 inline-flex items-center gap-1 text-[#F7B267] hover:underline"
             >
-              Configure in Webhooks
+              Manage Webhooks
               <ExternalLink className="h-3 w-3" aria-hidden="true" />
             </Link>
           )}
@@ -843,7 +889,7 @@ function WorkflowDesignerInner() {
               href="/forms"
               className="ml-1 inline-flex items-center gap-1 text-[#F7B267] hover:underline"
             >
-              Configure in Forms
+              Manage Forms
               <ExternalLink className="h-3 w-3" aria-hidden="true" />
             </Link>
           )}
@@ -1048,6 +1094,20 @@ function WorkflowDesignerInner() {
           <NodeInspector {...inspectorProps} />
         </aside>
       </div>
+
+      <TriggerConfigurationPanel
+        key={workflowId ?? "new"}
+        workflowId={workflowId}
+        loadedVersion={loadedVersion}
+        open={triggerPanelOpen}
+        mode={triggerMode}
+        runningWorkflow={runningWorkflow}
+        onModeChange={setTriggerMode}
+        onOpenChange={setTriggerPanelOpen}
+        onSummaryChange={handleTriggerSummaryChange}
+        onDirtyChange={setTriggerDirty}
+        onRunWorkflow={() => void handleRunWorkflow()}
+      />
 
       {/* Mobile / Narrow Drawers */}
       <Drawer
