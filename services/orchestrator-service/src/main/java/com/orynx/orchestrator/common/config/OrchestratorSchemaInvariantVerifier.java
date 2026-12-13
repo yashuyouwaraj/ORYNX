@@ -48,7 +48,8 @@ public class OrchestratorSchemaInvariantVerifier implements ApplicationRunner {
                 "orchestrator_outbox_events", "orchestrator_outbox_replay_audit",
                 "workflow_versions", "workflow_schedules", "schedule_executions",
                 "capabilities", "webhook_triggers", "webhook_deliveries", "human_waits",
-                "agents", "agent_messages", "organizational_memory_entries")) {
+                "agents", "agent_messages", "organizational_memory_entries",
+                "form_triggers", "form_submissions", "workflow_chain_dispatches")) {
             verifyIdentityOrDefault(table, "id", violations);
         }
 
@@ -76,6 +77,14 @@ public class OrchestratorSchemaInvariantVerifier implements ApplicationRunner {
                 List.of("idempotency_key"), violations);
         verifyUniqueConstraint("organizational_memory_entries", "uk_org_memory_user_scope_key",
                 List.of("user_id", "scope", "scope_key", "memory_key"), violations);
+        verifyUniqueConstraint("form_triggers", "uk_form_triggers_key",
+                List.of("form_key"), violations);
+        verifyUniqueConstraint("form_submissions", "uk_form_submissions_idemp",
+                List.of("form_trigger_id", "submission_key"), violations);
+        verifyUniqueConstraint("workflow_chain_dispatches", "uk_wf_chain_dispatch_parent_child",
+                List.of("parent_execution_id", "child_workflow_id"), violations);
+        verifyUniqueConstraint("workflow_chain_dispatches", "uk_wf_chain_dispatch_idem_key",
+                List.of("idempotency_key"), violations);
 
         // 3. Check constraints (token-normalized via pg_get_constraintdef)
         verifyCheckConstraintExists("workflows", "chk_workflows_max_conc", violations);
@@ -109,17 +118,26 @@ public class OrchestratorSchemaInvariantVerifier implements ApplicationRunner {
         verifyCheckConstraintExists("workflow_schedules", "chk_wf_schedules_pinned_policy", violations);
         verifyCheckConstraintTokens("schedule_executions", "chk_sched_exec_status",
                 List.of("CLAIMED", "DISPATCHED", "SKIPPED_CONCURRENCY", "SKIPPED_MISSED", "FAILED"), violations);
+        verifyCheckConstraintExists("schedule_executions", "chk_sched_exec_attempts", violations);
         verifyCheckConstraintTokens("capabilities", "chk_capabilities_status",
                 List.of("ACTIVE", "DEPRECATED"), violations);
         verifyCheckConstraintExists("webhook_triggers", "chk_webhook_triggers_replay_win", violations);
         verifyCheckConstraintTokens("webhook_deliveries", "chk_webhook_delivery_status",
-                List.of("ACCEPTED", "DISPATCHED", "DUPLICATE", "FAILED", "REJECTED"), violations);
+                List.of("ACCEPTED", "CLAIMED", "DISPATCHED", "DUPLICATE", "FAILED", "REJECTED"), violations);
+        verifyCheckConstraintExists("webhook_deliveries", "chk_webhook_delivery_attempts", violations);
         verifyCheckConstraintTokens("human_waits", "chk_human_waits_type",
                 List.of("APPROVAL", "SIGNAL"), violations);
         verifyCheckConstraintTokens("human_waits", "chk_human_waits_status",
                 List.of("PENDING", "APPROVED", "REJECTED", "SIGNALLED", "CANCELLED", "TIMED_OUT"), violations);
         verifyCheckConstraintTokens("human_waits", "chk_human_waits_resume_status",
                 List.of("NOT_REQUIRED", "DISPATCHED", "FAILED"), violations);
+        verifyCheckConstraintTokens("form_submissions", "chk_form_submission_status",
+                List.of("PENDING", "CLAIMED", "RETRY_WAIT", "DISPATCHED", "FAILED"), violations);
+        verifyCheckConstraintExists("form_submissions", "chk_form_submission_attempts", violations);
+        verifyCheckConstraintTokens("workflow_chain_dispatches", "chk_wf_chain_dispatch_status",
+                List.of("PENDING", "CLAIMED", "RETRY_WAIT", "DISPATCHED", "FAILED", "SKIPPED"), violations);
+        verifyCheckConstraintExists("workflow_chain_dispatches", "chk_wf_chain_dispatch_attempts", violations);
+        verifyCheckConstraintExists("workflow_chain_dispatches", "chk_wf_chain_dispatch_depth", violations);
         verifyCheckConstraintTokens("agents", "chk_agents_status",
                 List.of("ACTIVE", "DISABLED"), violations);
         verifyCheckConstraintTokens("agent_messages", "chk_agent_messages_type",
@@ -143,6 +161,13 @@ public class OrchestratorSchemaInvariantVerifier implements ApplicationRunner {
         verifyForeignKey("webhook_triggers", "workflow_id", "workflows", violations);
         verifyForeignKey("webhook_deliveries", "trigger_id", "webhook_triggers", violations);
         verifyForeignKeyWithDeleteRule("webhook_deliveries", "execution_id", "workflow_executions", "n", violations);
+        verifyForeignKey("form_triggers", "workflow_id", "workflows", violations);
+        verifyForeignKey("form_submissions", "form_trigger_id", "form_triggers", violations);
+        verifyForeignKeyWithDeleteRule("form_submissions", "execution_id", "workflow_executions", "n", violations);
+        verifyForeignKey("workflow_chain_dispatches", "parent_workflow_id", "workflows", violations);
+        verifyForeignKeyWithDeleteRule("workflow_chain_dispatches", "parent_execution_id", "workflow_executions", "c", violations);
+        verifyForeignKey("workflow_chain_dispatches", "child_workflow_id", "workflows", violations);
+        verifyForeignKeyWithDeleteRule("workflow_chain_dispatches", "child_execution_id", "workflow_executions", "n", violations);
         verifyForeignKey("human_waits", "workflow_id", "workflows", violations);
         verifyForeignKey("human_waits", "execution_id", "workflow_executions", violations);
         verifyForeignKey("agent_messages", "workflow_id", "workflows", violations);
@@ -158,7 +183,8 @@ public class OrchestratorSchemaInvariantVerifier implements ApplicationRunner {
             verifyNotNull("workflow_schedules", col, violations);
         }
         for (String col : List.of("workflow_id", "scheduled_fire_at", "dispatch_status",
-                "missed_fire_handled", "schedule_generation", "logical_dispatch_key", "created_at")) {
+                "missed_fire_handled", "schedule_generation", "logical_dispatch_key", "created_at",
+                "attempt_count", "max_attempts")) {
             verifyNotNull("schedule_executions", col, violations);
         }
         for (String col : List.of("workflow_id", "version_number", "name", "goal", "definition_json", "created_at")) {
@@ -189,12 +215,31 @@ public class OrchestratorSchemaInvariantVerifier implements ApplicationRunner {
             verifyNotNull("webhook_triggers", col, violations);
         }
         for (String col : List.of("trigger_id", "delivery_id", "event_type", "request_timestamp",
-                "status", "received_at")) {
+                "status", "received_at", "attempt_count", "max_attempts", "next_attempt_at", "updated_at")) {
             verifyNotNull("webhook_deliveries", col, violations);
+        }
+        for (String col : List.of("payload_json", "locked_by", "locked_until", "dispatched_at")) {
+            verifyColumnExists("webhook_deliveries", col, violations);
+        }
+        for (String col : List.of("dispatch_lease_until", "dispatch_claim_token")) {
+            verifyColumnExists("schedule_executions", col, violations);
         }
         for (String col : List.of("user_id", "workflow_id", "execution_id", "wait_type", "prompt",
                 "status", "resume_dispatch_status", "version", "created_at", "updated_at")) {
             verifyNotNull("human_waits", col, violations);
+        }
+        for (String col : List.of("user_id", "workflow_id", "form_key", "name", "fields_json",
+                "enabled", "created_at", "updated_at")) {
+            verifyNotNull("form_triggers", col, violations);
+        }
+        for (String col : List.of("form_trigger_id", "submission_key", "payload_json", "status",
+                "attempt_count", "max_attempts", "next_attempt_at", "submitted_at", "updated_at")) {
+            verifyNotNull("form_submissions", col, violations);
+        }
+        for (String col : List.of("parent_workflow_id", "parent_execution_id", "child_workflow_id",
+                "user_id", "idempotency_key", "parent_completed_at", "chain_depth", "status",
+                "attempt_count", "max_attempts", "next_attempt_at", "created_at", "updated_at")) {
+            verifyNotNull("workflow_chain_dispatches", col, violations);
         }
         for (String col : List.of("user_id", "agent_key", "display_name", "role",
                 "status", "version", "created_at", "updated_at")) {
@@ -227,6 +272,8 @@ public class OrchestratorSchemaInvariantVerifier implements ApplicationRunner {
                 List.of("enabled", "paused", "next_fire_at", "claim_expires_at"), violations);
         verifyIndexColumns("schedule_executions", "idx_sched_exec_schedule_ts",
                 List.of("schedule_id", "scheduled_fire_at", "id"), violations);
+        verifyPartialIndexColumns("schedule_executions", "idx_sched_exec_lease",
+                List.of("dispatch_status", "dispatch_lease_until", "id"), violations);
         verifyIndexColumns("execution_events", "idx_execution_events_wf_ts", List.of("workflow_id", "timestamp", "id"), violations);
         verifyIndexColumns("user_secrets", "idx_user_secrets_user", List.of("user_id"), violations);
         verifyPartialIndexColumns("orchestrator_outbox_events", "idx_orch_outbox_active_poll",
@@ -249,6 +296,8 @@ public class OrchestratorSchemaInvariantVerifier implements ApplicationRunner {
                 List.of("workflow_id"), violations);
         verifyIndexColumns("webhook_deliveries", "idx_webhook_deliveries_trigger_ts",
                 List.of("trigger_id", "received_at", "id"), violations);
+        verifyPartialIndexColumns("webhook_deliveries", "idx_webhook_deliveries_active_poll",
+                List.of("status", "next_attempt_at", "id"), violations);
         verifyIndexColumns("human_waits", "idx_human_waits_user_status",
                 List.of("user_id", "status", "created_at", "id"), violations);
         verifyIndexColumns("human_waits", "idx_human_waits_exec_status",
@@ -266,6 +315,7 @@ public class OrchestratorSchemaInvariantVerifier implements ApplicationRunner {
                 List.of("user_id", "scope", "scope_key", "updated_at", "id"), violations);
         verifyPartialIndexColumns("organizational_memory_entries", "idx_org_memory_user_expires",
                 List.of("user_id", "expires_at"), violations);
+        verifyPartialUniqueIndexExists("workflow_executions", "uk_workflow_executions_wf_user_idem_key", violations);
 
         if (!violations.isEmpty()) {
             String message = "orchestrator-service PostgreSQL schema invariant verification failed: "
@@ -309,6 +359,21 @@ public class OrchestratorSchemaInvariantVerifier implements ApplicationRunner {
         );
         if (rows.isEmpty() || !"NO".equalsIgnoreCase(rows.get(0))) {
             violations.add("Column " + table + "." + column + " must be NOT NULL (found is_nullable=" + rows + ")");
+        }
+    }
+
+    private void verifyColumnExists(String table, String column, List<String> violations) {
+        List<String> rows = jdbcTemplate.query(
+                """
+                SELECT data_type
+                FROM information_schema.columns
+                WHERE table_schema = 'public' AND table_name = ? AND column_name = ?
+                """,
+                (rs, rowNum) -> rs.getString(1),
+                table, column
+        );
+        if (rows.isEmpty()) {
+            violations.add("Missing required column " + table + "." + column);
         }
     }
 

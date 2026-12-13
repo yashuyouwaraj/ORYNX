@@ -16,7 +16,10 @@ import java.util.TimeZone;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
@@ -45,9 +48,9 @@ class WorkflowSchedulerTest {
         workflowScheduler.executeScheduledWorkflows();
 
         verify(workflowRepository).claimScheduledWorkflow(101L);
-        verify(workflowService).startWorkflow(101L);
+        verify(workflowService).startTriggeredExecution(eq(101L), isNull(), isNull(), eq(false), isNull(), eq("SCHEDULE"));
         verify(workflowRepository).claimScheduledWorkflow(102L);
-        verify(workflowService).startWorkflow(102L);
+        verify(workflowService).startTriggeredExecution(eq(102L), isNull(), isNull(), eq(false), isNull(), eq("SCHEDULE"));
         verify(workflowRepository, never()).releaseScheduledWorkflow(anyLong());
     }
 
@@ -63,7 +66,7 @@ class WorkflowSchedulerTest {
         workflowScheduler.executeScheduledWorkflows();
 
         verify(workflowRepository).claimScheduledWorkflow(201L);
-        verify(workflowService, never()).startWorkflow(201L);
+        verify(workflowService, never()).startTriggeredExecution(anyLong(), any(), any(), anyBoolean(), any(), any());
         verify(workflowRepository, never()).releaseScheduledWorkflow(anyLong());
     }
 
@@ -76,12 +79,12 @@ class WorkflowSchedulerTest {
                 .thenReturn(List.of(wf));
         when(workflowRepository.claimScheduledWorkflow(301L)).thenReturn(1);
         doThrow(new RuntimeException("Kafka dispatch connection error"))
-                .when(workflowService).startWorkflow(301L);
+                .when(workflowService).startTriggeredExecution(anyLong(), any(), any(), anyBoolean(), any(), any());
 
         workflowScheduler.executeScheduledWorkflows();
 
         verify(workflowRepository).claimScheduledWorkflow(301L);
-        verify(workflowService).startWorkflow(301L);
+        verify(workflowService).startTriggeredExecution(eq(301L), isNull(), isNull(), eq(false), isNull(), eq("SCHEDULE"));
         verify(workflowRepository).releaseScheduledWorkflow(301L);
     }
 
@@ -94,17 +97,18 @@ class WorkflowSchedulerTest {
         when(workflowRepository.findDueScheduledWorkflows(any(LocalDateTime.class)))
                 .thenReturn(List.of(wf1, wf2));
         when(workflowRepository.claimScheduledWorkflow(401L)).thenReturn(1);
-        doThrow(new RuntimeException("Kafka error on wf1")).when(workflowService).startWorkflow(401L);
+        doThrow(new RuntimeException("Kafka error on wf1"))
+                .when(workflowService).startTriggeredExecution(anyLong(), any(), any(), anyBoolean(), any(), any());
         when(workflowRepository.claimScheduledWorkflow(402L)).thenReturn(1);
 
         workflowScheduler.executeScheduledWorkflows();
 
         verify(workflowRepository).claimScheduledWorkflow(401L);
-        verify(workflowService).startWorkflow(401L);
+        verify(workflowService).startTriggeredExecution(eq(401L), isNull(), isNull(), eq(false), isNull(), eq("SCHEDULE"));
         verify(workflowRepository).releaseScheduledWorkflow(401L);
 
         verify(workflowRepository).claimScheduledWorkflow(402L);
-        verify(workflowService).startWorkflow(402L);
+        verify(workflowService).startTriggeredExecution(eq(402L), isNull(), isNull(), eq(false), isNull(), eq("SCHEDULE"));
     }
 
     @Test
@@ -116,7 +120,7 @@ class WorkflowSchedulerTest {
         workflowScheduler.executeScheduledWorkflows();
 
         verify(workflowRepository, never()).claimScheduledWorkflow(anyLong());
-        verify(workflowService, never()).startWorkflow(anyLong());
+        verify(workflowService, never()).startTriggeredExecution(anyLong(), any(), any(), anyBoolean(), any(), any());
     }
 
     @Test
@@ -127,14 +131,15 @@ class WorkflowSchedulerTest {
         when(workflowRepository.findDueScheduledWorkflows(any(LocalDateTime.class)))
                 .thenReturn(List.of(wf));
         when(workflowRepository.claimScheduledWorkflow(501L)).thenReturn(1);
-        doThrow(new RuntimeException("Start error")).when(workflowService).startWorkflow(501L);
+        doThrow(new RuntimeException("Start error"))
+                .when(workflowService).startTriggeredExecution(anyLong(), any(), any(), anyBoolean(), any(), any());
         doThrow(new RuntimeException("DB error during release")).when(workflowRepository).releaseScheduledWorkflow(501L);
 
         // Must complete without throwing unhandled exception
         workflowScheduler.executeScheduledWorkflows();
 
         verify(workflowRepository).claimScheduledWorkflow(501L);
-        verify(workflowService).startWorkflow(501L);
+        verify(workflowService).startTriggeredExecution(eq(501L), isNull(), isNull(), eq(false), isNull(), eq("SCHEDULE"));
         verify(workflowRepository).releaseScheduledWorkflow(501L);
     }
 
@@ -165,8 +170,8 @@ class WorkflowSchedulerTest {
             assertThat(queried).isBetween(beforeUtc, afterUtc);
             assertThat(ChronoUnit.MINUTES.between(queried, LocalDateTime.now(ZoneOffset.UTC))).isZero();
 
-            verify(workflowService).startWorkflow(601L, 42L);
-            verify(workflowService, never()).startWorkflow(601L);
+            verify(workflowService).startTriggeredExecution(eq(601L), isNull(), eq(42L), eq(false), isNull(), eq("SCHEDULE"));
+            verify(workflowService, never()).startTriggeredExecution(eq(601L), isNull(), isNull(), eq(false), isNull(), eq("SCHEDULE"));
         } finally {
             TimeZone.setDefault(previousTz);
         }

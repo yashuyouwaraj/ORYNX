@@ -112,19 +112,21 @@ public class FormSubmissionDispatcher {
             Map<String, Object> triggerMeta = new LinkedHashMap<>();
             triggerMeta.put("source", "FORM_SUBMISSION");
             triggerMeta.put("formKey", trigger.getFormKey());
-            triggerMeta.put("submissionKey", submissionKey);
+            triggerMeta.put("triggerId", trigger.getId());
+            triggerMeta.put("externalId", submissionKey);
             startReq.setInput(Map.of(
                     "_trigger", triggerMeta,
                     "form", validatedFields
             ));
 
             String executionIdempotencyKey = "form:" + trigger.getId() + ":" + submissionKey;
-            WorkflowExecutionResponse execution = workflowService.startExecution(
+            WorkflowExecutionResponse execution = workflowService.startTriggeredExecution(
                     trigger.getWorkflowId(),
                     startReq,
                     trigger.getUserId(),
                     false,
-                    executionIdempotencyKey
+                    executionIdempotencyKey,
+                    "FORM_SUBMISSION"
             );
 
             submissionStore.markDispatched(submissionId, workerId, execution.getId());

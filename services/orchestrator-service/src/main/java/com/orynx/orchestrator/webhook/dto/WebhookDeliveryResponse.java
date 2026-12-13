@@ -5,6 +5,8 @@ import com.orynx.orchestrator.webhook.WebhookDeliveryStatus;
 import lombok.Builder;
 import lombok.Data;
 
+import java.time.Instant;
+
 @Data
 @Builder
 public class WebhookDeliveryResponse {
@@ -19,6 +21,12 @@ public class WebhookDeliveryResponse {
     private String failureReason;
     private Long receivedAt;
 
+    // Added in V18 for durability observability
+    private int attemptCount;
+    private int maxAttempts;
+    private Instant nextAttemptAt;
+    private Instant dispatchedAt;
+
     public static WebhookDeliveryResponse fromEntity(WebhookDelivery entity) {
         return WebhookDeliveryResponse.builder()
                 .id(entity.getId())
@@ -30,6 +38,10 @@ public class WebhookDeliveryResponse {
                 .executionId(entity.getExecutionId())
                 .failureReason(entity.getFailureReason())
                 .receivedAt(entity.getReceivedAt())
+                .attemptCount(entity.getAttemptCount())
+                .maxAttempts(entity.getMaxAttempts())
+                .nextAttemptAt(entity.getNextAttemptAt())
+                .dispatchedAt(entity.getDispatchedAt())
                 .build();
     }
 }

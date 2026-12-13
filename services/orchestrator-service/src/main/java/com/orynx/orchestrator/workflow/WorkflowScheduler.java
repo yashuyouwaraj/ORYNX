@@ -76,9 +76,11 @@ public class WorkflowScheduler {
             }
 
             if (workflow.getUserId() != null) {
-                workflowService.startWorkflow(workflow.getId(), workflow.getUserId());
+                workflowService.startTriggeredExecution(
+                        workflow.getId(), null, workflow.getUserId(), false, null, "SCHEDULE");
             } else {
-                workflowService.startWorkflow(workflow.getId());
+                workflowService.startTriggeredExecution(
+                        workflow.getId(), null, null, false, null, "SCHEDULE");
             }
 
         } catch (com.orynx.orchestrator.coordination.admission.WorkflowAdmissionException wae) {
