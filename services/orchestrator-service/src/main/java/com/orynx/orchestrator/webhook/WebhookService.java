@@ -1,5 +1,6 @@
 package com.orynx.orchestrator.webhook;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.orynx.orchestrator.common.exception.UnauthorizedException;
 import com.orynx.orchestrator.common.security.UserContext;
 import com.orynx.orchestrator.secrets.SecretCipher;
@@ -14,6 +15,7 @@ import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -34,30 +36,38 @@ import java.util.Optional;
 public class WebhookService {
 
     private static final int MAX_PAGE_SIZE = 100;
+    private static final ObjectMapper JSON_MAPPER = new ObjectMapper();
 
     private final WebhookTriggerRepository triggerRepository;
     private final WebhookDeliveryRepository deliveryRepository;
+    private final WebhookDeliveryDispatcher deliveryDispatcher;
     private final WorkflowService workflowService;
     private final SecretCipher secretCipher;
     private final MeterRegistry meterRegistry;
     private final TransactionTemplate requiresNewTx;
 
+    private final int maxAttempts;
+
     @Autowired
     public WebhookService(
             WebhookTriggerRepository triggerRepository,
             WebhookDeliveryRepository deliveryRepository,
+            WebhookDeliveryDispatcher deliveryDispatcher,
             WorkflowService workflowService,
             SecretCipher secretCipher,
             PlatformTransactionManager transactionManager,
-            @Autowired(required = false) MeterRegistry meterRegistry
+            @Autowired(required = false) MeterRegistry meterRegistry,
+            @Value("${orynx.webhooks.max-attempts:5}") int maxAttempts
     ) {
         this.triggerRepository = triggerRepository;
         this.deliveryRepository = deliveryRepository;
+        this.deliveryDispatcher = deliveryDispatcher;
         this.workflowService = workflowService;
         this.secretCipher = secretCipher;
         this.meterRegistry = meterRegistry;
         this.requiresNewTx = new TransactionTemplate(transactionManager);
         this.requiresNewTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        this.maxAttempts = maxAttempts;
     }
 
     @Transactional
@@ -220,6 +230,15 @@ public class WebhookService {
             throw ex;
         }
 
+        // Serialize payload to JSON for durable storage
+        String payloadJson;
+        try {
+            payloadJson = JSON_MAPPER.writeValueAsString(payloadMap);
+        } catch (Exception ex) {
+            recordIngressOutcome("invalid_payload");
+            throw new WebhookValidationException("Failed to serialize webhook payload");
+        }
+
         // Atomically claim (trigger_id, delivery_id) for idempotency
         WebhookDelivery claimed;
         try {
@@ -231,6 +250,9 @@ public class WebhookService {
                         .requestTimestamp(timestampSec)
                         .status(WebhookDeliveryStatus.ACCEPTED)
                         .receivedAt(System.currentTimeMillis())
+                        .payloadJson(payloadJson)
+                        .maxAttempts(maxAttempts) // from dispatcher config, but we don't have it here; use default
+                        .nextAttemptAt(Instant.now())
                         .build();
                 return deliveryRepository.saveAndFlush(d);
             });
@@ -252,51 +274,58 @@ public class WebhookService {
                     .build();
         }
 
-        try {
-            StartWorkflowExecutionRequest startReq = new StartWorkflowExecutionRequest();
-            if (!payloadMap.isEmpty()) {
-                startReq.setInput(payloadMap);
-            }
-            WorkflowExecutionResponse execution = workflowService.startExecution(
-                    trigger.getWorkflowId(),
-                    startReq,
-                    trigger.getUserId()
-            );
+        // Synchronously attempt dispatch via dispatcher (single-row claim + dispatch)
+        // Per-ingest worker identity: claim fencing must distinguish this invocation's claim
+        // from any other (poller or concurrent ingress) claim on the same delivery.
+        String workerId = "webhook-worker-" + java.util.UUID.randomUUID().toString().substring(0, 8);
+        var dispatchOutcome = deliveryDispatcher.dispatchById(claimed.getId(), workerId);
 
-            Long deliveryRowId = claimed != null ? claimed.getId() : null;
-            if (deliveryRowId != null) {
-                requiresNewTx.executeWithoutResult(status -> deliveryRepository.findById(deliveryRowId).ifPresent(row -> {
-                    row.setStatus(WebhookDeliveryStatus.DISPATCHED);
-                    row.setExecutionId(execution.getId());
-                    deliveryRepository.save(row);
-                }));
+        WebhookIngressResponse response;
+        switch (dispatchOutcome.status()) {
+            case DISPATCHED -> {
+                recordIngressOutcome("dispatched");
+                response = WebhookIngressResponse.builder()
+                        .triggerKey(triggerKey)
+                        .deliveryId(deliveryId)
+                        .status(WebhookDeliveryStatus.DISPATCHED)
+                        .executionId(dispatchOutcome.executionId())
+                        .duplicate(false)
+                        .build();
             }
-            recordIngressOutcome("dispatched");
-            log.info("Webhook delivery accepted and dispatched: triggerKey={}, deliveryId={}, executionId={}",
-                    triggerKey, deliveryId, execution.getId());
-
-            return WebhookIngressResponse.builder()
-                    .triggerKey(triggerKey)
-                    .deliveryId(deliveryId)
-                    .status(WebhookDeliveryStatus.DISPATCHED)
-                    .executionId(execution.getId())
-                    .duplicate(false)
-                    .build();
-        } catch (RuntimeException ex) {
-            String safeReason = sanitizeError(ex.getMessage());
-            Long deliveryRowId = claimed != null ? claimed.getId() : null;
-            if (deliveryRowId != null) {
-                requiresNewTx.executeWithoutResult(status -> deliveryRepository.findById(deliveryRowId).ifPresent(row -> {
-                    row.setStatus(WebhookDeliveryStatus.FAILED);
-                    row.setFailureReason(safeReason);
-                    deliveryRepository.save(row);
-                }));
+            case ACCEPTED -> {
+                // Transient failure, retry scheduled by poller
+                recordIngressOutcome("accepted_retry_scheduled");
+                log.info("Webhook delivery accepted, retry scheduled: triggerKey={}, deliveryId={}", triggerKey, deliveryId);
+                response = WebhookIngressResponse.builder()
+                        .triggerKey(triggerKey)
+                        .deliveryId(deliveryId)
+                        .status(WebhookDeliveryStatus.ACCEPTED)
+                        .executionId(null)
+                        .duplicate(false)
+                        .build();
             }
-            recordIngressOutcome("dispatch_failed");
-            log.warn("Webhook dispatch failed: triggerKey={}, deliveryId={}, reason={}",
-                    triggerKey, deliveryId, safeReason);
-            throw ex;
+            case FAILED -> {
+                recordIngressOutcome("dispatch_failed");
+                log.warn("Webhook dispatch failed permanently: triggerKey={}, deliveryId={}, reason={}",
+                        triggerKey, deliveryId, dispatchOutcome.terminalException() != null ? dispatchOutcome.terminalException().getMessage() : "unknown");
+                RuntimeException terminal = dispatchOutcome.terminalException();
+                if (terminal instanceof WebhookTriggerConflictException conflict) {
+                    throw conflict;
+                }
+                if (terminal instanceof WebhookValidationException validation) {
+                    throw validation;
+                }
+                if (terminal instanceof RuntimeException runtime) {
+                    throw runtime;
+                }
+                throw new WebhookTriggerConflictException("Webhook dispatch failed");
+            }
+            default -> {
+                recordIngressOutcome("rejected");
+                throw new WebhookTriggerConflictException("Webhook delivery not eligible for dispatch");
+            }
         }
+        return response;
     }
 
     private Long requireCurrentUserId() {
@@ -323,13 +352,5 @@ public class WebhookService {
                     .register(meterRegistry)
                     .increment();
         }
-    }
-
-    private static String sanitizeError(String raw) {
-        if (raw == null || raw.isBlank()) {
-            return "Workflow dispatch failed";
-        }
-        String sanitized = raw.replace('\r', ' ').replace('\n', ' ').trim();
-        return sanitized.length() > 500 ? sanitized.substring(0, 500) : sanitized;
     }
 }

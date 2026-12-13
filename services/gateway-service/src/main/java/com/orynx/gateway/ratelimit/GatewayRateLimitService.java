@@ -40,7 +40,13 @@ public class GatewayRateLimitService {
             long remaining,
             long resetEpochSeconds,
             long retryAfterSeconds
-    ) {}
+    ) {
+
+        public String summary() {
+            return String.format("allowed=%b limit=%d remaining=%d reset=%d retryAfter=%d",
+                    allowed, limit, remaining, resetEpochSeconds, retryAfterSeconds);
+        }
+    }
 
     private final ReactiveStringRedisTemplate redisTemplate;
     private final MeterRegistry meterRegistry;

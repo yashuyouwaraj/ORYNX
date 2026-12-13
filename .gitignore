@@ -30,3 +30,12 @@ docker-data/
 
 # Kubernetes
 kubeconfig.yaml
+
+# Agent tooling & local configs
+.gravitas/
+.agents/
+.opencode/
+opencode.json
+AGENTS.md
+skills-lock.json
+.opencode-backup/

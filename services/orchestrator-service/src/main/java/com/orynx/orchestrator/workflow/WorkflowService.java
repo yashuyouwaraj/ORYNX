@@ -1580,6 +1580,39 @@ public class WorkflowService {
         );
     }
 
+    /**
+     * Starts a workflow execution with explicit trigger provenance.
+     * Used by schedule, webhook, and form triggers for consistent provenance tracking.
+     *
+     * @param workflowId workflow to execute
+     * @param request execution request (input, version)
+     * @param userId executing user
+     * @param forbidOverlap whether to forbid overlapping executions
+     * @param idempotencyKey unique key for idempotent replay
+     * @param triggerSource canonical trigger source: MANUAL, SCHEDULE, WEBHOOK, FORM_SUBMISSION, WORKFLOW_CHAIN
+     * @return execution response
+     */
+    public WorkflowExecutionResponse startTriggeredExecution(
+            Long workflowId,
+            com.orynx.orchestrator.workflow.dto.StartWorkflowExecutionRequest request,
+            Long userId,
+            boolean forbidOverlap,
+            String idempotencyKey,
+            String triggerSource
+    ) {
+        return startExecutionInternal(
+                workflowId,
+                request,
+                userId,
+                forbidOverlap,
+                idempotencyKey,
+                false,
+                null,
+                triggerSource,
+                0
+        );
+    }
+
     private WorkflowExecutionResponse startExecutionInternal(
             Long workflowId,
             com.orynx.orchestrator.workflow.dto.StartWorkflowExecutionRequest request,
@@ -1608,7 +1641,7 @@ public class WorkflowService {
                     )
             );
         } catch (org.springframework.dao.DataIntegrityViolationException ex) {
-            if (normalizedKey != null && userId != null) {
+            if (normalizedKey != null) {
                 Optional<WorkflowExecution> existing = findExistingExecutionByIdempotencyKeyInNewTx(
                         workflowId, userId, normalizedKey
                 );
@@ -1634,9 +1667,15 @@ public class WorkflowService {
         Workflow workflow = getWorkflowForUpdate(workflowId, userId);
 
         if (normalizedKey != null) {
-            Optional<WorkflowExecution> existingOpt =
-                    workflowExecutionRepository.findByWorkflowIdAndUserIdAndIdempotencyKey(
+            // Execution user_id is stamped from workflow.user_id, which is nullable for legacy
+            // rows. The V15 unique index excludes NULL-user rows, so branch explicitly instead
+            // of relying on provider-specific equality-with-null handling.
+            Optional<WorkflowExecution> existingOpt = workflow.getUserId() != null
+                    ? workflowExecutionRepository.findByWorkflowIdAndUserIdAndIdempotencyKey(
                             workflowId, workflow.getUserId(), normalizedKey
+                    )
+                    : workflowExecutionRepository.findByWorkflowIdAndIdempotencyKey(
+                            workflowId, normalizedKey
                     );
             if (existingOpt != null && existingOpt.isPresent()) {
                 return toExecutionResponse(existingOpt.get());
@@ -1811,6 +1850,22 @@ public class WorkflowService {
             Long userId,
             String idempotencyKey
     ) {
+        // The stored execution user_id comes from the workflow, not the caller parameter, so
+        // fall back to the workflow-scoped lookup when the parameter is null or finds nothing.
+        Optional<WorkflowExecution> found = (userId != null)
+                ? queryExistingByIdempotencyKey(workflowId, userId, idempotencyKey)
+                : Optional.empty();
+        if (found.isPresent()) {
+            return found;
+        }
+        return queryExistingByWorkflowIdempotencyKey(workflowId, idempotencyKey);
+    }
+
+    private Optional<WorkflowExecution> queryExistingByIdempotencyKey(
+            Long workflowId,
+            Long userId,
+            String idempotencyKey
+    ) {
         if (transactionManager == null) {
             Optional<WorkflowExecution> found = workflowExecutionRepository
                     .findByWorkflowIdAndUserIdAndIdempotencyKey(workflowId, userId, idempotencyKey);
@@ -1825,6 +1880,29 @@ public class WorkflowService {
         Optional<WorkflowExecution> found = readTx.execute(status ->
                 workflowExecutionRepository.findByWorkflowIdAndUserIdAndIdempotencyKey(
                         workflowId, userId, idempotencyKey
+                )
+        );
+        return found != null ? found : Optional.empty();
+    }
+
+    private Optional<WorkflowExecution> queryExistingByWorkflowIdempotencyKey(
+            Long workflowId,
+            String idempotencyKey
+    ) {
+        if (transactionManager == null) {
+            Optional<WorkflowExecution> found = workflowExecutionRepository
+                    .findByWorkflowIdAndIdempotencyKey(workflowId, idempotencyKey);
+            return found != null ? found : Optional.empty();
+        }
+        org.springframework.transaction.support.TransactionTemplate readTx =
+                new org.springframework.transaction.support.TransactionTemplate(transactionManager);
+        readTx.setPropagationBehavior(
+                org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW
+        );
+        readTx.setReadOnly(true);
+        Optional<WorkflowExecution> found = readTx.execute(status ->
+                workflowExecutionRepository.findByWorkflowIdAndIdempotencyKey(
+                        workflowId, idempotencyKey
                 )
         );
         return found != null ? found : Optional.empty();

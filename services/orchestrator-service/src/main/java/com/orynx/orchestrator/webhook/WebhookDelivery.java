@@ -3,6 +3,8 @@ package com.orynx.orchestrator.webhook;
 import jakarta.persistence.*;
 import lombok.*;
 
+import java.time.Instant;
+
 @Entity
 @Table(
         name = "webhook_deliveries",
@@ -10,7 +12,8 @@ import lombok.*;
                 @UniqueConstraint(name = "uk_webhook_delivery_idemp", columnNames = {"trigger_id", "delivery_id"})
         },
         indexes = {
-                @Index(name = "idx_webhook_deliveries_trigger_ts", columnList = "trigger_id, received_at, id")
+                @Index(name = "idx_webhook_deliveries_trigger_ts", columnList = "trigger_id, received_at, id"),
+                @Index(name = "idx_webhook_deliveries_active_poll", columnList = "status, next_attempt_at, id")
         }
 )
 @Getter
@@ -48,4 +51,33 @@ public class WebhookDelivery {
 
     @Column(name = "received_at", nullable = false, updatable = false)
     private Long receivedAt;
+
+    // Durability fields added in V18
+    @Column(name = "payload_json", columnDefinition = "TEXT")
+    private String payloadJson;
+
+    @Column(name = "attempt_count", nullable = false)
+    @Builder.Default
+    private int attemptCount = 0;
+
+    @Column(name = "max_attempts", nullable = false)
+    @Builder.Default
+    private int maxAttempts = 5;
+
+    @Column(name = "next_attempt_at", nullable = false)
+    @Builder.Default
+    private Instant nextAttemptAt = Instant.now();
+
+    @Column(name = "locked_by", length = 128)
+    private String lockedBy;
+
+    @Column(name = "locked_until")
+    private Instant lockedUntil;
+
+    @Column(name = "dispatched_at")
+    private Instant dispatchedAt;
+
+    @Column(name = "updated_at", nullable = false)
+    @Builder.Default
+    private Instant updatedAt = Instant.now();
 }

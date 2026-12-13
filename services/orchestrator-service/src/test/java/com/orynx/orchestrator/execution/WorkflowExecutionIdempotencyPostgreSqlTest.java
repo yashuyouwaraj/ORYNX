@@ -347,6 +347,27 @@ class WorkflowExecutionIdempotencyPostgreSqlTest {
     }
 
     @Test
+    void nullableUserWorkflow_SameIdempotencyKeyCreatesOnlyOneExecution() {
+        // Legacy workflows can have workflows.user_id IS NULL (V1 column is nullable and
+        // V15's unique index excludes NULL-user rows). The execution is stamped with
+        // workflow.user_id, so idempotent replay must still collapse to one execution.
+        Workflow wf = createSampleWorkflow(910L, "Nullable User Idem WF", 5);
+        jdbcTemplate.update("UPDATE workflows SET user_id = NULL WHERE id = ?", wf.getId());
+
+        var first = workflowService.startTriggeredExecution(
+                wf.getId(), null, null, false, "schedule:9101:1700000000000", "SCHEDULE");
+        var second = workflowService.startTriggeredExecution(
+                wf.getId(), null, null, false, "schedule:9101:1700000000000", "SCHEDULE");
+
+        assertThat(second.getId()).isEqualTo(first.getId());
+        var executions = workflowExecutionRepository.findByWorkflowIdOrderByStartedAtDesc(wf.getId());
+        assertThat(executions).hasSize(1);
+        assertThat(executions.get(0).getUserId()).isNull();
+        assertThat(executions.get(0).getIdempotencyKey()).isEqualTo("schedule:9101:1700000000000");
+        assertThat(countOutboxExecutionRequests(wf.getId())).isEqualTo(1L);
+    }
+
+    @Test
     void invalidOrOversizedKeysReturnBadRequestWithoutCreatingExecutions() throws Exception {
         long userId = 305L;
         String jwt = mintJwt(userId);

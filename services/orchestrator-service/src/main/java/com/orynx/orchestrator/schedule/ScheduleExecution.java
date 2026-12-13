@@ -11,7 +11,8 @@ import lombok.*;
         },
         indexes = {
                 @Index(name = "idx_sched_exec_schedule_ts", columnList = "schedule_id, scheduled_fire_at, id"),
-                @Index(name = "idx_sched_exec_workflow_id", columnList = "workflow_id, id")
+                @Index(name = "idx_sched_exec_workflow_id", columnList = "workflow_id, id"),
+                @Index(name = "idx_sched_exec_lease", columnList = "dispatch_status, dispatch_lease_until, id")
         }
 )
 @Getter
@@ -71,4 +72,19 @@ public class ScheduleExecution {
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private Long createdAt;
+
+    // Dispatch durability fields added in V18
+    @Column(name = "dispatch_lease_until")
+    private Long dispatchLeaseUntil;
+
+    @Column(name = "dispatch_claim_token", length = 64)
+    private String dispatchClaimToken;
+
+    @Column(name = "attempt_count", nullable = false)
+    @Builder.Default
+    private Integer attemptCount = 0;
+
+    @Column(name = "max_attempts", nullable = false)
+    @Builder.Default
+    private Integer maxAttempts = 5;
 }

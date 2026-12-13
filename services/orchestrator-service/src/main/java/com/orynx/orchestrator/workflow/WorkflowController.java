@@ -68,12 +68,13 @@ public class WorkflowController {
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
             @Valid @RequestBody(required = false) StartWorkflowExecutionRequest request
     ) {
-        return workflowService.startExecution(
+        return workflowService.startTriggeredExecution(
                 id,
                 request,
                 com.orynx.orchestrator.common.security.UserContext.getUserId(),
                 false,
-                idempotencyKey
+                idempotencyKey,
+                "MANUAL"
         );
     }
 

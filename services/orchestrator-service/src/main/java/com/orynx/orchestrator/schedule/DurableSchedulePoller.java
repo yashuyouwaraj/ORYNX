@@ -16,10 +16,21 @@ public class DurableSchedulePoller {
 
     @Scheduled(fixedDelayString = "${orynx.scheduler.poll-interval-ms:5000}")
     public void poll() {
+        long nowMs = System.currentTimeMillis();
+        String workerId = "scheduler-recovery-" + java.util.UUID.randomUUID().toString().substring(0, 8);
         try {
-            dispatcher.pollAndDispatchDueSchedules();
+            dispatcher.pollAndDispatchDueSchedules(nowMs, workerId);
         } catch (Exception ex) {
             log.error("Durable schedule polling cycle failed: {}", ex.getMessage(), ex);
+        }
+        // Recovery pass - failures must not break normal poll
+        try {
+            int recovered = dispatcher.recoverOrphanedDispatches(nowMs, workerId);
+            if (recovered > 0) {
+                log.info("Recovered {} orphaned schedule dispatches", recovered);
+            }
+        } catch (Exception ex) {
+            log.error("Schedule orphan recovery failed: {}", ex.getMessage(), ex);
         }
     }
 }

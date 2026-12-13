@@ -11,6 +11,7 @@ import com.orynx.orchestrator.workflow.WorkflowService;
 import com.orynx.orchestrator.workflow.dto.CreateWorkflowRequest;
 import com.orynx.orchestrator.workflow.dto.CreateWorkflowTaskRequest;
 import com.orynx.orchestrator.workflow.dto.StartWorkflowExecutionRequest;
+import com.orynx.orchestrator.workflow.dto.UpdateWorkflowRequest;
 import com.orynx.orchestrator.workflow.execution.dto.WorkflowExecutionResponse;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.SignatureAlgorithm;

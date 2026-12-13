@@ -33,6 +33,11 @@ public interface WorkflowExecutionRepository extends JpaRepository<WorkflowExecu
             String idempotencyKey
     );
 
+    Optional<WorkflowExecution> findByWorkflowIdAndIdempotencyKey(
+            Long workflowId,
+            String idempotencyKey
+    );
+
     long countByWorkflowIdAndStatusIn(Long workflowId, Collection<WorkflowStatus> statuses);
 
     /**
