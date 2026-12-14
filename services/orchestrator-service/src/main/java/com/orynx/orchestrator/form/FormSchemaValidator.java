@@ -178,7 +178,7 @@ public final class FormSchemaValidator {
             Object rawVal = rawMap.get(def.getName());
             if (rawVal == null) {
                 if (def.isRequired()) {
-                    throw new FormValidationException("Missing required field: '" + def.getName() + "'");
+                    throw new FormValidationException(def.getName(), "Missing required field: '" + def.getName() + "'");
                 }
                 continue;
             }
@@ -195,69 +195,69 @@ public final class FormSchemaValidator {
         return switch (def.getType()) {
             case "text" -> {
                 if (!(rawVal instanceof String s)) {
-                    throw new FormValidationException("Field '" + name + "' must be a string");
+                    throw new FormValidationException(name, "Field '" + name + "' must be a string");
                 }
                 String trimmed = s.trim();
                 if (trimmed.isEmpty()) {
                     if (def.isRequired()) {
-                        throw new FormValidationException("Missing required field: '" + name + "'");
+                        throw new FormValidationException(name, "Missing required field: '" + name + "'");
                     }
                     yield null;
                 }
                 if (trimmed.length() > MAX_TEXT_LENGTH) {
-                    throw new FormValidationException("Field '" + name + "' exceeds " + MAX_TEXT_LENGTH + " characters");
+                    throw new FormValidationException(name, "Field '" + name + "' exceeds " + MAX_TEXT_LENGTH + " characters");
                 }
                 yield trimmed;
             }
             case "email" -> {
                 if (!(rawVal instanceof String s)) {
-                    throw new FormValidationException("Field '" + name + "' must be an email string");
+                    throw new FormValidationException(name, "Field '" + name + "' must be an email string");
                 }
                 String trimmed = s.trim();
                 if (trimmed.isEmpty()) {
                     if (def.isRequired()) {
-                        throw new FormValidationException("Missing required field: '" + name + "'");
+                        throw new FormValidationException(name, "Missing required field: '" + name + "'");
                     }
                     yield null;
                 }
                 if (trimmed.length() > 254 || !EMAIL_PATTERN.matcher(trimmed).matches()) {
-                    throw new FormValidationException("Field '" + name + "' must be a valid email address");
+                    throw new FormValidationException(name, "Field '" + name + "' must be a valid email address");
                 }
                 yield trimmed;
             }
             case "number" -> {
                 if (!(rawVal instanceof Number n)) {
-                    throw new FormValidationException("Field '" + name + "' must be a number");
+                    throw new FormValidationException(name, "Field '" + name + "' must be a number");
                 }
                 double d = n.doubleValue();
                 if (Double.isNaN(d) || Double.isInfinite(d)) {
-                    throw new FormValidationException("Field '" + name + "' must be a finite number");
+                    throw new FormValidationException(name, "Field '" + name + "' must be a finite number");
                 }
                 yield n;
             }
             case "boolean" -> {
                 if (!(rawVal instanceof Boolean b)) {
-                    throw new FormValidationException("Field '" + name + "' must be a boolean");
+                    throw new FormValidationException(name, "Field '" + name + "' must be a boolean");
                 }
                 yield b;
             }
             case "select" -> {
                 if (!(rawVal instanceof String s)) {
-                    throw new FormValidationException("Field '" + name + "' must be a string option");
+                    throw new FormValidationException(name, "Field '" + name + "' must be a string option");
                 }
                 String trimmed = s.trim();
                 if (trimmed.isEmpty()) {
                     if (def.isRequired()) {
-                        throw new FormValidationException("Missing required field: '" + name + "'");
+                        throw new FormValidationException(name, "Missing required field: '" + name + "'");
                     }
                     yield null;
                 }
                 if (def.getOptions() == null || !def.getOptions().contains(trimmed)) {
-                    throw new FormValidationException("Field '" + name + "' value is not an allowed option");
+                    throw new FormValidationException(name, "Field '" + name + "' value is not an allowed option");
                 }
                 yield trimmed;
             }
-            default -> throw new FormValidationException("Unsupported field type: '" + def.getType() + "'");
+            default -> throw new FormValidationException(name, "Unsupported field type: '" + def.getType() + "'");
         };
     }
 }

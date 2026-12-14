@@ -31,6 +31,12 @@ export interface CreateWebhookTriggerPayload {
   replayWindowSeconds?: number;
 }
 
+export interface UpdateWebhookTriggerPayload {
+  name?: string;
+  eventType?: string;
+  replayWindowSeconds?: number;
+}
+
 export interface WebhookDelivery {
   id: number;
   triggerId: number;
@@ -41,4 +47,27 @@ export interface WebhookDelivery {
   executionId?: number | null;
   failureReason?: string | null;
   receivedAt: number;
+}
+
+export interface WebhookTriggerTestRequest {
+  payload: string;
+  timestamp?: string;
+  deliveryId?: string;
+  eventType?: string;
+  signature?: string;
+}
+
+export interface WebhookTriggerTestIssue {
+  stage: string;
+  message: string;
+}
+
+export interface WebhookTriggerTestResponse {
+  triggerId: number;
+  triggerKey: string;
+  triggerEnabled: boolean;
+  valid: boolean;
+  signatureMode: string;
+  resolved: { eventType: string; deliveryId: string | null; timestamp: number | null };
+  issues: WebhookTriggerTestIssue[];
 }

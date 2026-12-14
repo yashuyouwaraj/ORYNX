@@ -8,7 +8,9 @@ import com.orynx.orchestrator.form.dto.FormFieldDefinition;
 import com.orynx.orchestrator.form.dto.FormSubmissionResponse;
 import com.orynx.orchestrator.form.dto.FormSubmitResponse;
 import com.orynx.orchestrator.form.dto.FormTriggerResponse;
+import com.orynx.orchestrator.form.dto.FormTriggerTestResponse;
 import com.orynx.orchestrator.form.dto.PublicFormMetadataResponse;
+import com.orynx.orchestrator.form.dto.UpdateFormTriggerRequest;
 import com.orynx.orchestrator.workflow.WorkflowService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -145,6 +147,115 @@ public class FormTriggerService {
         FormTrigger entity = triggerRepository.findByIdAndUserId(triggerId, userId)
                 .orElseThrow(() -> new FormTriggerNotFoundException("Form trigger not found: " + triggerId));
         triggerRepository.delete(entity);
+    }
+
+    @Transactional
+    public FormTriggerResponse updateTrigger(Long triggerId, UpdateFormTriggerRequest request) {
+        Long userId = requireCurrentUserId();
+        FormTrigger entity = triggerRepository.findByIdAndUserId(triggerId, userId)
+                .orElseThrow(() -> new FormTriggerNotFoundException("Form trigger not found: " + triggerId));
+
+        // Reject immutable fields if present
+        if (request.getFormKey() != null) {
+            throw new FormValidationException("formKey is immutable and cannot be updated");
+        }
+        if (request.getWorkflowId() != null) {
+            throw new FormValidationException("workflowId is immutable and cannot be updated");
+        }
+
+        // Reject empty body (all null)
+        if (request.getName() == null && request.getDescription() == null && request.getFields() == null) {
+            throw new FormValidationException("At least one of name, description, or fields must be provided");
+        }
+
+        // Apply name if present
+        if (request.getName() != null) {
+            String name = request.getName().trim();
+            if (name.isEmpty() || name.length() > 120) {
+                throw new FormValidationException("name must be 1-120 characters");
+            }
+            entity.setName(name);
+        }
+
+        // Apply description if present
+        if (request.getDescription() != null) {
+            String description = request.getDescription().trim();
+            if (description.isEmpty()) {
+                description = null;
+            }
+            if (description != null && description.length() > 500) {
+                throw new FormValidationException("description must not exceed 500 characters");
+            }
+            entity.setDescription(description);
+        }
+
+        // Apply fields if present
+        if (request.getFields() != null) {
+            String fieldsJson = FormSchemaValidator.validateAndSerializeFields(request.getFields());
+            entity.setFieldsJson(fieldsJson);
+        }
+
+        entity.setUpdatedAt(System.currentTimeMillis());
+        FormTrigger saved = triggerRepository.save(entity);
+        return FormTriggerResponse.fromEntity(saved, FormSchemaValidator.deserializeFields(saved.getFieldsJson()));
+    }
+
+    @Transactional(readOnly = true)
+    public FormTriggerTestResponse testTrigger(Long triggerId, byte[] rawBody) {
+        Long userId = requireCurrentUserId();
+        FormTrigger entity = triggerRepository.findByIdAndUserId(triggerId, userId)
+                .orElseThrow(() -> new FormTriggerNotFoundException("Form trigger not found: " + triggerId));
+
+        if (rawBody != null && rawBody.length > FormSchemaValidator.MAX_PAYLOAD_BYTES) {
+            throw new FormValidationException("Form submission payload exceeds maximum size of " + FormSchemaValidator.MAX_PAYLOAD_BYTES + " bytes");
+        }
+
+        List<FormTriggerTestResponse.TestIssue> issues = new java.util.ArrayList<>();
+        List<FormFieldDefinition> fields;
+        try {
+            fields = FormSchemaValidator.deserializeFields(entity.getFieldsJson());
+        } catch (FormValidationException ex) {
+            issues.add(FormTriggerTestResponse.TestIssue.builder()
+                    .field(null)
+                    .message("Invalid stored form field schema")
+                    .build());
+            return FormTriggerTestResponse.builder()
+                    .triggerId(entity.getId())
+                    .formKey(entity.getFormKey())
+                    .triggerEnabled(entity.isEnabled())
+                    .valid(false)
+                    .normalizedValues(null)
+                    .fieldCount(0)
+                    .issues(issues)
+                    .build();
+        }
+
+        try {
+            Map<String, Object> normalized = FormSchemaValidator.parseAndValidateSubmissionPayload(rawBody, fields);
+            return FormTriggerTestResponse.builder()
+                    .triggerId(entity.getId())
+                    .formKey(entity.getFormKey())
+                    .triggerEnabled(entity.isEnabled())
+                    .valid(true)
+                    .normalizedValues(normalized)
+                    .fieldCount(fields.size())
+                    .issues(List.of())
+                    .build();
+        } catch (FormValidationException ex) {
+            issues.add(FormTriggerTestResponse.TestIssue.builder()
+                    .field(ex.getField())
+                    .message(ex.getMessage())
+                    .build());
+            return FormTriggerTestResponse.builder()
+                    .triggerId(entity.getId())
+                    .formKey(entity.getFormKey())
+                    .triggerEnabled(entity.isEnabled())
+                    .valid(false)
+                    .normalizedValues(null)
+                    .fieldCount(fields.size())
+                    .issues(issues)
+                    .build();
+        }
     }
 
     @Transactional(readOnly = true)

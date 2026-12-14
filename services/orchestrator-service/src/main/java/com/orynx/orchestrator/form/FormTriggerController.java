@@ -3,6 +3,8 @@ package com.orynx.orchestrator.form;
 import com.orynx.orchestrator.form.dto.CreateFormTriggerRequest;
 import com.orynx.orchestrator.form.dto.FormSubmissionResponse;
 import com.orynx.orchestrator.form.dto.FormTriggerResponse;
+import com.orynx.orchestrator.form.dto.FormTriggerTestResponse;
+import com.orynx.orchestrator.form.dto.UpdateFormTriggerRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
@@ -49,11 +51,27 @@ public class FormTriggerController {
         formTriggerService.deleteTrigger(triggerId);
     }
 
+    @PutMapping("/{triggerId}")
+    public FormTriggerResponse updateTrigger(
+            @PathVariable Long triggerId,
+            @Valid @RequestBody UpdateFormTriggerRequest request
+    ) {
+        return formTriggerService.updateTrigger(triggerId, request);
+    }
+
     @GetMapping("/{triggerId}/submissions")
     public Page<FormSubmissionResponse> listSubmissions(
             @PathVariable Long triggerId,
             Pageable pageable
     ) {
         return formTriggerService.listSubmissions(triggerId, pageable);
+    }
+
+    @PostMapping("/{triggerId}/test")
+    public FormTriggerTestResponse testTrigger(
+            @PathVariable Long triggerId,
+            @RequestBody(required = false) byte[] rawBody
+    ) {
+        return formTriggerService.testTrigger(triggerId, rawBody);
     }
 }

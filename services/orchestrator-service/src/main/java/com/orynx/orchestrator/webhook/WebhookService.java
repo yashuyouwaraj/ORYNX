@@ -5,9 +5,12 @@ import com.orynx.orchestrator.common.exception.UnauthorizedException;
 import com.orynx.orchestrator.common.security.UserContext;
 import com.orynx.orchestrator.secrets.SecretCipher;
 import com.orynx.orchestrator.webhook.dto.CreateWebhookTriggerRequest;
+import com.orynx.orchestrator.webhook.dto.UpdateWebhookTriggerRequest;
 import com.orynx.orchestrator.webhook.dto.WebhookDeliveryResponse;
 import com.orynx.orchestrator.webhook.dto.WebhookIngressResponse;
 import com.orynx.orchestrator.webhook.dto.WebhookTriggerResponse;
+import com.orynx.orchestrator.webhook.dto.WebhookTriggerTestRequest;
+import com.orynx.orchestrator.webhook.dto.WebhookTriggerTestResponse;
 import com.orynx.orchestrator.workflow.WorkflowService;
 import com.orynx.orchestrator.workflow.dto.StartWorkflowExecutionRequest;
 import com.orynx.orchestrator.workflow.execution.dto.WorkflowExecutionResponse;
@@ -27,9 +30,13 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 
 @Service
 @Slf4j
@@ -157,6 +164,185 @@ public class WebhookService {
         WebhookTrigger entity = triggerRepository.findByIdAndUserId(triggerId, userId)
                 .orElseThrow(() -> new WebhookTriggerNotFoundException("Webhook trigger not found: " + triggerId));
         triggerRepository.delete(entity);
+    }
+
+    @Transactional
+    public WebhookTriggerResponse updateTrigger(Long triggerId, UpdateWebhookTriggerRequest request) {
+        Long userId = requireCurrentUserId();
+        WebhookTrigger entity = triggerRepository.findByIdAndUserId(triggerId, userId)
+                .orElseThrow(() -> new WebhookTriggerNotFoundException("Webhook trigger not found: " + triggerId));
+
+        // Reject immutable fields if present
+        if (request.getTriggerKey() != null) {
+            throw new WebhookValidationException("triggerKey is immutable and cannot be updated");
+        }
+        if (request.getWorkflowId() != null) {
+            throw new WebhookValidationException("workflowId is immutable and cannot be updated");
+        }
+        if (request.getSigningSecret() != null) {
+            throw new WebhookValidationException("signingSecret cannot be updated via this endpoint; use rotate-secret");
+        }
+
+        // Reject empty body (all null)
+        if (request.getName() == null && request.getEventType() == null && request.getReplayWindowSeconds() == null) {
+            throw new WebhookValidationException("At least one of name, eventType, or replayWindowSeconds must be provided");
+        }
+
+        // Apply name if present
+        if (request.getName() != null) {
+            String name = request.getName().trim();
+            if (name.isEmpty()) {
+                throw new WebhookValidationException("name must not be blank");
+            }
+            entity.setName(name);
+        }
+
+        // Apply eventType if present
+        if (request.getEventType() != null) {
+            String eventType = WebhookSecurityValidator.normalizeAndValidateEventType(request.getEventType());
+            entity.setEventType(eventType);
+        }
+
+        // Apply replayWindowSeconds if present
+        if (request.getReplayWindowSeconds() != null) {
+            int replayWindow = request.getReplayWindowSeconds();
+            if (replayWindow < 30 || replayWindow > 3600) {
+                throw new WebhookValidationException("replayWindowSeconds must be between 30 and 3600");
+            }
+            entity.setReplayWindowSeconds(replayWindow);
+        }
+
+        entity.setUpdatedAt(System.currentTimeMillis());
+        WebhookTrigger saved = triggerRepository.save(entity);
+        return WebhookTriggerResponse.fromEntity(saved, null);
+    }
+
+    @Transactional
+    public WebhookTriggerResponse rotateSecret(Long triggerId) {
+        Long userId = requireCurrentUserId();
+        WebhookTrigger entity = triggerRepository.findByIdAndUserId(triggerId, userId)
+                .orElseThrow(() -> new WebhookTriggerNotFoundException("Webhook trigger not found: " + triggerId));
+
+        // Generate new secret using the same logic as create
+        String plainSecret = WebhookSecurityValidator.generateSecretHex();
+        SecretCipher.EncryptedPayload encrypted = secretCipher.encrypt(plainSecret);
+
+        entity.setEncryptedSecret(encrypted.ciphertextBase64());
+        entity.setSecretIv(encrypted.ivBase64());
+        entity.setSecretKeyVersion(encrypted.keyVersion());
+        entity.setUpdatedAt(System.currentTimeMillis());
+
+        WebhookTrigger saved = triggerRepository.save(entity);
+        // Return response with one-time signing secret (mirror create response)
+        return WebhookTriggerResponse.fromEntity(saved, plainSecret);
+    }
+
+    @Transactional(readOnly = true)
+    public WebhookTriggerTestResponse testTrigger(Long triggerId, WebhookTriggerTestRequest request) {
+        Long userId = requireCurrentUserId();
+        WebhookTrigger trigger = triggerRepository.findByIdAndUserId(triggerId, userId)
+                .orElseThrow(() -> new WebhookTriggerNotFoundException("Webhook trigger not found: " + triggerId));
+
+        List<WebhookTriggerTestResponse.TestIssue> issues = new ArrayList<>();
+        String payloadStr = request != null ? request.getPayload() : null;
+        if (payloadStr == null) {
+            throw new WebhookValidationException("payload is required");
+        }
+        byte[] payloadBytes = payloadStr.getBytes(StandardCharsets.UTF_8);
+        if (payloadBytes.length > WebhookSecurityValidator.MAX_PAYLOAD_BYTES) {
+            throw new WebhookValidationException(
+                    "Webhook payload exceeds maximum size of " + WebhookSecurityValidator.MAX_PAYLOAD_BYTES + " bytes"
+            );
+        }
+
+        // Resolve timestamp
+        String tsHeader = (request.getTimestamp() != null && !request.getTimestamp().isBlank())
+                ? request.getTimestamp().trim()
+                : String.valueOf(Instant.now().getEpochSecond());
+        long tsSec;
+        try {
+            tsSec = WebhookSecurityValidator.parseAndVerifyTimestamp(tsHeader, trigger.getReplayWindowSeconds(), Instant.now());
+        } catch (WebhookUnauthorizedException ex) {
+            issues.add(WebhookTriggerTestResponse.TestIssue.builder().stage("timestamp").message(ex.getMessage()).build());
+            return WebhookTriggerTestResponse.builder()
+                    .triggerId(trigger.getId())
+                    .triggerKey(trigger.getTriggerKey())
+                    .triggerEnabled(trigger.isEnabled())
+                    .valid(false)
+                    .signatureMode((request.getSignature() != null && !request.getSignature().isBlank()) ? "client-provided" : "server-generated")
+                    .resolved(WebhookTriggerTestResponse.Resolved.builder()
+                            .eventType(request.getEventType() != null && !request.getEventType().isBlank() ? request.getEventType().trim() : trigger.getEventType())
+                            .deliveryId(request.getDeliveryId() != null && !request.getDeliveryId().isBlank() ? request.getDeliveryId().trim() : "test-" + UUID.randomUUID().toString().substring(0, 8))
+                            .timestamp(null)
+                            .build())
+                    .issues(issues)
+                    .build();
+        }
+
+        // Resolve event type
+        String resolvedEventType = trigger.getEventType();
+        if (request.getEventType() != null && !request.getEventType().isBlank()) {
+            try {
+                resolvedEventType = WebhookSecurityValidator.normalizeAndValidateEventType(request.getEventType());
+                if (!resolvedEventType.equals(trigger.getEventType())) {
+                    issues.add(WebhookTriggerTestResponse.TestIssue.builder().stage("eventType")
+                            .message("Event type '" + resolvedEventType + "' does not match trigger eventType '" + trigger.getEventType() + "'")
+                            .build());
+                }
+            } catch (WebhookValidationException ex) {
+                issues.add(WebhookTriggerTestResponse.TestIssue.builder().stage("eventType").message(ex.getMessage()).build());
+            }
+        }
+
+        // Resolve delivery id
+        String resolvedDeliveryId;
+        try {
+            String did = (request.getDeliveryId() != null && !request.getDeliveryId().isBlank())
+                    ? request.getDeliveryId().trim()
+                    : ("test-" + UUID.randomUUID().toString().substring(0, 8));
+            resolvedDeliveryId = WebhookSecurityValidator.validateDeliveryId(did);
+        } catch (WebhookValidationException ex) {
+            issues.add(WebhookTriggerTestResponse.TestIssue.builder().stage("deliveryId").message(ex.getMessage()).build());
+            resolvedDeliveryId = null;
+        }
+
+        // Signature
+        String signatureMode = (request.getSignature() != null && !request.getSignature().isBlank()) ? "client-provided" : "server-generated";
+        String signatureHeader = request.getSignature();
+        try {
+            String plainSecret = secretCipher.decrypt(trigger.getEncryptedSecret(), trigger.getSecretIv(), trigger.getSecretKeyVersion());
+            if (signatureHeader == null || signatureHeader.isBlank()) {
+                signatureHeader = "sha256=" + WebhookSecurityValidator.computeHmacSha256Hex(plainSecret, tsSec, payloadBytes);
+            }
+            WebhookSecurityValidator.verifyHmacSignature(plainSecret, tsSec, payloadBytes, signatureHeader);
+        } catch (WebhookUnauthorizedException ex) {
+            issues.add(WebhookTriggerTestResponse.TestIssue.builder().stage("signature").message(ex.getMessage()).build());
+        } catch (RuntimeException ex) {
+            issues.add(WebhookTriggerTestResponse.TestIssue.builder().stage("configuration")
+                    .message("Webhook trigger configuration is invalid")
+                    .build());
+        }
+
+        // Payload validation
+        try {
+            WebhookSecurityValidator.parseAndValidatePayload(payloadBytes);
+        } catch (WebhookValidationException ex) {
+            issues.add(WebhookTriggerTestResponse.TestIssue.builder().stage("payload").message(ex.getMessage()).build());
+        }
+
+        return WebhookTriggerTestResponse.builder()
+                .triggerId(trigger.getId())
+                .triggerKey(trigger.getTriggerKey())
+                .triggerEnabled(trigger.isEnabled())
+                .valid(issues.isEmpty())
+                .signatureMode(signatureMode)
+                .resolved(WebhookTriggerTestResponse.Resolved.builder()
+                        .eventType(resolvedEventType)
+                        .deliveryId(resolvedDeliveryId)
+                        .timestamp(tsSec)
+                        .build())
+                .issues(issues)
+                .build();
     }
 
     @Transactional(readOnly = true)

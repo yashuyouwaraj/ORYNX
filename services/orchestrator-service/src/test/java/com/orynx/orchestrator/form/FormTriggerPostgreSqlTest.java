@@ -52,6 +52,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -561,5 +562,115 @@ class FormTriggerPostgreSqlTest {
 
         assertThat(workflowExecutionRepository.findByWorkflowIdOrderByStartedAtDesc(wf.getId())).hasSize(1);
         assertThat(countOutboxRequests(wf.getId())).isEqualTo(1L);
+    }
+
+    @Test
+    void updateFormTriggerPersistsChangesAndPreservesSubmissions() throws Exception {
+        long user1 = 601L;
+        long user2 = 602L;
+        String user1Jwt = mintJwt(user1);
+        String user2Jwt = mintJwt(user2);
+
+        Workflow wf1 = createSampleWorkflow(user1, "Update Form WF");
+
+        // Create form trigger
+        String createBody = """
+                {
+                  "workflowId": %d,
+                  "formKey": "update-form-test",
+                  "name": "Original Form",
+                  "description": "Original description",
+                  "fields": [
+                    {"name": "email", "label": "Email", "type": "email", "required": true}
+                  ]
+                }
+                """.formatted(wf1.getId());
+
+        MvcResult createRes = mockMvc.perform(post("/api/v1/forms/triggers")
+                        .header("Authorization", user1Jwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(createBody))
+                .andExpect(status().isCreated())
+                .andReturn();
+        long triggerId = objectMapper.readTree(createRes.getResponse().getContentAsString()).get("id").asLong();
+
+        // Submit a form to create submission history
+        mockMvc.perform(post("/api/v1/forms/submit/update-form-test")
+                        .header("Idempotency-Key", "sub-before-update")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"before@update.io\"}"))
+                .andExpect(status().isAccepted());
+
+        // Update name, description, and fields
+        String updateBody = """
+                {
+                  "name": "Updated Form",
+                  "description": "Updated description",
+                  "fields": [
+                    {"name": "email", "label": "Email", "type": "email", "required": true},
+                    {"name": "company", "label": "Company", "type": "text", "required": false}
+                  ]
+                }
+                """;
+
+        MvcResult updateRes = mockMvc.perform(put("/api/v1/forms/triggers/" + triggerId)
+                        .header("Authorization", user1Jwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(updateBody))
+                .andExpect(status().isOk())
+                .andReturn();
+        JsonNode updated = objectMapper.readTree(updateRes.getResponse().getContentAsString());
+
+        assertThat(updated.get("name").asText()).isEqualTo("Updated Form");
+        assertThat(updated.get("description").asText()).isEqualTo("Updated description");
+        assertThat(updated.get("fields").size()).isEqualTo(2);
+        assertThat(updated.get("fields").get(1).get("name").asText()).isEqualTo("company");
+
+        // Cross-owner update returns 404
+        mockMvc.perform(put("/api/v1/forms/triggers/" + triggerId)
+                        .header("Authorization", user2Jwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(updateBody))
+                .andExpect(status().isNotFound());
+
+        // Invalid fields schema returns 400
+        String invalidFieldsBody = """
+                {
+                  "fields": [
+                    {"name": "email", "label": "Email", "type": "email", "required": true},
+                    {"name": "invalid-field!", "label": "Invalid", "type": "text", "required": false}
+                  ]
+                }
+                """;
+        mockMvc.perform(put("/api/v1/forms/triggers/" + triggerId)
+                        .header("Authorization", user1Jwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(invalidFieldsBody))
+                .andExpect(status().isBadRequest());
+
+        // Submissions preserved
+        MvcResult submissionsRes = mockMvc.perform(get("/api/v1/forms/triggers/" + triggerId + "/submissions")
+                        .header("Authorization", user1Jwt))
+                .andExpect(status().isOk())
+                .andReturn();
+        JsonNode submissions = objectMapper.readTree(submissionsRes.getResponse().getContentAsString());
+        assertThat(submissions.get("content").size()).isEqualTo(1);
+        assertThat(submissions.get("content").get(0).get("submissionKey").asText()).isEqualTo("sub-before-update");
+
+        // Submit valid payload under new fields schema
+        mockMvc.perform(post("/api/v1/forms/submit/update-form-test")
+                        .header("Idempotency-Key", "sub-after-update")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"after@update.io\",\"company\":\"Acme Inc\"}"))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.status").value("DISPATCHED"));
+
+        // Verify both submissions exist
+        MvcResult submissionsAfter = mockMvc.perform(get("/api/v1/forms/triggers/" + triggerId + "/submissions")
+                        .header("Authorization", user1Jwt))
+                .andExpect(status().isOk())
+                .andReturn();
+        JsonNode submissionsAfterJson = objectMapper.readTree(submissionsAfter.getResponse().getContentAsString());
+        assertThat(submissionsAfterJson.get("content").size()).isEqualTo(2);
     }
 }

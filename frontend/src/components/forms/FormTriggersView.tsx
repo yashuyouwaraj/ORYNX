@@ -34,11 +34,16 @@ import {
   getFormSubmissionsPage,
   getFormTriggersPage,
   getWorkflowsPage,
+  testFormTrigger,
+  updateFormTrigger,
 } from "@/services/api";
 import type {
   FormSubmission,
   FormSubmissionStatus,
   FormTrigger,
+  UpdateFormTriggerPayload,
+  FormFieldType,
+  FormTriggerTestResponse,
 } from "@/types/form";
 import type { Workflow } from "@/types/workflow";
 import { extractHttpStatus } from "@/utils/organizationHelpers";
@@ -120,6 +125,20 @@ export default function FormTriggersView() {
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
+  // Edit form state
+  const [editingTriggerId, setEditingTriggerId] = useState<number | null>(null);
+  const [editName, setEditName] = useState("");
+  const [editDescription, setEditDescription] = useState("");
+  const [editFields, setEditFields] = useState<CreateFormTriggerFieldDraft[]>([
+    { ...DEFAULT_FIELD_DRAFT },
+  ]);
+  const [editError, setEditError] = useState<string | null>(null);
+  // Form test state
+  const [testFormValues, setTestFormValues] = useState<Record<string, unknown>>({});
+  const [testFormLoading, setTestFormLoading] = useState(false);
+  const [testFormResult, setTestFormResult] = useState<FormTriggerTestResponse | null>(null);
+  const [testFormError, setTestFormError] = useState<string | null>(null);
+
   const [triggersNonce, setTriggersNonce] = useState(0);
   const [submissionsNonce, setSubmissionsNonce] = useState(0);
 
@@ -130,6 +149,13 @@ export default function FormTriggersView() {
   const refreshSubmissions = useCallback(() => {
     setSubmissionsNonce((n) => n + 1);
   }, []);
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setTestFormValues({});
+    setTestFormResult(null);
+    setTestFormError(null);
+  }, [selectedId]);
 
   const triggersKey = `${authToken}:${page}:${triggersNonce}`;
   const submissionsKey = `${authToken}:${selectedId ?? ""}:${submissionsPage}:${submissionsNonce}`;
@@ -345,6 +371,144 @@ export default function FormTriggersView() {
       setActionError(
         err instanceof Error ? err.message : "Failed to delete form trigger",
       );
+    }
+  };
+
+  const handleEditStart = (trigger: FormTrigger) => {
+    setEditingTriggerId(trigger.id);
+    setEditName(trigger.name);
+    setEditDescription(trigger.description ?? "");
+    setEditFields(
+      trigger.fields.map((f) => ({
+        name: f.name,
+        label: f.label,
+        type: f.type,
+        required: f.required,
+        optionsText: f.options?.join(", ") ?? "",
+      }))
+    );
+    setEditError(null);
+    setActionError(null);
+    setActionSuccess(null);
+  };
+
+  const handleEditCancel = () => {
+    setEditingTriggerId(null);
+    setEditName("");
+    setEditDescription("");
+    setEditFields([{ ...DEFAULT_FIELD_DRAFT }]);
+    setEditError(null);
+  };
+
+  const handleTestForm = async () => {
+    if (!selectedTrigger || !authToken || testFormLoading) return;
+    setTestFormLoading(true);
+    setTestFormError(null);
+    setTestFormResult(null);
+    try {
+      const res = await testFormTrigger(selectedTrigger.id, testFormValues, authToken);
+      setTestFormResult(res);
+    } catch (e) {
+      setTestFormError(e instanceof Error ? e.message : "Test failed");
+    } finally {
+      setTestFormLoading(false);
+    }
+  };
+
+  const handleEditAddField = () => {
+    if (editFields.length >= 50) return;
+    setEditFields((prev) => [
+      ...prev,
+      {
+        name: `field_${prev.length + 1}`,
+        label: `Field ${prev.length + 1}`,
+        type: "text",
+        required: false,
+        optionsText: "",
+      },
+    ]);
+  };
+
+  const handleEditRemoveField = (index: number) => {
+    setEditFields((prev) => prev.filter((_, idx) => idx !== index));
+  };
+
+  const handleEditFieldChange = (
+    index: number,
+    patch: Partial<CreateFormTriggerFieldDraft>,
+  ) => {
+    setEditFields((prev) =>
+      prev.map((item, idx) => (idx === index ? { ...item, ...patch } : item)),
+    );
+  };
+
+  const handleEditSave = async (trigger: FormTrigger) => {
+    if (!authToken || submitting) return;
+    setEditError(null);
+    setActionError(null);
+    setActionSuccess(null);
+    setSubmitting(true);
+
+    const payload: UpdateFormTriggerPayload = {};
+    let hasChanges = false;
+
+    if (editName.trim() !== trigger.name) {
+      payload.name = editName.trim();
+      hasChanges = true;
+    }
+    if (editDescription.trim() !== (trigger.description ?? "")) {
+      // Send "" explicitly when cleared: backend treats "" as clear, absent as unchanged.
+      payload.description = editDescription.trim();
+      hasChanges = true;
+    }
+    // Check if fields changed
+    const currentFieldsJson = JSON.stringify(
+      trigger.fields.map((f) => ({
+        name: f.name,
+        label: f.label,
+        type: f.type,
+        required: f.required,
+        options: f.options,
+      }))
+    );
+    const newFieldsJson = JSON.stringify(
+      editFields.map((f) => ({
+        name: f.name,
+        label: f.label,
+        type: f.type,
+        required: f.required,
+        options: f.type === "select" && f.optionsText ? f.optionsText.split(",").map((s) => s.trim()) : undefined,
+      }))
+    );
+    if (currentFieldsJson !== newFieldsJson) {
+      payload.fields = editFields.map((f) => ({
+        name: f.name,
+        label: f.label,
+        type: f.type as FormFieldType,
+        required: f.required,
+        options: f.type === "select" && f.optionsText ? f.optionsText.split(",").map((s) => s.trim()) : undefined,
+      }));
+      hasChanges = true;
+    }
+
+    if (!hasChanges) {
+      setEditError("No changes to save");
+      setSubmitting(false);
+      return;
+    }
+
+    try {
+      const updated = await updateFormTrigger(trigger.id, payload, authToken);
+      setTriggers((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
+      setEditingTriggerId(null);
+      setEditName("");
+      setEditDescription("");
+      setEditFields([{ ...DEFAULT_FIELD_DRAFT }]);
+      setActionSuccess(`Form trigger "${updated.formKey}" updated.`);
+    } catch (err) {
+      setEditError(err instanceof Error ? err.message : "Failed to update form trigger.");
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -830,15 +994,233 @@ export default function FormTriggersView() {
                       Public URL: {buildPublicFormPath(selectedTrigger.formKey)}
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={refreshSubmissions}
-                    disabled={submissionsLoading}
-                    className="inline-flex items-center gap-1 rounded border border-[#243656] px-2.5 py-1 text-xs text-zinc-300 hover:border-[#F59E3F]/50"
+                  <div className="flex items-center gap-1.5">
+                    {editingTriggerId === selectedTrigger.id ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => void handleEditSave(selectedTrigger)}
+                          disabled={submitting}
+                          className="inline-flex items-center gap-1 rounded border border-[#F59E3F] bg-[#F59E3F]/20 px-2.5 py-1 text-xs text-[#F59E3F] hover:bg-[#F59E3F]/30"
+                        >
+                          <Check className="h-3 w-3" />
+                          Save
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleEditCancel}
+                          disabled={submitting}
+                          className="inline-flex items-center gap-1 rounded border border-[#243656] px-2.5 py-1 text-xs text-zinc-200 hover:border-[#F59E3F]/50"
+                        >
+                          <X className="h-3 w-3" />
+                          Cancel
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => void handleEditStart(selectedTrigger)}
+                        disabled={submitting}
+                        className="inline-flex items-center gap-1 rounded border border-[#243656] px-2.5 py-1 text-xs text-zinc-200 hover:border-[#F59E3F]/50"
+                      >
+                        <RefreshCw className="h-3 w-3" />
+                        Edit
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={refreshSubmissions}
+                      disabled={submissionsLoading}
+                      className="inline-flex items-center gap-1 rounded border border-[#243656] px-2.5 py-1 text-xs text-zinc-300 hover:border-[#F59E3F]/50"
+                    >
+                      <RefreshCw className="h-3 w-3" />
+                      Refresh
+                    </button>
+                  </div>
+                </div>
+
+                {/* Edit Form Trigger Form */}
+                {editingTriggerId === selectedTrigger.id && (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void handleEditSave(selectedTrigger!);
+                    }}
+                    className="space-y-4 rounded-lg border border-[#243656] bg-[#0C1628] p-4"
                   >
-                    <RefreshCw className="h-3 w-3" />
-                    Refresh
-                  </button>
+                    {editError && (
+                      <div
+                        role="alert"
+                        className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200"
+                      >
+                        {editError}
+                      </div>
+                    )}
+
+                    <div className="grid gap-4 md:grid-cols-2">
+                      <label className="block space-y-1 text-xs">
+                        <span className="font-medium text-zinc-300">Display Name</span>
+                        <input
+                          type="text"
+                          value={editName}
+                          onChange={(e) => setEditName(e.target.value)}
+                          maxLength={120}
+                          className="w-full rounded-lg border border-[#243656] bg-[#070E1B] px-3 py-2 text-sm text-zinc-100 focus:border-[#F59E3F] focus:outline-none"
+                        />
+                      </label>
+
+                      <label className="block space-y-1 text-xs">
+                        <span className="font-medium text-zinc-300">
+                          Description (optional)
+                        </span>
+                        <input
+                          type="text"
+                          value={editDescription}
+                          onChange={(e) => setEditDescription(e.target.value)}
+                          placeholder="Shown above the hosted form"
+                          className="w-full rounded-lg border border-[#243656] bg-[#070E1B] px-3 py-2 text-sm text-zinc-100 focus:border-[#F59E3F] focus:outline-none"
+                        />
+                      </label>
+                    </div>
+
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                          Form Fields ({editFields.length}/50)
+                        </span>
+                        <button
+                          type="button"
+                          onClick={handleEditAddField}
+                          className="inline-flex items-center gap-1 rounded-md border border-[#243656] bg-[#131E33] px-2.5 py-1 text-xs font-medium text-[#F7B267] hover:border-[#F59E3F]/50"
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                          Add Field
+                        </button>
+                      </div>
+
+                      <div className="space-y-2">
+                        {editFields.map((field, idx) => (
+                          <div
+                            key={idx}
+                            className="grid gap-2 rounded-lg border border-[#1E2F4D] bg-[#070E1B] p-3 md:grid-cols-12"
+                          >
+                            <input
+                              type="text"
+                              value={field.name}
+                              onChange={(e) =>
+                                handleEditFieldChange(idx, { name: e.target.value })
+                              }
+                              placeholder="fieldKey"
+                              aria-label={`Field ${idx + 1} name`}
+                              className="rounded border border-[#243656] bg-[#0C1628] px-2.5 py-1.5 font-mono text-xs text-zinc-100 md:col-span-3"
+                            />
+                            <input
+                              type="text"
+                              value={field.label}
+                              onChange={(e) =>
+                                handleEditFieldChange(idx, { label: e.target.value })
+                              }
+                              placeholder="Display Label"
+                              aria-label={`Field ${idx + 1} label`}
+                              className="rounded border border-[#243656] bg-[#0C1628] px-2.5 py-1.5 text-xs text-zinc-100 md:col-span-3"
+                            />
+                            <select
+                              value={field.type}
+                              onChange={(e) =>
+                                handleEditFieldChange(idx, { type: e.target.value })
+                              }
+                              aria-label={`Field ${idx + 1} type`}
+                              className="rounded border border-[#243656] bg-[#0C1628] px-2.5 py-1.5 text-xs text-zinc-100 md:col-span-2"
+                            >
+                              <option value="text">text</option>
+                              <option value="email">email</option>
+                              <option value="number">number</option>
+                              <option value="boolean">boolean</option>
+                              <option value="select">select</option>
+                            </select>
+                            <label className="flex items-center gap-1.5 text-xs text-zinc-300 md:col-span-2">
+                              <input
+                                type="checkbox"
+                                checked={field.required}
+                                onChange={(e) =>
+                                  handleEditFieldChange(idx, { required: e.target.checked })
+                                }
+                                className="accent-[#F59E3F]"
+                              />
+                              Required
+                            </label>
+                            <div className="flex items-center justify-end md:col-span-2">
+                              <button
+                                type="button"
+                                onClick={() => handleEditRemoveField(idx)}
+                                disabled={editFields.length <= 1}
+                                aria-label={`Remove field ${idx + 1}`}
+                                className="rounded p-1 text-zinc-400 hover:bg-rose-500/15 hover:text-rose-300 disabled:opacity-40"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                            {field.type === "select" && (
+                              <input
+                                type="text"
+                                value={field.optionsText ?? ""}
+                                onChange={(e) =>
+                                  handleEditFieldChange(idx, { optionsText: e.target.value })
+                                }
+                                placeholder="Comma-separated options: starter, pro, enterprise"
+                                aria-label={`Field ${idx + 1} options`}
+                                className="rounded border border-[#243656] bg-[#0C1628] px-2.5 py-1.5 text-xs text-zinc-100 md:col-span-12"
+                              />
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="flex justify-end gap-2 pt-2">
+                      <button
+                        type="button"
+                        onClick={handleEditCancel}
+                        disabled={submitting}
+                        className="inline-flex items-center gap-1 rounded border border-[#243656] px-3 py-1.5 text-xs text-zinc-200 hover:border-[#F59E3F]/50"
+                      >
+                        <X className="h-3 w-3" />
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={submitting}
+                        className="inline-flex items-center gap-1 rounded bg-[#F59E3F] px-3 py-1.5 text-xs font-medium text-[#070E1B] hover:bg-[#F7B267]"
+                      >
+                        {submitting ? "Saving..." : "Save Changes"}
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                <div className="space-y-3 rounded-lg border border-[#1B2B48] bg-[#070E1B] p-4 mb-4">
+                  <p className="text-xs font-semibold text-[#F1F5FA]">Test Trigger (simulation)</p>
+                  <div className="rounded border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">Test only — no workflow execution will be created.</div>
+                  {selectedTrigger.fields.map((f) => (
+                    <div key={f.name} className="space-y-1">
+                      <label className="block text-[11px] text-zinc-400">{f.label}{f.required ? ' *' : ''}</label>
+                      {f.type === 'boolean' ? (
+                        <input type="checkbox" checked={!!testFormValues[f.name]} onChange={(e) => setTestFormValues(v => ({...v, [f.name]: e.target.checked}))} />
+                      ) : f.type === 'select' ? (
+                        <select className="w-full rounded border border-[#1B2B48] bg-[#0A1628] px-2 py-1.5 text-xs text-[#F1F5FA]" value={String(testFormValues[f.name] ?? '')} onChange={(e) => setTestFormValues(v => ({...v, [f.name]: e.target.value}))}>
+                          <option value="">-- select --</option>
+                          {(f.options || []).map(opt => <option key={opt} value={opt}>{opt}</option>)}
+                        </select>
+                      ) : f.type === 'number' ? (
+                        <input type="number" className="w-full rounded border border-[#1B2B48] bg-[#0A1628] px-2 py-1.5 text-xs text-[#F1F5FA]" value={testFormValues[f.name] !== undefined ? String(testFormValues[f.name]) : ''} onChange={(e) => setTestFormValues(v => ({...v, [f.name]: e.target.value === '' ? undefined : Number(e.target.value)}))} />
+                      ) : (
+                        <input type={f.type === 'email' ? 'email' : 'text'} className="w-full rounded border border-[#1B2B48] bg-[#0A1628] px-2 py-1.5 text-xs text-[#F1F5FA]" value={String(testFormValues[f.name] ?? '')} onChange={(e) => setTestFormValues(v => ({...v, [f.name]: e.target.value}))} />
+                      )}
+                    </div>
+                  ))}
+                  <Button variant="contained" size="small" disabled={testFormLoading || !authToken} onClick={() => void handleTestForm()}>{testFormLoading ? 'Testing...' : 'Run Test'}</Button>
+                  {testFormError && <div role="alert" className="rounded border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">{testFormError}</div>}
+                  {testFormResult && <div className={`rounded border px-3 py-2 text-xs ${testFormResult.valid ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200' : 'border-rose-500/40 bg-rose-500/10 text-rose-200'}`}><p className="font-semibold">{testFormResult.valid ? 'Valid (test passed)' : 'Invalid (test found issues)'}</p>{testFormResult.issues && testFormResult.issues.length > 0 && <ul className="mt-2 list-disc pl-4 space-y-1">{testFormResult.issues.map((issue, idx) => <li key={idx}>{issue.field ? <span className="font-mono">{issue.field}:</span> : ''} {issue.message}</li>)}</ul>}</div>}
                 </div>
 
                 {submissionsError ? (

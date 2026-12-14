@@ -1,8 +1,11 @@
 package com.orynx.orchestrator.webhook;
 
 import com.orynx.orchestrator.webhook.dto.CreateWebhookTriggerRequest;
+import com.orynx.orchestrator.webhook.dto.UpdateWebhookTriggerRequest;
 import com.orynx.orchestrator.webhook.dto.WebhookDeliveryResponse;
 import com.orynx.orchestrator.webhook.dto.WebhookTriggerResponse;
+import com.orynx.orchestrator.webhook.dto.WebhookTriggerTestRequest;
+import com.orynx.orchestrator.webhook.dto.WebhookTriggerTestResponse;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
@@ -49,11 +52,32 @@ public class WebhookTriggerController {
         webhookService.deleteTrigger(triggerId);
     }
 
+    @PutMapping("/{triggerId}")
+    public WebhookTriggerResponse updateTrigger(
+            @PathVariable Long triggerId,
+            @Valid @RequestBody UpdateWebhookTriggerRequest request
+    ) {
+        return webhookService.updateTrigger(triggerId, request);
+    }
+
+    @PostMapping("/{triggerId}/rotate-secret")
+    public WebhookTriggerResponse rotateSecret(@PathVariable Long triggerId) {
+        return webhookService.rotateSecret(triggerId);
+    }
+
     @GetMapping("/{triggerId}/deliveries")
     public Page<WebhookDeliveryResponse> listDeliveries(
             @PathVariable Long triggerId,
             Pageable pageable
     ) {
         return webhookService.listDeliveries(triggerId, pageable);
+    }
+
+    @PostMapping("/{triggerId}/test")
+    public WebhookTriggerTestResponse testTrigger(
+            @PathVariable Long triggerId,
+            @RequestBody(required = false) WebhookTriggerTestRequest request
+    ) {
+        return webhookService.testTrigger(triggerId, request);
     }
 }
