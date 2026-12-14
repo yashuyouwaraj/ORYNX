@@ -124,6 +124,14 @@ public class WorkflowController {
         return workflowService.getExecutionTasks(id, executionId);
     }
 
+    @GetMapping("/{id}/executions/{executionId}/children")
+    public List<WorkflowExecutionResponse> getChildExecutions(
+            @PathVariable Long id,
+            @PathVariable Long executionId
+    ) {
+        return workflowService.getChildExecutions(id, executionId);
+    }
+
     @GetMapping("/{id}/analytics")
     public WorkflowAnalyticsResponse getWorkflowAnalytics(
             @PathVariable Long id

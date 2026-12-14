@@ -64,6 +64,8 @@ export interface DesignerEdge {
 export interface DesignerDraft {
   name: string;
   goal: string;
+  dependsOnWorkflowId?: number | null;
+  autoTriggerOnDependency?: boolean | null;
   nodes: DesignerNode[];
   edges: DesignerEdge[];
 }

@@ -6,7 +6,7 @@ import TableBody from "@mui/material/TableBody";
 import TableCell from "@mui/material/TableCell";
 import TableHead from "@mui/material/TableHead";
 import TableRow from "@mui/material/TableRow";
-import { RefreshCw } from "lucide-react";
+import { Link2, RefreshCw } from "lucide-react";
 
 import { SectionHeader } from "@/components/ui/SectionHeader";
 import {
@@ -50,96 +50,84 @@ export default function ExecutionHistoryPanel({
     <div className="space-y-3">
       <SectionHeader
         title="Execution History"
-        count={totalElements}
-        subtitle="Paginated workflow execution runs from orchestrator-service"
+        subtitle={`${totalElements} total executions`}
         actions={
           <Button
             variant="outlined"
             size="small"
+            startIcon={<RefreshCw className="h-4 w-4" />}
             onClick={onRefresh}
-            disabled={loading}
-            startIcon={<RefreshCw className="h-3.5 w-3.5" />}
           >
             Refresh
           </Button>
         }
       />
 
-      {error && (
+      {loading ? <LoadingSkeleton rows={5} height={44} /> : null}
+
+      {!loading && error ? (
         <ErrorState
-          compact
-          title="Unable to load execution history"
+          title="Failed to load execution history"
           message={error}
           onRetry={onRefresh}
         />
-      )}
+      ) : null}
 
-      {loading && executions.length === 0 ? (
-        <LoadingSkeleton rows={4} height={40} />
-      ) : executions.length === 0 ? (
+      {!loading && !error && executions.length === 0 ? (
         <EmptyState
-          compact
-          title="No executions recorded"
-          description="Start this workflow to create an execution run."
+          title="No executions yet"
+          description="Start an execution from the Run modal to populate history."
         />
-      ) : (
-        <div className="space-y-2.5">
-          <div className="overflow-x-auto rounded-lg border border-[#243656] bg-[#0C1628]">
-            <Table size="small" aria-label="Workflow execution history">
+      ) : null}
+
+      {!loading && !error && executions.length > 0 ? (
+        <>
+          <div className="overflow-x-auto rounded-lg border border-[var(--border)]">
+            <Table size="small">
               <TableHead>
                 <TableRow>
-                  <TableCell>Execution</TableCell>
-                  <TableCell>Version</TableCell>
+                  <TableCell>ID</TableCell>
                   <TableCell>Status</TableCell>
+                  <TableCell>Trigger / Chain</TableCell>
                   <TableCell>Started</TableCell>
-                  <TableCell>Completed</TableCell>
-                  <TableCell align="right">Duration</TableCell>
+                  <TableCell>Duration</TableCell>
                 </TableRow>
               </TableHead>
               <TableBody>
                 {executions.map((exec) => {
-                  const selected = exec.id === selectedExecutionId;
+                  const active = exec.id === selectedExecutionId;
                   return (
                     <TableRow
                       key={exec.id}
-                      selected={selected}
-                      onClick={() =>
-                        onSelectExecution(selected ? null : exec.id)
-                      }
+                      hover
+                      selected={active}
+                      onClick={() => onSelectExecution(active ? null : exec.id)}
                       sx={{ cursor: "pointer" }}
                     >
+                      <TableCell>#{exec.id}</TableCell>
                       <TableCell>
-                        <span className="font-mono text-xs text-cyan-300">
-                          #{exec.id}
-                        </span>
-                      </TableCell>
-                      <TableCell>
-                        <span className="rounded border border-[#243656] bg-[#070E1B] px-1.5 py-0.5 font-mono text-[11px] text-zinc-200">
-                          v{exec.versionNumber ?? 1}
-                        </span>
+                        <StatusBadge
+                          status={exec.status}
+                          label={exec.status}
+                          size="sm"
+                        />
                       </TableCell>
                       <TableCell>
-                        <StatusBadge status={exec.status} />
+                        <div className="flex flex-col gap-0.5 text-xs">
+                          <span className="text-[var(--foreground)]">
+                            {exec.triggerSource || "MANUAL"}
+                            {typeof exec.chainDepth === "number" && exec.chainDepth > 0 ? ` (depth ${exec.chainDepth})` : ""}
+                          </span>
+                          {exec.parentExecutionId != null ? (
+                            <span className="inline-flex items-center gap-1 text-[var(--muted-foreground)]">
+                              <Link2 className="h-3 w-3" />
+                              Parent exec #{exec.parentExecutionId}
+                            </span>
+                          ) : null}
+                        </div>
                       </TableCell>
-                      <TableCell>
-                        <span className="font-mono text-[11px] text-zinc-400">
-                          {formatEpochTimestamp(exec.startedAt)}
-                        </span>
-                      </TableCell>
-                      <TableCell>
-                        <span className="font-mono text-[11px] text-zinc-400">
-                          {formatEpochTimestamp(exec.completedAt)}
-                        </span>
-                      </TableCell>
-                      <TableCell align="right">
-                        <span className="font-mono text-xs tabular-nums text-zinc-200">
-                          {exec.status === "RUNNING" &&
-                          exec.startedAt &&
-                          !exec.completedAt
-                            ? "In progress"
-                            : formatDurationMs(exec.startedAt, exec.completedAt)}
-                        </span>
-                      </TableCell>
+                      <TableCell>{formatEpochTimestamp(exec.startedAt)}</TableCell>
+                      <TableCell>{formatDurationMs(exec.startedAt, exec.completedAt)}</TableCell>
                     </TableRow>
                   );
                 })}
@@ -147,31 +135,31 @@ export default function ExecutionHistoryPanel({
             </Table>
           </div>
 
-          <div className="flex items-center justify-between text-xs text-zinc-400">
-            <span className="font-mono text-[11px]">
-              Page {page + 1} of {Math.max(1, totalPages)}
-            </span>
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs text-[var(--muted-foreground)]">
+              Page {page + 1} of {Math.max(totalPages, 1)}
+            </p>
             <div className="flex items-center gap-2">
               <Button
                 variant="outlined"
                 size="small"
-                disabled={page <= 0 || loading}
-                onClick={() => onPageChange(page - 1)}
+                onClick={() => onPageChange(Math.max(page - 1, 0))}
+                disabled={page <= 0}
               >
                 Previous
               </Button>
               <Button
                 variant="outlined"
                 size="small"
-                disabled={page + 1 >= totalPages || loading}
                 onClick={() => onPageChange(page + 1)}
+                disabled={page + 1 >= totalPages}
               >
                 Next
               </Button>
             </div>
           </div>
-        </div>
-      )}
+        </>
+      ) : null}
     </div>
   );
 }

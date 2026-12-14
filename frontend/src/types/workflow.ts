@@ -11,6 +11,7 @@ export interface Workflow {
   currentVersion?: number;
   currentVersionId?: number | null;
   dependsOnWorkflow?: { id: number; name?: string } | null;
+  autoTriggerOnDependency?: boolean | null;
 }
 
 export interface WorkflowEvent {
@@ -26,6 +27,7 @@ export interface WorkflowEvent {
 
 export interface WorkflowExecution {
   id: number;
+  workflowId?: number | null;
   status: string;
   startedAt?: number | null;
   completedAt?: number | null;
@@ -35,6 +37,11 @@ export interface WorkflowExecution {
   versionNumber?: number | null;
   inputJson?: string | null;
   outputJson?: string | null;
+  parentExecutionId?: number | null;
+  parentWorkflowId?: number | null;
+  triggerSource?: string | null;
+  chainDepth?: number | null;
+  idempotencyKey?: string | null;
 }
 
 export type TaskPriority = "LOW" | "NORMAL" | "HIGH" | "CRITICAL";
@@ -71,6 +78,7 @@ export interface WorkflowVersionDefinition {
   goal: string;
   scheduledAt?: string | null;
   dependsOnWorkflowId?: number | null;
+  autoTriggerOnDependency?: boolean | null;
   tasks: WorkflowVersionTaskSpec[];
 }
 

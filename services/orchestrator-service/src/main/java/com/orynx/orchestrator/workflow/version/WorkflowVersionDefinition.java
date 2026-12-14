@@ -23,5 +23,6 @@ public class WorkflowVersionDefinition {
     private String goal;
     private String scheduledAt;
     private Long dependsOnWorkflowId;
+    private Boolean autoTriggerOnDependency;
     private List<TaskExecutionRequest> tasks;
 }

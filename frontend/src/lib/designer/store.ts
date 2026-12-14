@@ -31,6 +31,8 @@ function createInitialDraft(): DesignerDraft {
   return {
     name: "",
     goal: "",
+    dependsOnWorkflowId: null,
+    autoTriggerOnDependency: false,
     nodes: [],
     edges: [],
   };
@@ -91,7 +93,7 @@ interface DesignerState {
   savedVersion: number | null;
   loadedVersion: number | null;
 
-  setDraftMeta: (patch: { name?: string; goal?: string }) => void;
+  setDraftMeta: (patch: { name?: string; goal?: string; dependsOnWorkflowId?: number | null; autoTriggerOnDependency?: boolean | null }) => void;
   addNode: (
     type: DesignerTaskType,
     position?: { x: number; y: number },
@@ -502,6 +504,12 @@ export const useDesignerStore = create<DesignerState>((set, get) => ({
     return {
       name: draft.name.trim(),
       goal: draft.goal.trim(),
+      ...(draft.dependsOnWorkflowId != null && draft.dependsOnWorkflowId > 0
+        ? {
+            dependsOnWorkflowId: draft.dependsOnWorkflowId,
+            autoTriggerOnDependency: draft.autoTriggerOnDependency === true,
+          }
+        : {}),
       tasks,
     };
   },
