@@ -128,3 +128,208 @@ For protected endpoints, use the JWT returned by login:
 ```text
 Authorization: Bearer YOUR_JWT_TOKEN
 ```
+
+## Trigger Framework Endpoints (Phase 1)
+
+### Schedules
+
+```text
+POST   http://localhost:8080/api/v1/schedules
+GET    http://localhost:8080/api/v1/schedules
+GET    http://localhost:8080/api/v1/schedules/{scheduleId}
+PUT    http://localhost:8080/api/v1/schedules/{scheduleId}
+DELETE http://localhost:8080/api/v1/schedules/{scheduleId}
+POST   http://localhost:8080/api/v1/schedules/{scheduleId}/pause
+POST   http://localhost:8080/api/v1/schedules/{scheduleId}/resume
+GET    http://localhost:8080/api/v1/schedules/{scheduleId}/executions
+GET    http://localhost:8080/api/v1/schedules/{scheduleId}/next-fire?count=5
+GET    http://localhost:8080/api/v1/schedules/preview?cronExpression=...&timezone=UTC&count=5
+```
+
+Create schedule request body:
+```json
+{
+  "workflowId": 1,
+  "name": "Nightly batch",
+  "cronExpression": "0 0 2 * * *",
+  "timezone": "UTC",
+  "enabled": true,
+  "versionPolicy": "CURRENT_VERSION_AT_FIRE_TIME",
+  "pinnedVersionNumber": null,
+  "missedFirePolicy": "SKIP",
+  "concurrencyPolicy": "FORBID_OVERLAPPING"
+}
+```
+
+Update schedule request body (all fields optional, `expectedVersion` required for optimistic locking):
+```json
+{
+  "name": "Updated name",
+  "cronExpression": "0 0 3 * * *",
+  "timezone": "UTC",
+  "versionPolicy": "PINNED_VERSION",
+  "pinnedVersionNumber": 2,
+  "missedFirePolicy": "SKIP",
+  "concurrencyPolicy": "FORBID_OVERLAPPING",
+  "expectedVersion": 5
+}
+```
+
+### Webhook Triggers
+
+```text
+POST   http://localhost:8080/api/v1/webhooks/triggers
+GET    http://localhost:8080/api/v1/webhooks/triggers
+GET    http://localhost:8080/api/v1/webhooks/triggers/{triggerId}
+PUT    http://localhost:8080/api/v1/webhooks/triggers/{triggerId}
+POST   http://localhost:8080/api/v1/webhooks/triggers/{triggerId}/rotate-secret
+POST   http://localhost:8080/api/v1/webhooks/triggers/{triggerId}/enable
+POST   http://localhost:8080/api/v1/webhooks/triggers/{triggerId}/disable
+DELETE http://localhost:8080/api/v1/webhooks/triggers/{triggerId}
+GET    http://localhost:8080/api/v1/webhooks/triggers/{triggerId}/deliveries
+POST   http://localhost:8080/api/v1/webhooks/triggers/{triggerId}/test
+```
+
+Create webhook trigger request body:
+```json
+{
+  "workflowId": 1,
+  "triggerKey": "github-deploy",
+  "name": "GitHub Deploy Hook",
+  "eventType": "push",
+  "signingSecret": "optional-custom-secret-min-16-chars",
+  "replayWindowSeconds": 300
+}
+```
+
+Update webhook trigger request body (all fields optional, at least one required):
+```json
+{
+  "name": "Updated name",
+  "eventType": "deployment",
+  "replayWindowSeconds": 600
+}
+```
+
+Rotate secret response (200 OK) includes one-time `signingSecret`:
+```json
+{
+  "id": 1,
+  "userId": 1,
+  "workflowId": 1,
+  "triggerKey": "github-deploy",
+  "name": "GitHub Deploy Hook",
+  "eventType": "deployment",
+  "enabled": true,
+  "replayWindowSeconds": 600,
+  "createdAt": 1700000000000,
+  "updatedAt": 1700000010000,
+  "signingSecret": "new-generated-secret-hex"
+}
+```
+
+**Note:** `signingSecret` is only returned on create (201) and rotate-secret (200). All other responses have `signingSecret: null`.
+
+Update semantics (webhook `PUT` and form `PUT`): fields are optional, at least one must be provided, and absent/`null` fields are left unchanged. Immutable fields (`triggerKey`, `formKey`, `workflowId`, `signingSecret`) and any unknown field (e.g. `enabled` — use the enable/disable endpoints) are rejected with `400`. For form triggers, `description: \"\"` explicitly clears the description; omitting it leaves it unchanged.
+
+Ingress endpoint (public, no auth):
+```text
+POST http://localhost:8080/api/v1/webhooks/ingest/{triggerKey}
+Headers:
+  X-Webhook-Signature: sha256=<hex>
+  X-Webhook-Timestamp: <unix-seconds>
+  X-Webhook-Delivery: <delivery-id>
+  X-Webhook-Event-Type: <event-type> (optional, must match trigger eventType)
+```
+
+### Form Triggers
+
+```text
+POST   http://localhost:8080/api/v1/forms/triggers
+GET    http://localhost:8080/api/v1/forms/triggers
+GET    http://localhost:8080/api/v1/forms/triggers/{triggerId}
+PUT    http://localhost:8080/api/v1/forms/triggers/{triggerId}
+POST   http://localhost:8080/api/v1/forms/triggers/{triggerId}/enable
+POST   http://localhost:8080/api/v1/forms/triggers/{triggerId}/disable
+DELETE http://localhost:8080/api/v1/forms/triggers/{triggerId}
+GET    http://localhost:8080/api/v1/forms/triggers/{triggerId}/submissions
+POST   http://localhost:8080/api/v1/forms/triggers/{triggerId}/test
+```
+
+Create form trigger request body:
+```json
+{
+  "workflowId": 1,
+  "formKey": "contact-intake",
+  "name": "Contact Intake Form",
+  "description": "Collect customer inquiries",
+  "fields": [
+    { "name": "email", "label": "Work Email", "type": "email", "required": true },
+    { "name": "company", "label": "Company", "type": "text", "required": true },
+    { "name": "plan", "label": "Plan", "type": "select", "required": true, "options": ["starter", "pro", "enterprise"] }
+  ]
+}
+```
+
+Update form trigger request body (all fields optional, at least one required):
+```json
+{
+  "name": "Updated name",
+  "description": "Updated description",
+  "fields": [
+    { "name": "email", "label": "Work Email", "type": "email", "required": true },
+    { "name": "company", "label": "Company", "type": "text", "required": false }
+  ]
+}
+```
+
+Public form metadata (no auth):
+```text
+GET http://localhost:8080/api/v1/forms/public/{formKey}
+```
+
+Public form submission (no auth, requires Idempotency-Key):
+```text
+POST http://localhost:8080/api/v1/forms/submit/{formKey}
+Headers:
+  Idempotency-Key: <unique-key>
+Content-Type: application/json
+```
+
+### Trigger Facade
+
+```text
+GET http://localhost:8080/api/v1/workflows/{workflowId}/triggers?page=0&size=100
+```
+
+Returns aggregated schedules, webhooks, and forms for a workflow.
+
+### Manual Executions
+
+```text
+POST http://localhost:8080/api/v1/workflows/{workflowId}/executions
+Headers:
+  Idempotency-Key: <unique-key> (optional but recommended)
+Content-Type: application/json
+{
+  "versionNumber": 3,
+  "input": { "key": "value" }
+}
+```
+
+### Trigger Source Values
+
+The `trigger_source` field on workflow executions indicates how the execution was started:
+
+| Value | Description |
+|-------|-------------|
+| `MANUAL` | Started via `POST /api/v1/workflows/{id}/executions` |
+| `SCHEDULE` | Started by a cron schedule |
+| `WEBHOOK` | Started by an inbound webhook delivery |
+| `FORM` | Started by a public form submission |
+| `CHAIN` | Started by a workflow chain (parent execution) |
+| `RETRY` | Started by a retry action |
+| `HUMAN_WAIT_RESUME` | Resumed after human approval |
+| `PAUSED_RESUME` | Resumed after pause |
+
+All trigger endpoints require authentication (Bearer JWT). Webhook ingress and public form endpoints are unauthenticated but validated via HMAC and Idempotency-Key respectively.

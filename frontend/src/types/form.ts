@@ -16,6 +16,12 @@ export interface CreateFormTriggerPayload {
   fields: FormFieldDefinition[];
 }
 
+export interface UpdateFormTriggerPayload {
+  name?: string;
+  description?: string;
+  fields?: FormFieldDefinition[];
+}
+
 export interface FormTrigger {
   id: number;
   workflowId: number;
@@ -60,4 +66,19 @@ export interface FormSubmitResponse {
   status: FormSubmissionStatus;
   executionId?: number | null;
   duplicate: boolean;
+}
+
+export interface FormTriggerTestIssue {
+  field: string | null;
+  message: string;
+}
+
+export interface FormTriggerTestResponse {
+  triggerId: number;
+  formKey: string;
+  triggerEnabled: boolean;
+  valid: boolean;
+  normalizedValues: Record<string, unknown> | null;
+  fieldCount: number;
+  issues: FormTriggerTestIssue[];
 }

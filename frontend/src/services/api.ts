@@ -33,15 +33,20 @@ import type {
 } from "@/types/hitl";
 import type {
   CreateWebhookTriggerPayload,
+  UpdateWebhookTriggerPayload,
   WebhookDelivery,
   WebhookTrigger,
+  WebhookTriggerTestRequest,
+  WebhookTriggerTestResponse,
 } from "@/types/webhook";
 import type {
   CreateFormTriggerPayload,
   FormSubmission,
   FormSubmitResponse,
   FormTrigger,
+  FormTriggerTestResponse,
   PublicFormMetadata,
+  UpdateFormTriggerPayload,
 } from "@/types/form";
 import type {
   Agent,
@@ -1219,6 +1224,47 @@ export const getWebhookDeliveriesPage = async (
   return unwrapPageEnvelope(data, page, size);
 };
 
+export const updateWebhookTrigger = async (
+  triggerId: number,
+  payload: UpdateWebhookTriggerPayload,
+  token?: string,
+): Promise<WebhookTrigger> => {
+  return mutateWithCorrelation<WebhookTrigger>(
+    `${API_BASE_URL}/api/v1/webhooks/triggers/${triggerId}`,
+    "PUT",
+    token,
+    payload,
+    "Failed to update webhook trigger",
+  );
+};
+
+export const rotateWebhookTriggerSecret = async (
+  triggerId: number,
+  token?: string,
+): Promise<WebhookTrigger> => {
+  return mutateWithCorrelation<WebhookTrigger>(
+    `${API_BASE_URL}/api/v1/webhooks/triggers/${triggerId}/rotate-secret`,
+    "POST",
+    token,
+    undefined,
+    "Failed to rotate webhook trigger secret",
+  );
+};
+
+export const testWebhookTrigger = async (
+  triggerId: number,
+  payload: WebhookTriggerTestRequest,
+  token?: string,
+): Promise<WebhookTriggerTestResponse> => {
+  return mutateWithCorrelation<WebhookTriggerTestResponse>(
+    `${API_BASE_URL}/api/v1/webhooks/triggers/${triggerId}/test`,
+    "POST",
+    token,
+    payload,
+    "Failed to test webhook trigger",
+  );
+};
+
 // ── Slice 1B-2: Form Triggers & Public Hosted Form ───────────────────────────
 
 export const getFormTriggersPage = async (
@@ -1304,6 +1350,34 @@ export const getFormSubmissionsPage = async (
     | FormSubmission[]
     | PageEnvelope<FormSubmission>;
   return unwrapPageEnvelope(data, page, size);
+};
+
+export const updateFormTrigger = async (
+  triggerId: number,
+  payload: UpdateFormTriggerPayload,
+  token?: string,
+): Promise<FormTrigger> => {
+  return mutateWithCorrelation<FormTrigger>(
+    `${API_BASE_URL}/api/v1/forms/triggers/${triggerId}`,
+    "PUT",
+    token,
+    payload,
+    "Failed to update form trigger",
+  );
+};
+
+export const testFormTrigger = async (
+  triggerId: number,
+  payload: Record<string, unknown>,
+  token?: string,
+): Promise<FormTriggerTestResponse> => {
+  return mutateWithCorrelation<FormTriggerTestResponse>(
+    `${API_BASE_URL}/api/v1/forms/triggers/${triggerId}/test`,
+    "POST",
+    token,
+    payload,
+    "Failed to test form trigger",
+  );
 };
 
 export class PublicFormApiError extends Error {

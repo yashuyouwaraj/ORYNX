@@ -34,11 +34,16 @@ import {
   getWebhookDeliveriesPage,
   getWebhookTriggersPage,
   getWorkflowsPage,
+  rotateWebhookTriggerSecret,
+  testWebhookTrigger,
+  updateWebhookTrigger,
 } from "@/services/api";
 import type {
+  UpdateWebhookTriggerPayload,
   WebhookDelivery,
   WebhookDeliveryStatus,
   WebhookTrigger,
+  WebhookTriggerTestResponse,
 } from "@/types/webhook";
 import type { Workflow } from "@/types/workflow";
 import { extractHttpStatus } from "@/utils/organizationHelpers";
@@ -115,6 +120,22 @@ export default function WebhookTriggersView() {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [triggersNonce, setTriggersNonce] = useState(0);
   const [deliveriesNonce, setDeliveriesNonce] = useState(0);
+
+  // Edit form state
+  const [editingTriggerId, setEditingTriggerId] = useState<number | null>(null);
+  const [editName, setEditName] = useState("");
+  const [editEventType, setEditEventType] = useState("");
+  const [editReplayWindowSeconds, setEditReplayWindowSeconds] = useState("");
+  const [editError, setEditError] = useState<string | null>(null);
+
+  // Rotate secret confirmation state
+  const [rotateConfirmTriggerId, setRotateConfirmTriggerId] = useState<number | null>(null);
+  // Test panel state
+  const [testPayload, setTestPayload] = useState('{"hello":"world"}');
+  const [testEventType, setTestEventType] = useState("");
+  const [testLoading, setTestLoading] = useState(false);
+  const [testResult, setTestResult] = useState<WebhookTriggerTestResponse | null>(null);
+  const [testError, setTestError] = useState<string | null>(null);
 
   const refreshTriggers = useCallback(() => {
     setTriggersNonce((n) => n + 1);
@@ -334,6 +355,128 @@ export default function WebhookTriggersView() {
       );
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleEditStart = (trigger: WebhookTrigger) => {
+    setEditingTriggerId(trigger.id);
+    setEditName(trigger.name);
+    setEditEventType(trigger.eventType);
+    setEditReplayWindowSeconds(String(trigger.replayWindowSeconds));
+    setEditError(null);
+    setActionError(null);
+    setActionSuccess(null);
+  };
+
+  const handleEditCancel = () => {
+    setEditingTriggerId(null);
+    setEditName("");
+    setEditEventType("");
+    setEditReplayWindowSeconds("");
+    setEditError(null);
+  };
+
+  const handleEditSave = async (trigger: WebhookTrigger) => {
+    if (!authToken || submitting) return;
+    setEditError(null);
+    setActionError(null);
+    setActionSuccess(null);
+    setSubmitting(true);
+
+    const payload: UpdateWebhookTriggerPayload = {};
+    let hasChanges = false;
+
+    if (editName.trim() !== trigger.name) {
+      payload.name = editName.trim();
+      hasChanges = true;
+    }
+    if (editEventType.trim() !== trigger.eventType) {
+      payload.eventType = editEventType.trim();
+      hasChanges = true;
+    }
+    const replayWindow = parseInt(editReplayWindowSeconds, 10);
+    if (!Number.isNaN(replayWindow) && replayWindow !== trigger.replayWindowSeconds) {
+      payload.replayWindowSeconds = replayWindow;
+      hasChanges = true;
+    }
+
+    if (!hasChanges) {
+      setEditError("No changes to save");
+      setSubmitting(false);
+      return;
+    }
+
+    try {
+      const updated = await updateWebhookTrigger(trigger.id, payload, authToken);
+      setTriggers((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
+      setEditingTriggerId(null);
+      setEditName("");
+      setEditEventType("");
+      setEditReplayWindowSeconds("");
+      setActionSuccess(`Trigger '${updated.triggerKey}' updated.`);
+    } catch (err) {
+      setEditError(err instanceof Error ? err.message : "Failed to update trigger.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleRotateSecretConfirm = (triggerId: number) => {
+    setRotateConfirmTriggerId(triggerId);
+    setActionError(null);
+    setActionSuccess(null);
+  };
+
+  const handleRotateSecretCancel = () => {
+    setRotateConfirmTriggerId(null);
+  };
+
+  const handleRotateSecretExecute = async (trigger: WebhookTrigger) => {
+    if (!authToken || submitting) return;
+    setActionError(null);
+    setActionSuccess(null);
+    setSubmitting(true);
+    try {
+      const updated = await rotateWebhookTriggerSecret(trigger.id, authToken);
+      setTriggers((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
+      if (updated.signingSecret) {
+        setOneTimeSecret({
+          triggerKey: updated.triggerKey,
+          secret: updated.signingSecret,
+        });
+      }
+      setRotateConfirmTriggerId(null);
+      setActionSuccess(`Signing secret rotated for '${updated.triggerKey}'.`);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Failed to rotate secret.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleTestWebhook = async () => {
+    if (!selectedTrigger || !authToken || testLoading) return;
+    setTestLoading(true);
+    setTestError(null);
+    setTestResult(null);
+    try {
+      const payloadStr = testPayload;
+      try {
+        JSON.parse(testPayload);
+      } catch {
+        setTestError("Payload must be valid JSON.");
+        setTestLoading(false);
+        return;
+      }
+      const res = await testWebhookTrigger(selectedTrigger.id, {
+        payload: payloadStr,
+        eventType: testEventType.trim() || undefined,
+      }, authToken);
+      setTestResult(res);
+    } catch (e) {
+      setTestError(e instanceof Error ? e.message : "Test failed");
+    } finally {
+      setTestLoading(false);
     }
   };
 
@@ -744,25 +887,67 @@ export default function WebhookTriggersView() {
                     </div>
 
                     <div className="flex items-center gap-1.5">
-                      <Button
-                        size="small"
-                        variant="outlined"
-                        disabled={submitting}
-                        onClick={() => void handleToggleEnabled(selectedTrigger)}
-                        startIcon={<Power className="h-3.5 w-3.5" />}
-                      >
-                        {selectedTrigger.enabled ? "Disable" : "Enable"}
-                      </Button>
-                      <Button
-                        size="small"
-                        variant="outlined"
-                        color="error"
-                        disabled={submitting}
-                        onClick={() => void handleDelete(selectedTrigger)}
-                        startIcon={<Trash2 className="h-3.5 w-3.5" />}
-                      >
-                        Delete
-                      </Button>
+                      {editingTriggerId === selectedTrigger.id ? (
+                        <>
+                          <Button
+                            size="small"
+                            variant="contained"
+                            onClick={() => void handleEditSave(selectedTrigger)}
+                            disabled={submitting}
+                            startIcon={<Check className="h-3.5 w-3.5" />}
+                          >
+                            Save
+                          </Button>
+                          <Button
+                            size="small"
+                            variant="outlined"
+                            onClick={handleEditCancel}
+                            disabled={submitting}
+                          >
+                            Cancel
+                          </Button>
+                        </>
+                      ) : (
+                        <>
+                          <Button
+                            size="small"
+                            variant="outlined"
+                            disabled={submitting}
+                            onClick={() => void handleEditStart(selectedTrigger)}
+                            startIcon={<RefreshCw className="h-3.5 w-3.5" />}
+                          >
+                            Edit
+                          </Button>
+                          <Button
+                            size="small"
+                            variant="outlined"
+                            disabled={submitting}
+                            onClick={() => void handleRotateSecretConfirm(selectedTrigger.id)}
+                            startIcon={<KeyRound className="h-3.5 w-3.5" />}
+                          >
+                            Rotate Secret
+                          </Button>
+                          <Button
+                            size="small"
+                            variant="outlined"
+                            disabled={submitting}
+                            onClick={() => void handleToggleEnabled(selectedTrigger)}
+                            startIcon={<Power className="h-3.5 w-3.5" />}
+                          >
+                            {selectedTrigger.enabled ? "Disable" : "Enable"}
+                          </Button>
+                          <Button
+                            size="small"
+                            variant="outlined"
+                            color="error"
+                            disabled={submitting}
+                            onClick={() => void handleDelete(selectedTrigger)}
+                            startIcon={<Trash2 className="h-3.5 w-3.5" />}
+                          >
+                            Delete
+                          </Button>
+                        </>
+                      )}
                     </div>
                   </div>
 
@@ -797,6 +982,204 @@ export default function WebhookTriggersView() {
                         )}
                       </button>
                     </div>
+                  </div>
+
+                  {/* Edit Trigger Form */}
+                  {editingTriggerId === selectedTrigger?.id && (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        void handleEditSave(selectedTrigger!);
+                      }}
+                      className="space-y-3 rounded-lg border border-[#243656] bg-[#0C1628] p-4"
+                    >
+                      <div className="flex items-center justify-between">
+                        <p className="text-xs font-semibold uppercase tracking-wider text-zinc-300">
+                          Edit Webhook Trigger
+                        </p>
+                        <button
+                          type="button"
+                          onClick={handleEditCancel}
+                          className="rounded p-1 text-zinc-400 hover:bg-zinc-800"
+                        >
+                          <X className="h-4 w-4" />
+                        </button>
+                      </div>
+
+                      {editError && (
+                        <div
+                          role="alert"
+                          className="flex items-center gap-2 rounded-md border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200"
+                        >
+                          <AlertCircle className="h-3.5 w-3.5 shrink-0 text-rose-400" />
+                          <span>{editError}</span>
+                        </div>
+                      )}
+
+                      <div className="grid gap-3 md:grid-cols-3">
+                        <div>
+                          <label
+                            htmlFor="wh-edit-name"
+                            className="mb-1 block text-[11px] text-zinc-400"
+                          >
+                            Display Name
+                          </label>
+                          <input
+                            id="wh-edit-name"
+                            type="text"
+                            maxLength={120}
+                            value={editName}
+                            onChange={(e) => setEditName(e.target.value)}
+                            className="h-8 w-full rounded-md border border-[#243656] bg-[#070E1B] px-2.5 text-xs text-[#F1F5FA] focus:border-[#F59E3F] focus:outline-none"
+                          />
+                        </div>
+
+                        <div>
+                          <label
+                            htmlFor="wh-edit-event-type"
+                            className="mb-1 block text-[11px] text-zinc-400"
+                          >
+                            Expected Event Type
+                          </label>
+                          <input
+                            id="wh-edit-event-type"
+                            type="text"
+                            value={editEventType}
+                            onChange={(e) => setEditEventType(e.target.value)}
+                            className="h-8 w-full rounded-md border border-[#243656] bg-[#070E1B] px-2.5 font-mono text-xs text-[#F1F5FA] focus:border-[#F59E3F] focus:outline-none"
+                          />
+                        </div>
+
+                        <div>
+                          <label
+                            htmlFor="wh-edit-replay-window"
+                            className="mb-1 block text-[11px] text-zinc-400"
+                          >
+                            Replay Window (30–3600 sec)
+                          </label>
+                          <input
+                            id="wh-edit-replay-window"
+                            type="number"
+                            min={30}
+                            max={3600}
+                            value={editReplayWindowSeconds}
+                            onChange={(e) => setEditReplayWindowSeconds(e.target.value)}
+                            className="h-8 w-full rounded-md border border-[#243656] bg-[#070E1B] px-2.5 font-mono text-xs text-[#F1F5FA] focus:border-[#F59E3F] focus:outline-none"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="flex justify-end gap-2 pt-1">
+                        <Button
+                          type="button"
+                          variant="text"
+                          size="small"
+                          onClick={handleEditCancel}
+                        >
+                          Cancel
+                        </Button>
+                        <Button
+                          type="submit"
+                          variant="contained"
+                          size="small"
+                          disabled={submitting}
+                        >
+                          {submitting ? "Saving..." : "Save Changes"}
+                        </Button>
+                      </div>
+                    </form>
+                  )}
+
+                  {/* Rotate Secret Confirmation Dialog */}
+                  {rotateConfirmTriggerId === selectedTrigger?.id && (
+                    <div
+                      role="alertdialog"
+                      className="rounded-lg border border-rose-500/40 bg-rose-500/10 p-4"
+                    >
+                      <div className="flex items-start gap-3">
+                        <ShieldAlert className="h-5 w-5 shrink-0 text-rose-400 mt-0.5" />
+                        <div className="flex-1">
+                          <p className="font-semibold text-rose-200">
+                            Rotate signing secret for &apos;{selectedTrigger.name}&apos;?
+                          </p>
+                          <p className="mt-1 text-xs text-rose-200/90">
+                            This will immediately invalidate the current HMAC-SHA256 secret. All
+                            in-flight and future deliveries signed with the old secret will be
+                            rejected. A new CSPRNG secret will be generated and shown once.
+                          </p>
+                        </div>
+                      </div>
+                      <div className="mt-4 flex justify-end gap-2">
+                        <Button
+                          size="small"
+                          variant="outlined"
+                          onClick={handleRotateSecretCancel}
+                          disabled={submitting}
+                        >
+                          Cancel
+                        </Button>
+                        <Button
+                          size="small"
+                          variant="contained"
+                          color="error"
+                          onClick={() => void handleRotateSecretExecute(selectedTrigger!)}
+                          disabled={submitting}
+                        >
+                          {submitting ? "Rotating..." : "Rotate Secret"}
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Test Trigger (simulation) */}
+                  <div className="space-y-3 rounded-lg border border-[#1B2B48] bg-[#070E1B] p-4">
+                    <p className="text-xs font-semibold text-[#F1F5FA]">Test Trigger (simulation)</p>
+                    <div className="rounded border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+                      Test only — no workflow execution will be created.
+                    </div>
+                    <div className="space-y-2">
+                      <label className="block text-[11px] text-zinc-400">Event type</label>
+                      <input
+                        className="w-full rounded border border-[#1B2B48] bg-[#0A1628] px-2 py-1.5 text-xs text-[#F1F5FA]"
+                        value={testEventType}
+                        onChange={(e) => setTestEventType(e.target.value)}
+                        placeholder="e.g. ping"
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <label className="block text-[11px] text-zinc-400">Sample JSON payload</label>
+                      <textarea
+                        className="w-full min-h-[100px] rounded border border-[#1B2B48] bg-[#0A1628] px-2 py-1.5 text-xs text-[#F1F5FA] font-mono"
+                        value={testPayload}
+                        onChange={(e) => setTestPayload(e.target.value)}
+                      />
+                    </div>
+                    <Button
+                      variant="contained"
+                      size="small"
+                      disabled={testLoading || !authToken}
+                      onClick={() => void handleTestWebhook()}
+                    >
+                      {testLoading ? "Testing..." : "Run Test"}
+                    </Button>
+                    {testError && (
+                      <div role="alert" className="rounded border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+                        {testError}
+                      </div>
+                    )}
+                    {testResult && (
+                      <div className={`rounded border px-3 py-2 text-xs ${testResult.valid ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-200" : "border-rose-500/40 bg-rose-500/10 text-rose-200"}`}>
+                        <p className="font-semibold">{testResult.valid ? "Valid (test passed)" : "Invalid (test found issues)"}</p>
+                        <p className="mt-1 text-[11px] opacity-80">Trigger enabled: {String(testResult.triggerEnabled)} | Signature mode: {testResult.signatureMode}</p>
+                        {testResult.issues && testResult.issues.length > 0 && (
+                          <ul className="mt-2 list-disc pl-4 space-y-1">
+                            {testResult.issues.map((issue, idx) => (
+                              <li key={idx}><span className="font-mono">{issue.stage}:</span> {issue.message}</li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   {/* Delivery Audit History */}
