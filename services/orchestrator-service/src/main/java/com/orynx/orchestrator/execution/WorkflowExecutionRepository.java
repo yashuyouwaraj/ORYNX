@@ -38,6 +38,20 @@ public interface WorkflowExecutionRepository extends JpaRepository<WorkflowExecu
             String idempotencyKey
     );
 
+    @Query("""
+            select e from WorkflowExecution e
+            join fetch e.workflow w
+            where e.parentExecutionId = :parentExecutionId
+              and w.userId = :userId
+            order by e.startedAt desc, e.id desc
+            """)
+    List<WorkflowExecution> findByParentExecutionIdAndWorkflow_UserIdOrderByStartedAtDescIdDesc(
+            @Param("parentExecutionId") Long parentExecutionId,
+            @Param("userId") Long userId);
+
+    @Query("select e from WorkflowExecution e join fetch e.workflow w where e.id in :ids")
+    List<WorkflowExecution> findAllByIdWithWorkflow(@Param("ids") Collection<Long> ids);
+
     long countByWorkflowIdAndStatusIn(Long workflowId, Collection<WorkflowStatus> statuses);
 
     /**

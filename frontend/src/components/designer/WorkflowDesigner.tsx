@@ -28,6 +28,7 @@ import {
   Download,
   ExternalLink,
   History,
+  Link2,
   Maximize2,
   PanelLeft,
   PanelRight,
@@ -57,6 +58,7 @@ import {
 import NodeInspector from "@/components/designer/NodeInspector";
 import NodePalette from "@/components/designer/NodePalette";
 import TriggerConfigurationPanel from "@/components/designer/TriggerConfigurationPanel";
+import ChainConfigurationPanel from "@/components/designer/ChainConfigurationPanel";
 import TaskNode, { type TaskFlowNode } from "@/components/designer/TaskNode";
 import AppShell from "@/components/shell/AppShell";
 import { ErrorState } from "@/components/ui/StateViews";
@@ -161,6 +163,7 @@ function WorkflowDesignerInner() {
   const [saving, setSaving] = useState(false);
   const [triggerMode, setTriggerMode] = useState<WorkflowTriggerMode>("MANUAL");
   const [triggerPanelOpen, setTriggerPanelOpen] = useState(false);
+  const [chainPanelOpen, setChainPanelOpen] = useState(false);
   const [triggerDirty, setTriggerDirty] = useState(false);
   const [triggerSummaryState, setTriggerSummaryState] = useState<{
     workflowId: number | null;
@@ -893,6 +896,15 @@ function WorkflowDesignerInner() {
               <ExternalLink className="h-3 w-3" aria-hidden="true" />
             </Link>
           )}
+          <button
+            type="button"
+            onClick={() => setChainPanelOpen(true)}
+            className="ml-2 inline-flex items-center gap-1 rounded border border-[#344D78] bg-[#12203A] px-2 py-1 text-[11px] font-medium text-[#F1F5FA] hover:border-[#F59E3F]"
+            title="Configure workflow chain (run after another workflow completes)"
+          >
+            <Link2 className="h-3 w-3 text-[#F7B267]" aria-hidden="true" />
+            Chain
+          </button>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -1107,6 +1119,17 @@ function WorkflowDesignerInner() {
         onSummaryChange={handleTriggerSummaryChange}
         onDirtyChange={setTriggerDirty}
         onRunWorkflow={() => void handleRunWorkflow()}
+      />
+
+      <ChainConfigurationPanel
+        open={chainPanelOpen}
+        onClose={() => setChainPanelOpen(false)}
+        currentWorkflowId={workflowId}
+        dependsOnWorkflowId={draft.dependsOnWorkflowId ?? null}
+        autoTriggerOnDependency={draft.autoTriggerOnDependency === true}
+        onChange={(patch) => {
+          setDraftMeta(patch);
+        }}
       />
 
       {/* Mobile / Narrow Drawers */}

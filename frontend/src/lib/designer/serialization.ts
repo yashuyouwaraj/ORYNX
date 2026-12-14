@@ -184,6 +184,11 @@ export function definitionToDesignerDraft(
   return {
     name: definition.name ?? "",
     goal: definition.goal ?? "",
+    dependsOnWorkflowId:
+      typeof definition.dependsOnWorkflowId === "number" && Number.isFinite(definition.dependsOnWorkflowId)
+        ? definition.dependsOnWorkflowId
+        : null,
+    autoTriggerOnDependency: definition.autoTriggerOnDependency === true,
     nodes,
     edges,
   };

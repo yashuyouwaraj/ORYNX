@@ -332,4 +332,7 @@ The `trigger_source` field on workflow executions indicates how the execution wa
 | `HUMAN_WAIT_RESUME` | Resumed after human approval |
 | `PAUSED_RESUME` | Resumed after pause |
 
+Execution responses may include chain metadata: `parentExecutionId`, `triggerSource`, `chainDepth` (and related fields).  
+`GET /api/v1/workflows/{workflowId}/executions/{executionId}/children` (authenticated) returns child executions triggered by that execution (owner-scoped).
+
 All trigger endpoints require authentication (Bearer JWT). Webhook ingress and public form endpoints are unauthenticated but validated via HMAC and Idempotency-Key respectively.

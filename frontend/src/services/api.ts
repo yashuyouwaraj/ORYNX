@@ -641,6 +641,19 @@ export const getWorkflowExecutionTasks = async (
   return unwrapPageEnvelope(data, 0, 200).content;
 };
 
+export const getWorkflowExecutionChildren = async (
+  workflowId: number,
+  executionId: number,
+  token?: string,
+): Promise<WorkflowExecution[]> => {
+  const response = await fetchWithCorrelation(
+    `${API_BASE_URL}/api/v1/workflows/${workflowId}/executions/${executionId}/children`,
+    token,
+    "Failed to fetch child executions",
+  );
+  return response.json();
+};
+
 export const verifyUserProfile = async (
   token?: string,
 ): Promise<ApiEnvelope<string>> => {

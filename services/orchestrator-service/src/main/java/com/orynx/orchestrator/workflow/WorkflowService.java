@@ -174,6 +174,7 @@ public class WorkflowService {
                     savedWorkflow.getGoal(),
                     savedWorkflow.getScheduledAt(),
                     dependsOn != null ? dependsOn.getId() : null,
+                    savedWorkflow.getAutoTriggerOnDependency(),
                     canonicalTasks,
                     userId
             );
@@ -721,23 +722,11 @@ public class WorkflowService {
     public List<WorkflowExecutionResponse> getWorkflowExecutionHistory(Long workflowId, Long userId) {
         getWorkflow(workflowId, userId);
 
-        return workflowExecutionRepository
-                .findByWorkflowIdOrderByStartedAtDesc(workflowId)
-                .stream()
-                .map(execution ->
-                        WorkflowExecutionResponse.builder()
-                                .id(execution.getId())
-                                .status(execution.getStatus())
-                                .startedAt(execution.getStartedAt())
-                                .completedAt(execution.getCompletedAt())
-                                .durationMs(execution.getDurationMs())
-                                .executionGeneration(execution.getExecutionGeneration())
-                                .versionId(execution.getVersionId())
-                                .versionNumber(execution.getVersionNumber())
-                                .inputJson(execution.getInputJson())
-                                .outputJson(execution.getOutputJson())
-                                .build()
-                )
+        List<WorkflowExecution> executions = workflowExecutionRepository
+                .findByWorkflowIdOrderByStartedAtDesc(workflowId);
+        java.util.Map<Long, Long> parentMap = buildParentWorkflowIdMap(executions);
+        return executions.stream()
+                .map(ex -> toExecutionResponse(ex, parentMap))
                 .toList();
     }
 
@@ -753,22 +742,9 @@ public class WorkflowService {
                 PaginationUtils.EXECUTION_SORT_FIELDS
         );
 
-        return workflowExecutionRepository
-                .findByWorkflowId(workflowId, normalized)
-                .map(execution ->
-                        WorkflowExecutionResponse.builder()
-                                .id(execution.getId())
-                                .status(execution.getStatus())
-                                .startedAt(execution.getStartedAt())
-                                .completedAt(execution.getCompletedAt())
-                                .durationMs(execution.getDurationMs())
-                                .executionGeneration(execution.getExecutionGeneration())
-                                .versionId(execution.getVersionId())
-                                .versionNumber(execution.getVersionNumber())
-                                .inputJson(execution.getInputJson())
-                                .outputJson(execution.getOutputJson())
-                                .build()
-                );
+        Page<WorkflowExecution> page = workflowExecutionRepository.findByWorkflowId(workflowId, normalized);
+        java.util.Map<Long, Long> parentMap = buildParentWorkflowIdMap(page.getContent());
+        return page.map(ex -> toExecutionResponse(ex, parentMap));
     }
 
     public WorkflowAnalyticsResponse getWorkflowAnalytics(Long workflowId) {
@@ -1428,6 +1404,12 @@ public class WorkflowService {
                         .build())
                 .toList();
 
+        Boolean resolvedAutoTrigger = dependsOn == null
+                ? Boolean.FALSE
+                : (request.getAutoTriggerOnDependency() != null
+                        ? Boolean.TRUE.equals(request.getAutoTriggerOnDependency())
+                        : Boolean.TRUE.equals(workflow.getAutoTriggerOnDependency()));
+
         com.orynx.orchestrator.workflow.version.WorkflowVersion savedVersion = persistNewVersion(
                 workflow,
                 nextVersion,
@@ -1435,6 +1417,7 @@ public class WorkflowService {
                 request.getGoal().trim(),
                 request.getScheduledAt(),
                 dependsOn != null ? dependsOn.getId() : null,
+                resolvedAutoTrigger,
                 canonicalTasks,
                 userId
         );
@@ -1446,11 +1429,7 @@ public class WorkflowService {
             workflow.setScheduled(request.getScheduledAt() != null);
         }
         workflow.setDependsOnWorkflow(dependsOn);
-        if (dependsOn == null) {
-            workflow.setAutoTriggerOnDependency(false);
-        } else if (request.getAutoTriggerOnDependency() != null) {
-            workflow.setAutoTriggerOnDependency(Boolean.TRUE.equals(request.getAutoTriggerOnDependency()));
-        }
+        workflow.setAutoTriggerOnDependency(resolvedAutoTrigger);
         workflow.setCurrentVersion(nextVersion);
         workflow.setCurrentVersionId(savedVersion.getId());
         workflowRepository.save(workflow);
@@ -1915,6 +1894,7 @@ public class WorkflowService {
             String goal,
             java.time.LocalDateTime scheduledAt,
             Long dependsOnWorkflowId,
+            Boolean autoTriggerOnDependency,
             List<TaskExecutionRequest> canonicalTasks,
             Long userId
     ) {
@@ -1924,6 +1904,7 @@ public class WorkflowService {
                         .goal(goal)
                         .scheduledAt(scheduledAt != null ? scheduledAt.toString() : null)
                         .dependsOnWorkflowId(dependsOnWorkflowId)
+                        .autoTriggerOnDependency(autoTriggerOnDependency)
                         .tasks(canonicalTasks)
                         .build();
         String defJson = toJsonSafe(definition);
@@ -2260,18 +2241,8 @@ public class WorkflowService {
         getWorkflow(workflowId, UserContext.getUserId());
         WorkflowExecution execution = workflowExecutionRepository.findByIdAndWorkflowId(executionId, workflowId)
                 .orElseThrow(() -> new WorkflowNotFoundException("Execution " + executionId + " not found for workflow " + workflowId));
-        return WorkflowExecutionResponse.builder()
-                .id(execution.getId())
-                .status(execution.getStatus())
-                .startedAt(execution.getStartedAt())
-                .completedAt(execution.getCompletedAt())
-                .durationMs(execution.getDurationMs())
-                .executionGeneration(execution.getExecutionGeneration())
-                .versionId(execution.getVersionId())
-                .versionNumber(execution.getVersionNumber())
-                .inputJson(execution.getInputJson())
-                .outputJson(execution.getOutputJson())
-                .build();
+        java.util.Map<Long, Long> parentMap = buildParentWorkflowIdMap(java.util.List.of(execution));
+        return toExecutionResponse(execution, parentMap);
     }
 
     @Transactional(readOnly = true)
@@ -2280,6 +2251,22 @@ public class WorkflowService {
         workflowExecutionRepository.findByIdAndWorkflowId(executionId, workflowId)
                 .orElseThrow(() -> new WorkflowNotFoundException("Execution " + executionId + " not found for workflow " + workflowId));
         return loadTasksForExecution(workflow, executionId);
+    }
+
+    @Transactional(readOnly = true)
+    public List<WorkflowExecutionResponse> getChildExecutions(Long workflowId, Long executionId) {
+        Long userId = UserContext.getUserId();
+        Workflow workflow = getWorkflow(workflowId, userId);
+        workflowExecutionRepository.findByIdAndWorkflowId(executionId, workflowId)
+                .orElseThrow(() -> new WorkflowNotFoundException("Execution " + executionId + " not found for workflow " + workflowId));
+        List<WorkflowExecution> children = workflowExecutionRepository
+                .findByParentExecutionIdAndWorkflow_UserIdOrderByStartedAtDescIdDesc(executionId, userId);
+        // parent is the current execution in current workflow
+        java.util.Map<Long, Long> parentMap = new java.util.HashMap<>();
+        parentMap.put(executionId, workflowId);
+        return children.stream()
+                .map(ch -> toExecutionResponse(ch, parentMap))
+                .toList();
     }
 
     private List<WorkflowTask> loadTasksForExecution(Workflow workflow, Long executionId) {
@@ -2628,8 +2615,22 @@ public class WorkflowService {
     }
 
     private WorkflowExecutionResponse toExecutionResponse(WorkflowExecution execution) {
+        java.util.Map<Long, Long> parentMap = java.util.Collections.emptyMap();
+        if (execution.getParentExecutionId() != null) {
+            parentMap = buildParentWorkflowIdMap(java.util.List.of(execution));
+        }
+        return toExecutionResponse(execution, parentMap);
+    }
+
+    private WorkflowExecutionResponse toExecutionResponse(WorkflowExecution execution, java.util.Map<Long, Long> parentWorkflowIdByExecId) {
+        Long wfId = execution.getWorkflow() != null ? execution.getWorkflow().getId() : null;
+        Long parentWfId = null;
+        if (execution.getParentExecutionId() != null && parentWorkflowIdByExecId != null) {
+            parentWfId = parentWorkflowIdByExecId.get(execution.getParentExecutionId());
+        }
         return WorkflowExecutionResponse.builder()
                 .id(execution.getId())
+                .workflowId(wfId)
                 .status(execution.getStatus())
                 .startedAt(execution.getStartedAt())
                 .completedAt(execution.getCompletedAt())
@@ -2640,9 +2641,25 @@ public class WorkflowService {
                 .inputJson(execution.getInputJson())
                 .outputJson(execution.getOutputJson())
                 .parentExecutionId(execution.getParentExecutionId())
+                .parentWorkflowId(parentWfId)
                 .triggerSource(execution.getTriggerSource())
                 .chainDepth(execution.getChainDepth())
                 .build();
+    }
+
+    private java.util.Map<Long, Long> buildParentWorkflowIdMap(java.util.Collection<WorkflowExecution> executions) {
+        java.util.Set<Long> parentIds = executions.stream()
+                .map(WorkflowExecution::getParentExecutionId)
+                .filter(java.util.Objects::nonNull)
+                .collect(java.util.stream.Collectors.toSet());
+        if (parentIds.isEmpty()) return java.util.Collections.emptyMap();
+        java.util.Map<Long, Long> map = new java.util.HashMap<>();
+        for (WorkflowExecution pe : workflowExecutionRepository.findAllByIdWithWorkflow(parentIds)) {
+            if (pe.getWorkflow() != null) {
+                map.put(pe.getId(), pe.getWorkflow().getId());
+            }
+        }
+        return map;
     }
 
     private Map<String, Object> parseInputMap(String inputJson) {

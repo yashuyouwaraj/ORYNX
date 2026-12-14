@@ -44,6 +44,7 @@ import {
   getTimelineEvents,
   getWorkflowAnalyticsById,
   getWorkflowById,
+  getWorkflowExecutionChildren,
   getWorkflowExecutionTasks,
   getWorkflowExecutionsPage,
   getWorkflowTasks,
@@ -79,6 +80,7 @@ import type {
 } from "@/types/workflow";
 import {
   formatDurationMs,
+  formatEpochTimestamp,
   parseWorkflowIdParam,
 } from "@/utils/workflowDetailHelpers";
 import {
@@ -135,6 +137,9 @@ export default function WorkflowDetailView({
   const [executionTasksError, setExecutionTasksError] = useState<string | null>(
     null,
   );
+  const [childExecutions, setChildExecutions] = useState<WorkflowExecution[]>([]);
+  const [childExecLoading, setChildExecLoading] = useState<boolean>(false);
+  const [childExecError, setChildExecError] = useState<string | null>(null);
   const [runModalOpen, setRunModalOpen] = useState(false);
   const [runVersionInput, setRunVersionInput] = useState<string>("");
   const [runJsonInput, setRunJsonInput] = useState<string>("{}");
@@ -517,13 +522,17 @@ export default function WorkflowDetailView({
       setSelectedTaskId(null);
       setSelectedExecutionId(execId);
       setExecutionTasksError(null);
+      setChildExecError(null);
       if (execId === null) {
         setExecutionTasks(null);
         setExecutionTasksLoading(false);
+        setChildExecutions([]);
+        setChildExecLoading(false);
         void loadPinnedVersionTasks(null);
         return;
       }
       setExecutionTasksLoading(true);
+      setChildExecLoading(true);
       const token = getStoredToken();
       void getWorkflowExecutionTasks(workflowId, execId, token)
         .then((execTaskList) => {
@@ -542,6 +551,21 @@ export default function WorkflowDetailView({
         .finally(() => {
           if (reqGen === execTasksReqGenRef.current) {
             setExecutionTasksLoading(false);
+          }
+        });
+      void getWorkflowExecutionChildren(workflowId, execId, token)
+        .then((children) => {
+          if (reqGen !== execTasksReqGenRef.current) return;
+          setChildExecutions(Array.isArray(children) ? children : []);
+        })
+        .catch((err) => {
+          if (reqGen !== execTasksReqGenRef.current) return;
+          setChildExecutions([]);
+          setChildExecError(err instanceof Error ? err.message : "Failed to load child executions");
+        })
+        .finally(() => {
+          if (reqGen === execTasksReqGenRef.current) {
+            setChildExecLoading(false);
           }
         });
       const matched = executions.find((e) => e.id === execId);
@@ -590,7 +614,9 @@ export default function WorkflowDetailView({
 
   const selectedExecution =
     selectedExecutionId !== null
-      ? executions.find((e) => e.id === selectedExecutionId) ?? null
+      ? executions.find((e) => e.id === selectedExecutionId) ??
+        childExecutions.find((e) => e.id === selectedExecutionId) ??
+        null
       : null;
   const displayedTasks =
     selectedExecutionId !== null && executionTasks
@@ -1013,6 +1039,61 @@ export default function WorkflowDetailView({
                               </pre>
                             </div>
                           )}
+                          {(selExec.parentExecutionId != null || selExec.triggerSource) && (
+                            <div className="mt-2 rounded border border-[#243656] bg-[#0B1324] p-2 text-[11px] text-slate-300">
+                              <div className="font-medium text-slate-200 mb-1">Chain</div>
+                              <div>Trigger: {selExec.triggerSource || "MANUAL"}</div>
+                              {typeof selExec.chainDepth === "number" && <div>Depth: {selExec.chainDepth}</div>}
+                              {selExec.parentExecutionId != null && (
+                                <div className="mt-1 flex flex-wrap items-center gap-1">
+                                  <span>Parent execution: #{selExec.parentExecutionId}</span>
+                                  {selExec.parentWorkflowId ? (
+                                    <Link
+                                      href={`/workflows/${selExec.parentWorkflowId}`}
+                                      className="text-[#F7B267] hover:underline"
+                                    >
+                                      (open parent workflow)
+                                    </Link>
+                                  ) : (
+                                    <span className="text-slate-500 ml-1">(parent workflow unknown)</span>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          )}
+                          <div className="mt-2 rounded border border-[#243656] bg-[#0B1324] p-2 text-[11px] text-slate-300">
+                            <div className="font-medium text-slate-200 mb-1">Child executions (triggered by this run)</div>
+                            {childExecLoading ? <div className="text-slate-400">Loading children…</div> : null}
+                            {childExecError ? <div className="text-red-300">{childExecError}</div> : null}
+                            {!childExecLoading && !childExecError && childExecutions.length === 0 ? (
+                              <div className="text-slate-400">No child executions recorded.</div>
+                            ) : null}
+                            {!childExecLoading && !childExecError && childExecutions.length > 0 ? (
+                              <ul className="space-y-1">
+                                {childExecutions.map((ch) => (
+                                  <li key={ch.id} className="flex flex-wrap items-center gap-2">
+                                    <span className="font-mono">#{ch.id}</span>
+                                    <StatusBadge status={ch.status} label={ch.status} size="sm" />
+                                    <span className="text-slate-400">{formatEpochTimestamp(ch.startedAt)}</span>
+                                    {ch.workflowId && ch.workflowId !== workflowId ? (
+                                      <Link href={`/workflows/${ch.workflowId}`} className="text-[#F7B267] hover:underline text-[10px]">
+                                        open workflow
+                                      </Link>
+                                    ) : ch.workflowId === workflowId ? (
+                                      <button
+                                        type="button"
+                                        className="text-[#F7B267] hover:underline text-[10px]"
+                                        // eslint-disable-next-line react-hooks/refs
+                                        onClick={() => handleSelectExecution(ch.id)}
+                                      >
+                                        select here
+                                      </button>
+                                    ) : null}
+                                  </li>
+                                ))}
+                              </ul>
+                            ) : null}
+                          </div>
                         </div>
                       ) : null;
                     })()}

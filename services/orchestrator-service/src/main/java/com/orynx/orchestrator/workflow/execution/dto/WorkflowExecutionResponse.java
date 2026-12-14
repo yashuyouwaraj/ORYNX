@@ -10,6 +10,7 @@ import lombok.*;
 @Builder
 public class WorkflowExecutionResponse {
     private Long id;
+    private Long workflowId;
     private WorkflowStatus status;
     private Long startedAt;
     private Long completedAt;
@@ -20,6 +21,7 @@ public class WorkflowExecutionResponse {
     private String inputJson;
     private String outputJson;
     private Long parentExecutionId;
+    private Long parentWorkflowId;
     private String triggerSource;
     private Integer chainDepth;
 }
