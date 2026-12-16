@@ -39,7 +39,10 @@ public class DagValidator {
     public static final double MIN_RETRY_MULTIPLIER = 1.0;
     public static final double MAX_RETRY_MULTIPLIER = 10.0;
 
-    public static final Set<String> ALLOWED_TASK_TYPES = Set.of("NOOP", "ECHO", "TRANSFORM", "SIMULATED", "HTTP_CALL", "HUMAN_WAIT");
+    public static final Set<String> ALLOWED_TASK_TYPES = Set.of(
+            "NOOP", "ECHO", "TRANSFORM", "SIMULATED", "HTTP_CALL", "HUMAN_WAIT",
+            "IF_ELSE", "SWITCH", "MERGE", "LOOP", "WAIT", "CALL_WORKFLOW", "DATA_MAP", "CSV_PARSE", "HTML_EXTRACT"
+    );
     public static final String DEFAULT_PRIORITY = "NORMAL";
     public static final Set<String> ALLOWED_PRIORITIES = Set.of("LOW", "NORMAL", "HIGH", "CRITICAL");
     public static final Set<String> ALLOWED_HUMAN_WAIT_TYPES = Set.of("APPROVAL", "SIGNAL");
@@ -207,6 +210,10 @@ public class DagValidator {
                 }
                 if ("HUMAN_WAIT".equals(taskType)) {
                     validateHumanWaitConfig(key, req.getConfig());
+                } else if ("IF_ELSE".equals(taskType) || "SWITCH".equals(taskType) || "MERGE".equals(taskType)
+                        || "LOOP".equals(taskType) || "WAIT".equals(taskType) || "CALL_WORKFLOW".equals(taskType)
+                        || "DATA_MAP".equals(taskType) || "CSV_PARSE".equals(taskType) || "HTML_EXTRACT".equals(taskType)) {
+                    validatePhase3TaskConfig(key, taskType, req.getConfig());
                 }
             }
             validateMemoryWritesConfig(key, req.getAgentKey(), req.getConfig());
@@ -415,6 +422,74 @@ public class DagValidator {
             );
         }
         return upper;
+    }
+
+    private void validatePhase3TaskConfig(String key, String taskType, Map<String, Object> config) {
+        Map<String, Object> cfg = config != null ? config : Map.of();
+        switch (taskType) {
+            case "IF_ELSE" -> {
+                if (!(cfg.get("condition") instanceof Map<?, ?> cond) || cond.isEmpty()) {
+                    throw new IllegalArgumentException("IF_ELSE task '" + key + "' requires a non-empty 'condition' object");
+                }
+            }
+            case "SWITCH" -> {
+                if (!(cfg.get("cases") instanceof List<?> cases) || cases.isEmpty()) {
+                    throw new IllegalArgumentException("SWITCH task '" + key + "' requires a non-empty 'cases' list");
+                }
+            }
+            case "MERGE" -> {
+                Object modeObj = cfg.get("mode");
+                if (modeObj != null) {
+                    String mode = String.valueOf(modeObj).trim().toUpperCase(Locale.ROOT);
+                    if (!Set.of("COMBINE_OBJECTS", "COLLECT_ARRAY", "FIRST_COMPLETED").contains(mode)) {
+                        throw new IllegalArgumentException("MERGE task '" + key + "' has unsupported mode '" + mode + "'");
+                    }
+                }
+            }
+            case "LOOP" -> {
+                if (cfg.get("maxIterations") instanceof Number n) {
+                    int maxIter = n.intValue();
+                    if (maxIter < 1 || maxIter > 1000) {
+                        throw new IllegalArgumentException("LOOP task '" + key + "' maxIterations must be between 1 and 1000");
+                    }
+                }
+            }
+            case "WAIT" -> {
+                boolean hasDuration = cfg.get("durationSeconds") instanceof Number;
+                boolean hasResumeAt = cfg.get("resumeAt") instanceof String s && !s.isBlank();
+                if (!hasDuration && !hasResumeAt) {
+                    throw new IllegalArgumentException("WAIT task '" + key + "' requires 'durationSeconds' or 'resumeAt'");
+                }
+                if (cfg.get("durationSeconds") instanceof Number num) {
+                    long sec = num.longValue();
+                    if (sec < MIN_HUMAN_WAIT_TIMEOUT_SECONDS || sec > MAX_HUMAN_WAIT_TIMEOUT_SECONDS) {
+                        throw new IllegalArgumentException(
+                                "WAIT task '" + key + "' durationSeconds must be between "
+                                        + MIN_HUMAN_WAIT_TIMEOUT_SECONDS + " and " + MAX_HUMAN_WAIT_TIMEOUT_SECONDS);
+                    }
+                }
+            }
+            case "CALL_WORKFLOW" -> {
+                if (!(cfg.get("targetWorkflowId") instanceof Number num) || num.longValue() <= 0) {
+                    throw new IllegalArgumentException("CALL_WORKFLOW task '" + key + "' requires positive 'targetWorkflowId'");
+                }
+            }
+            case "DATA_MAP" -> {
+                if (!(cfg.get("mappings") instanceof List<?> mappings) || mappings.isEmpty()) {
+                    throw new IllegalArgumentException("DATA_MAP task '" + key + "' requires a non-empty 'mappings' list");
+                }
+            }
+            case "CSV_PARSE" -> {
+                if (cfg.get("maxRows") instanceof Number n && (n.intValue() < 1 || n.intValue() > 5000)) {
+                    throw new IllegalArgumentException("CSV_PARSE task '" + key + "' maxRows must be between 1 and 5000");
+                }
+            }
+            case "HTML_EXTRACT" -> {
+                if (!(cfg.get("selectors") instanceof List<?> selectors) || selectors.isEmpty() || selectors.size() > 32) {
+                    throw new IllegalArgumentException("HTML_EXTRACT task '" + key + "' requires 1..32 'selectors'");
+                }
+            }
+        }
     }
 
     private void validateHumanWaitConfig(String key, Map<String, Object> config) {

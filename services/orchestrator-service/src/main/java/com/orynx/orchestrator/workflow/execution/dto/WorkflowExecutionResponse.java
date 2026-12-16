@@ -24,4 +24,5 @@ public class WorkflowExecutionResponse {
     private Long parentWorkflowId;
     private String triggerSource;
     private Integer chainDepth;
+    private String idempotencyKey;
 }

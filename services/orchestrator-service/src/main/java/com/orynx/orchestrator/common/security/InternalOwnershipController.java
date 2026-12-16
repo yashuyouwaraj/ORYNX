@@ -11,11 +11,17 @@ import com.orynx.orchestrator.common.exception.WorkflowNotFoundException;
 import com.orynx.orchestrator.execution.WorkflowExecution;
 import com.orynx.orchestrator.execution.WorkflowExecutionRepository;
 import com.orynx.orchestrator.workflow.WorkflowRepository;
+import com.orynx.orchestrator.workflow.WorkflowService;
+import com.orynx.orchestrator.workflow.dto.StartWorkflowExecutionRequest;
+import com.orynx.orchestrator.workflow.execution.dto.WorkflowExecutionResponse;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Internal service-to-service ownership verification endpoints protected by
@@ -31,6 +37,9 @@ public class InternalOwnershipController {
     private final WorkflowRepository workflowRepository;
     private final WorkflowExecutionRepository workflowExecutionRepository;
     private final AgentRepository agentRepository;
+
+    @Autowired(required = false)
+    private WorkflowService workflowService;
 
     public InternalOwnershipController(
             WorkflowRepository workflowRepository,
@@ -90,6 +99,87 @@ public class InternalOwnershipController {
         body.put("owned", true);
         body.put("agentKey", agent.getAgentKey());
         body.put("status", agent.getStatus() != null ? agent.getStatus().name() : null);
+        return ResponseEntity.ok(body);
+    }
+
+    @PostMapping("/workflows/{targetWorkflowId}/call-workflow")
+    @SuppressWarnings("unchecked")
+    public ResponseEntity<Map<String, Object>> callChildWorkflow(
+            @PathVariable Long targetWorkflowId,
+            @RequestBody(required = false) Map<String, Object> payload
+    ) {
+        Long userId = requireTenantUserId();
+        if (workflowService == null) {
+            throw new IllegalStateException("WorkflowService unavailable");
+        }
+        Map<String, Object> req = payload != null ? payload : Map.of();
+        Long parentExecutionId = req.get("parentExecutionId") instanceof Number n ? n.longValue() : null;
+        Integer versionNumber = req.get("versionNumber") instanceof Number n ? n.intValue() : null;
+        String idempotencyKey = req.get("idempotencyKey") != null ? String.valueOf(req.get("idempotencyKey")) : null;
+        Map<String, Object> input = req.get("input") instanceof Map<?, ?> m
+                ? new LinkedHashMap<>((Map<String, Object>) m)
+                : Map.of();
+
+        int nextDepth = 0;
+        if (parentExecutionId != null) {
+            WorkflowExecution parent = workflowExecutionRepository.findById(parentExecutionId)
+                    .filter(e -> e.getWorkflow() != null && userId.equals(e.getWorkflow().getUserId()))
+                    .orElseThrow(() -> new WorkflowNotFoundException("Parent execution not found: " + parentExecutionId));
+            if (parent.getWorkflow().getId().equals(targetWorkflowId)) {
+                throw new IllegalArgumentException("CALL_WORKFLOW cannot invoke its own workflow (cycle protection)");
+            }
+            if (parent.getChainDepth() >= 5) {
+                throw new IllegalStateException("CALL_WORKFLOW exceeds maximum chain depth of 5");
+            }
+            // Indirect cycle protection: walk ancestor chain up to 6 hops
+            Set<Long> visitedExecIds = new HashSet<>();
+            WorkflowExecution cursor = parent;
+            for (int hop = 0; hop < 6 && cursor != null && cursor.getParentExecutionId() != null; hop++) {
+                if (!visitedExecIds.add(cursor.getId())) {
+                    break;
+                }
+                Long ancestorExecId = cursor.getParentExecutionId();
+                WorkflowExecution ancestor = workflowExecutionRepository.findById(ancestorExecId).orElse(null);
+                if (ancestor == null) {
+                    break;
+                }
+                if (ancestor.getWorkflow() != null && targetWorkflowId.equals(ancestor.getWorkflow().getId())) {
+                    throw new IllegalArgumentException("CALL_WORKFLOW cycle detected for workflow " + targetWorkflowId);
+                }
+                cursor = ancestor;
+            }
+            nextDepth = parent.getChainDepth() + 1;
+        }
+
+        StartWorkflowExecutionRequest startReq = new StartWorkflowExecutionRequest();
+        startReq.setVersionNumber(versionNumber);
+        startReq.setInput(input);
+
+        WorkflowExecutionResponse child = parentExecutionId != null
+                ? workflowService.startChainedExecution(
+                        targetWorkflowId,
+                        startReq,
+                        userId,
+                        idempotencyKey,
+                        parentExecutionId,
+                        nextDepth
+                )
+                : workflowService.startTriggeredExecution(
+                        targetWorkflowId,
+                        startReq,
+                        userId,
+                        false,
+                        idempotencyKey,
+                        "WORKFLOW_CHAIN"
+                );
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("childExecutionId", child.getId());
+        body.put("workflowId", targetWorkflowId);
+        body.put("parentExecutionId", child.getParentExecutionId());
+        body.put("chainDepth", child.getChainDepth());
+        body.put("status", child.getStatus());
+        body.put("versionNumber", child.getVersionNumber());
         return ResponseEntity.ok(body);
     }
 

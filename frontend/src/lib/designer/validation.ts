@@ -56,6 +56,15 @@ const ALLOWED_TYPES = new Set([
   "ECHO",
   "SIMULATED",
   "NOOP",
+  "IF_ELSE",
+  "SWITCH",
+  "MERGE",
+  "LOOP",
+  "WAIT",
+  "CALL_WORKFLOW",
+  "DATA_MAP",
+  "CSV_PARSE",
+  "HTML_EXTRACT",
 ]);
 const ALLOWED_HUMAN_WAIT_TYPES = new Set(["APPROVAL", "SIGNAL"]);
 const SIGNAL_TOKEN_REGEX = /^[A-Za-z0-9._-]{2,64}$/;

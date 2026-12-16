@@ -474,15 +474,31 @@ public class HumanWaitService {
     }
 
     public int expireTimedOutWaits(long nowMs, int batchSize) {
-        // Phase 1: Atomically claim and commit TIMED_OUT transitions in a single batch TX
+        // Phase 1: Atomically claim and commit TIMED_OUT (or SIGNALLED for durable timer WAIT nodes)
         List<HumanWait> expired = requiresNewTx.execute(tx -> {
             List<HumanWait> due = humanWaitRepository.findExpiredPendingForUpdateSkipLocked(nowMs, batchSize);
             for (HumanWait wait : due) {
-                wait.setStatus(HumanWaitStatus.TIMED_OUT);
-                wait.setResumeDispatchStatus(ResumeDispatchStatus.NOT_REQUIRED);
-                wait.setUpdatedAt(nowMs);
-                humanWaitRepository.saveAndFlush(wait);
-                markExecutionTaskCancelled(wait.getExecutionId(), wait.getTaskKey(), "Human wait timed out", nowMs);
+                boolean isTimerWait = wait.getExpectedSignalName() != null
+                        && wait.getExpectedSignalName().startsWith("timer_wait_");
+                if (isTimerWait) {
+                    wait.setStatus(HumanWaitStatus.SIGNALLED);
+                    wait.setResumeDispatchStatus(ResumeDispatchStatus.NOT_REQUIRED);
+                    wait.setRespondedAt(nowMs);
+                    wait.setUpdatedAt(nowMs);
+                    humanWaitRepository.saveAndFlush(wait);
+                    markExecutionTaskCompleted(
+                            wait.getExecutionId(),
+                            wait.getTaskKey(),
+                            "{\"resumedByTimer\":true,\"signal\":\"" + wait.getExpectedSignalName() + "\"}",
+                            nowMs
+                    );
+                } else {
+                    wait.setStatus(HumanWaitStatus.TIMED_OUT);
+                    wait.setResumeDispatchStatus(ResumeDispatchStatus.NOT_REQUIRED);
+                    wait.setUpdatedAt(nowMs);
+                    humanWaitRepository.saveAndFlush(wait);
+                    markExecutionTaskCancelled(wait.getExecutionId(), wait.getTaskKey(), "Human wait timed out", nowMs);
+                }
             }
             return due;
         });
@@ -491,11 +507,25 @@ public class HumanWaitService {
             return 0;
         }
 
-        // Phase 2: Cancel each owning execution in an independent TX so one terminal/failing
-        // execution cannot roll back the entire batch of TIMED_OUT waits
+        // Phase 2: Resume timer waits or cancel timed-out human waits in independent TXs
         for (HumanWait wait : expired) {
-            cancelExecutionSafely(wait.getWorkflowId(), wait.getExecutionId(), wait.getUserId());
-            recordMetric("timed_out", wait.getWaitType().name().toLowerCase(Locale.ROOT));
+            boolean isTimerWait = wait.getStatus() == HumanWaitStatus.SIGNALLED
+                    && wait.getExpectedSignalName() != null
+                    && wait.getExpectedSignalName().startsWith("timer_wait_");
+            if (isTimerWait) {
+                dispatchResumeForWait(
+                        wait.getId(),
+                        wait.getWorkflowId(),
+                        wait.getExecutionId(),
+                        wait.getWaitType(),
+                        wait.getUserId(),
+                        false
+                );
+                recordMetric("timer_resumed", "signal");
+            } else {
+                cancelExecutionSafely(wait.getWorkflowId(), wait.getExecutionId(), wait.getUserId());
+                recordMetric("timed_out", wait.getWaitType().name().toLowerCase(Locale.ROOT));
+            }
         }
         return expired.size();
     }

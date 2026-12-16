@@ -1,0 +1,1 @@
+@"D:\Full Stack\Project\OrynX\frontend\node_modules\.bin\tsc" --noEmit

@@ -30,7 +30,8 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
             "/api/v1/platform",
             "/api/v1/webhooks/ingest/",
             "/api/v1/forms/public/",
-            "/api/v1/forms/submit/"
+            "/api/v1/forms/submit/",
+            "/api/v1/connectors/ingress/"
     );
 
     private static final List<String> EXACT_PUBLIC_PATHS = List.of(
@@ -212,6 +213,9 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
             return false;
         }
         if (EXACT_PUBLIC_PATHS.contains(rawPath)) {
+            return true;
+        }
+        if (rawPath.matches("^/api/v1/connectors/oauth/[^/]+/callback$")) {
             return true;
         }
         for (String prefix : PUBLIC_PATH_PREFIXES) {

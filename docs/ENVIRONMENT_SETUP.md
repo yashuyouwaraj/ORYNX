@@ -182,3 +182,20 @@ To persist permanently, add the export statements above to your `~/.bashrc` or `
 - **NEVER** commit `.env` or any file containing real passwords or keys to Git.
 - Root `.gitignore` automatically ignores `.env`, `.env.*`, and `*.env`.
 - Any missing required variable will cause services to fail fast on startup with an explicit placeholder resolution error.
+
+---
+
+## 11. Phase 2 Native App Connectors Configuration
+
+Configure these environment variables on `orchestrator-service` when enabling live Google OAuth connectors (`Gmail`, `Google Sheets`, `Google Drive`):
+
+| Variable / Property | Default | Description |
+|---|---|---|
+| `orynx.connectors.google.client-id` | `""` | Google Cloud OAuth 2.0 Client ID |
+| `orynx.connectors.google.client-secret` | `""` | Google Cloud OAuth 2.0 Client Secret |
+| `orynx.connectors.google.redirect-uri` | `http://localhost:8080/api/v1/connectors/oauth/google/callback` | Registered OAuth callback URL routed via `gateway-service` |
+| `orynx.connectors.oauth-state-secret` | dev fallback | HMAC-SHA256 secret for CSRF `state` signing (override in production!) |
+| `orynx.connectors.frontend-redirect-url` | `http://localhost:3000/integrations` | Frontend redirect target after OAuth callback |
+| `orynx.connectors.poller.enabled` | `true` | Enables durable `connector_deliveries` crash-recovery poller |
+| `orynx.connectors.polling.enabled` | `true` | Enables lease-based polling coordinator for Gmail/Sheets/Drive |
+| `orynx.secrets.master-key` | required | Base64 AES-256-GCM master key encrypting all connector tokens & signing secrets |

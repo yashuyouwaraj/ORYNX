@@ -336,3 +336,47 @@ Execution responses may include chain metadata: `parentExecutionId`, `triggerSou
 `GET /api/v1/workflows/{workflowId}/executions/{executionId}/children` (authenticated) returns child executions triggered by that execution (owner-scoped).
 
 All trigger endpoints require authentication (Bearer JWT). Webhook ingress and public form endpoints are unauthenticated but validated via HMAC and Idempotency-Key respectively.
+
+### HTTP Synchronous Request/Response Start (Architectural Limitation)
+ORYNX's execution runtime (`orchestrator-service` outbox -> Kafka -> `execution-service` leased DAG workers) is asynchronous by design. `POST /api/v1/workflows/{id}/executions` returns the created execution record immediately with `201/200`; synchronous HTTP response mapping waiting on DAG completion is not supported without a dedicated completion-wait channel and is intentionally not forced onto the async engine.
+
+---
+
+## Phase 2: Native App Connectors (`/api/v1/connectors`)
+
+All management endpoints under `/api/v1/connectors` require Bearer JWT authentication and are strictly owner-scoped (`404` on cross-owner access).
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| `GET` | `/api/v1/connectors/providers` | Bearer JWT | List supported providers (`GITHUB`, `GMAIL`, `GOOGLE_SHEETS`, `GOOGLE_DRIVE`, `SLACK`) + architecture compatibility descriptors (`MICROSOFT_ONEDRIVE`) |
+| `GET` | `/api/v1/connectors/connections` | Bearer JWT | List owner connections (optional `?provider=`) |
+| `POST` | `/api/v1/connectors/connections` | Bearer JWT | Create connection (credentials encrypted via AES-256-GCM; never returned in responses) |
+| `DELETE` | `/api/v1/connectors/connections/{id}` | Bearer JWT | Revoke OAuth tokens (where supported), cascade-delete subscriptions, and disconnect |
+| `GET` | `/api/v1/connectors/oauth/{provider}/authorize` | Bearer JWT | Generate Google OAuth 2.0 URL with least-privilege scopes and HMAC-signed CSRF `state` |
+| `GET` | `/api/v1/connectors/oauth/{provider}/callback` | Public (signed `state`) | Exchange authorization code for encrypted tokens and redirect to `/integrations?connected={provider}` |
+| `GET` | `/api/v1/connectors/subscriptions` | Bearer JWT | List trigger subscriptions (filterable by `provider`, `workflowId`, `connectionId`) |
+| `POST` | `/api/v1/connectors/subscriptions` | Bearer JWT | Create subscription (returns one-time `signingSecret` for webhook providers; `null` thereafter) |
+| `PUT` | `/api/v1/connectors/subscriptions/{id}` | Bearer JWT | Update workflow, event type, config, or poll interval |
+| `POST` | `/api/v1/connectors/subscriptions/{id}/enable` | Bearer JWT | Enable subscription |
+| `POST` | `/api/v1/connectors/subscriptions/{id}/disable` | Bearer JWT | Disable subscription |
+| `POST` | `/api/v1/connectors/subscriptions/{id}/rotate-secret` | Bearer JWT | Rotate webhook signing secret (old secret invalidated immediately; new secret returned once) |
+| `DELETE` | `/api/v1/connectors/subscriptions/{id}` | Bearer JWT | Delete subscription |
+| `POST` | `/api/v1/connectors/subscriptions/{id}/test` | Bearer JWT | Safe dry-run validation & normalized payload preview (no DB/outbox/Kafka side effects) |
+| `GET` | `/api/v1/connectors/subscriptions/{id}/deliveries` | Bearer JWT | Paginated delivery history (`status`, `executionId`, `attemptCount`, `maxAttempts`, `nextAttemptAt`, `failureReason`) |
+| `POST` | `/api/v1/connectors/ingress/github/{subscriptionKey}` | Public (`X-Hub-Signature-256`) | Raw-body HMAC-SHA256 verified GitHub webhook ingress (`X-GitHub-Delivery` deduplicated) |
+| `POST` | `/api/v1/connectors/ingress/slack/{subscriptionKey}` | Public (`X-Slack-Signature`) | Raw-body HMAC-SHA256 verified Slack Events API / Slash Command ingress (300s replay window + `url_verification`) |
+
+### Supported Connector Events & Trigger Sources
+- **GitHub** (`CONNECTOR_GITHUB`, Webhook): `issues.opened`, `issues.closed`, `pull_request.opened`, `pull_request.closed` (distinguishes `merged: true/false`), `push`, `workflow_run.completed`.
+- **Gmail** (`CONNECTOR_GMAIL`, Polling >=15s): `gmail.message.received` (filters: `sender`, `subject`, `label`, `query`).
+- **Google Sheets** (`CONNECTOR_GOOGLE_SHEETS`, Polling >=15s): `sheets.row.created`, `sheets.row.updated` (`spreadsheetId`, `worksheetName`, `keyColumn`, `filterColumn`/`filterValue`).
+- **Google Drive** (`CONNECTOR_GOOGLE_DRIVE`, Polling >=15s): `drive.file.created`, `drive.file.changed` (`folderId`, `mimeTypes`).
+- **Slack** (`CONNECTOR_SLACK`, Webhook): `slack.message.received`, `slack.command.received` (`channelId`, `commandName`, `textPrefix`).
+
+---
+
+## Phase 3: Workflow-Building Essentials & Internal Call-Workflow
+
+- **Task Types (`DagValidator` + `TaskHandlerRegistry`)**: `IF_ELSE`, `SWITCH`, `MERGE`, `LOOP`, `WAIT`, `CALL_WORKFLOW`, `DATA_MAP`, `CSV_PARSE`, `HTML_EXTRACT`.
+- **Internal Call-Workflow Endpoint** (`POST /api/v1/internal/ownership/workflows/{targetWorkflowId}/call-workflow`): Protected by `X-Service-Auth` + `X-User-Id`; enforces owner isolation, cycle protection (self-invocation rejected), max chain depth `5`, and idempotent execution creation via `WorkflowService.startTriggeredExecution(..., "WORKFLOW_CHAIN")`.
+- **Durable Wait Resume**: `WAIT` nodes pause via `WorkflowExecutionPausedEvent` with `expectedSignalName = "timer_wait_<taskKey>"` and auto-resume via `HumanWaitTimeoutScanner` -> `HumanWaitService.expireTimedOutWaits` -> `WorkflowService.resumeExecution` without sleeping worker threads.

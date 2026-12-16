@@ -1,0 +1,11 @@
+﻿{
+    "platform":  "OrynX",
+    "database":  "orynx",
+    "timestampUtc":  "20261216T170005Z",
+    "format":  "pg_dump_custom",
+    "dumpFile":  "orynx-orynx-20261216T170005Z-13960-9ccc.dump",
+    "sha256":  "a020169ffbf7c3c9035daec61f026bf9e1fa318944725e9d2aaa8db61702c251",
+    "sizeBytes":  194238,
+    "durationMs":  617,
+    "postgresVersion":  "PostgreSQL 17.12 (Debian 17.12-1.pgdg13+1) on x86_64-pc-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit"
+}

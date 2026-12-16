@@ -62,6 +62,15 @@ const TASK_TYPES: DesignerTaskType[] = [
   "ECHO",
   "SIMULATED",
   "NOOP",
+  "IF_ELSE",
+  "SWITCH",
+  "MERGE",
+  "LOOP",
+  "WAIT",
+  "CALL_WORKFLOW",
+  "DATA_MAP",
+  "CSV_PARSE",
+  "HTML_EXTRACT",
 ];
 
 const HTTP_METHODS: HttpMethod[] = ["GET", "POST", "PUT", "PATCH", "DELETE"];

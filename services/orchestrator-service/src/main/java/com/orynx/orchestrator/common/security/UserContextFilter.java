@@ -38,6 +38,7 @@ public class UserContextFilter extends OncePerRequestFilter {
             "/api/v1/webhooks/ingest/",
             "/api/v1/forms/public/",
             "/api/v1/forms/submit/",
+            "/api/v1/connectors/ingress/",
             "/ws"
     );
 
@@ -230,6 +231,9 @@ public class UserContextFilter extends OncePerRequestFilter {
         String lower = rawPath.toLowerCase(Locale.ROOT);
         if (rawPath.contains("..") || rawPath.contains(";") || lower.contains("%2e") || lower.contains("%3b")) {
             return false;
+        }
+        if (rawPath.matches("^/api/v1/connectors/oauth/[^/]+/callback$")) {
+            return true;
         }
         for (String prefix : PUBLIC_PATH_PREFIXES) {
             if (rawPath.startsWith(prefix)) {

@@ -27,6 +27,15 @@ const ALLOWED_TASK_TYPES = new Set<DesignerTaskType>([
   "ECHO",
   "SIMULATED",
   "NOOP",
+  "IF_ELSE",
+  "SWITCH",
+  "MERGE",
+  "LOOP",
+  "WAIT",
+  "CALL_WORKFLOW",
+  "DATA_MAP",
+  "CSV_PARSE",
+  "HTML_EXTRACT",
 ]);
 
 const ALLOWED_PRIORITIES = new Set<TaskPriority>([

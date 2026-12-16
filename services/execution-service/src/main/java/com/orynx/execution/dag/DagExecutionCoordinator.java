@@ -228,7 +228,7 @@ public class DagExecutionCoordinator {
                     Map<String, Object> parsedOut = parseOutputJson(cp.getOutputJson());
                     outputsByTaskKey.put(node.taskKey, parsedOut);
                 } else if ((event.getCompletedTaskOutputs() != null && event.getCompletedTaskOutputs().containsKey(node.taskKey))
-                        || "HUMAN_WAIT".equals(node.taskType)) {
+                        || "HUMAN_WAIT".equals(node.taskType) || "WAIT".equals(node.taskType)) {
                     Map<String, Object> externalOut = event.getCompletedTaskOutputs() != null
                             ? event.getCompletedTaskOutputs().get(node.taskKey)
                             : null;

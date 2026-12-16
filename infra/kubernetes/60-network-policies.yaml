@@ -250,6 +250,9 @@ spec:
         - podSelector:
             matchLabels:
               app.kubernetes.io/name: realtime-service
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: execution-service
       ports:
         - protocol: TCP
           port: 8082
@@ -352,6 +355,13 @@ spec:
       ports:
         - protocol: TCP
           port: 8081
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: orchestrator-service
+      ports:
+        - protocol: TCP
+          port: 8082
     # Outbound HTTP/HTTPS for HTTP_CALL workflow tasks (SSRF allow/block lists enforced in app)
     - ports:
         - protocol: TCP

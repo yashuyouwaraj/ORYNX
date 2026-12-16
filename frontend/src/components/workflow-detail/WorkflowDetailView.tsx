@@ -40,6 +40,7 @@ import {
 } from "@/components/ui/StateViews";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import {
+  getConnectorSubscriptions,
   getExecutionAgentMessages,
   getTimelineEvents,
   getWorkflowAnalyticsById,
@@ -69,6 +70,7 @@ import {
 } from "@/services/websocket";
 import { useUiStore } from "@/store/ui-store";
 import type { AgentMessage } from "@/types/agent";
+import type { ConnectorSubscription } from "@/types/connector";
 import type { WorkflowTaskNode } from "@/types/graph";
 import type { TimelineEvent } from "@/types/timeline";
 import type {
@@ -143,6 +145,7 @@ export default function WorkflowDetailView({
   const [runModalOpen, setRunModalOpen] = useState(false);
   const [runVersionInput, setRunVersionInput] = useState<string>("");
   const [runJsonInput, setRunJsonInput] = useState<string>("{}");
+  const [runIdempotencyKey, setRunIdempotencyKey] = useState<string>("");
   const [runError, setRunError] = useState<string | null>(null);
   const [runSubmitting, setRunSubmitting] = useState(false);
 
@@ -172,6 +175,7 @@ export default function WorkflowDetailView({
   const [handoffsError, setHandoffsError] = useState<string | null>(null);
   const [wsConnState, setWsConnState] =
     useState<WebSocketConnectionState>("disconnected");
+  const [connectorSubs, setConnectorSubs] = useState<ConnectorSubscription[]>([]);
 
   const fetchGenerationRef = useRef(0);
   const isMountedRef = useRef(true);
@@ -292,16 +296,21 @@ export default function WorkflowDetailView({
     setInspectedVersionNumber(null);
     setHistoricalTasks(null);
 
-    const [wfRes, tasksRes, analyticsRes, timelineRes, versionsRes] =
+    const [wfRes, tasksRes, analyticsRes, timelineRes, versionsRes, connSubsRes] =
       await Promise.allSettled([
         getWorkflowById(workflowId, token),
         getWorkflowTasks(workflowId, token),
         getWorkflowAnalyticsById(workflowId, token),
         getTimelineEvents(workflowId, { size: 30 }, token),
         getWorkflowVersions(workflowId, token),
+        getConnectorSubscriptions(token, { workflowId }),
       ]);
 
     if (fetchGenerationRef.current !== gen) return;
+
+    if (connSubsRes.status === "fulfilled") {
+      setConnectorSubs(connSubsRes.value);
+    }
 
     if (versionsRes.status === "fulfilled") {
       setVersions(versionsRes.value);
@@ -904,6 +913,29 @@ export default function WorkflowDetailView({
           />
         )}
 
+        {workflow && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#243656] bg-[#0B1120] px-4 py-2.5 text-xs">
+            <div className="flex flex-wrap items-center gap-2 text-[#9FB1CA]">
+              <span className="font-semibold text-[#F1F5FA]">Connected App Triggers:</span>
+              {connectorSubs.length === 0 ? (
+                <span>None configured</span>
+              ) : (
+                connectorSubs.map((sub) => (
+                  <span
+                    key={sub.id}
+                    className="rounded border border-[#243656] bg-[#070E1B] px-2 py-0.5 font-mono text-[11px] text-[#F7B267]"
+                  >
+                    {sub.provider}:{sub.eventType} ({sub.enabled ? "ACTIVE" : "DISABLED"})
+                  </span>
+                ))
+              )}
+            </div>
+            <Link href="/integrations" className="text-[#F7B267] hover:underline">
+              Configure Connectors
+            </Link>
+          </div>
+        )}
+
         {/* Split Workspace + Inspector */}
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_350px]">
           <div className="min-w-0 space-y-4">
@@ -1330,11 +1362,19 @@ export default function WorkflowDetailView({
               verNum,
               getStoredToken(),
               parsed.input,
+              runIdempotencyKey.trim() || undefined,
             )
               .then((exec) => {
                 setRunModalOpen(false);
                 setSelectedExecutionId(exec.id);
-                setActionSuccess(`Started execution #${exec.id}.`);
+                // Check if this was a duplicate/reused execution
+                if (exec.idempotencyKey !== undefined && exec.idempotencyKey !== null) {
+                  setActionSuccess(
+                    `Execution #${exec.id} loaded (reused idempotency key: ${exec.idempotencyKey}).`,
+                  );
+                } else {
+                  setActionSuccess(`Started execution #${exec.id}.`);
+                }
                 void loadAll();
               })
               .catch((err) => {
@@ -1394,6 +1434,33 @@ export default function WorkflowDetailView({
               onChange={(e) => setRunJsonInput(e.target.value)}
               className="w-full rounded border border-white/15 bg-black/40 p-3 font-mono text-xs text-[#F1F5FA]"
               placeholder='{"customerId": 42, "region": "APAC"}'
+            />
+          </label>
+          <label className="block text-xs">
+            <span className="mb-1 block text-[#9FB1CA]">
+              Idempotency-Key (optional)
+            </span>
+            <p className="text-[10px] text-zinc-500 mt-1">
+              A unique key to deduplicate/reuse this execution. If provided, the backend will
+              return the existing execution if the same key was used before. If omitted, a new
+              execution is always created. Keys are trimmed and validated (non-blank, max 128 chars,
+              no invalid characters). <a
+                href="javascript:void(0)"
+                className="underline text-zinc-400 hover:text-white"
+                onClick={() => {
+                  setRunIdempotencyKey(
+                    Math.random().toString(36).slice(2, 20) + "-" + Date.now()
+                  );
+                }}
+              >
+                generate key
+              </a>
+            </p>
+            <input
+              value={runIdempotencyKey}
+              onChange={(e) => setRunIdempotencyKey(e.target.value)}
+              placeholder="e.g. my-workflow-run-001"
+              className="w-full rounded border border-white/15 bg-black/40 px-3 py-2 text-xs text-[#F1F5FA] mt-1"
             />
           </label>
           <div className="flex justify-end gap-2">

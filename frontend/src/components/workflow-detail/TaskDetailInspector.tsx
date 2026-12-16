@@ -51,6 +51,31 @@ function JsonBlock({
   );
 }
 
+function extractControlFlowSummary(outputJson?: string | null): {
+  chips: string[];
+  childExecId: number | null;
+  targetWfId: number | null;
+} | null {
+  if (!outputJson) return null;
+  try {
+    const parsed = JSON.parse(outputJson) as Record<string, unknown>;
+    const chips: string[] = [];
+    if (typeof parsed.branch === "string") chips.push(`Branch: ${parsed.branch}`);
+    if (typeof parsed.matchedCase === "string") chips.push(`Case: ${parsed.matchedCase}`);
+    if (typeof parsed.sourceCount === "number") chips.push(`Merged sources: ${parsed.sourceCount}`);
+    if (typeof parsed.itemsProcessed === "number") chips.push(`Loop items: ${parsed.itemsProcessed}`);
+    if (parsed.resumedByTimer === true) chips.push("Resumed by durable timer");
+    if (typeof parsed.rowCount === "number") chips.push(`CSV rows: ${parsed.rowCount}`);
+    if (typeof parsed.selectorCount === "number") chips.push(`HTML selectors: ${parsed.selectorCount}`);
+    const childExecId = typeof parsed.childExecutionId === "number" ? parsed.childExecutionId : null;
+    const targetWfId = typeof parsed.targetWorkflowId === "number" ? parsed.targetWorkflowId : null;
+    if (chips.length === 0 && childExecId === null) return null;
+    return { chips, childExecId, targetWfId };
+  } catch {
+    return null;
+  }
+}
+
 export default function TaskDetailInspector({
   workflow,
   task,
@@ -301,6 +326,36 @@ export default function TaskDetailInspector({
             </div>
           </div>
         )}
+
+        {/* Phase 3 Control-Flow & Extraction Summary */}
+        {(() => {
+          const summary = extractControlFlowSummary(task.outputJson);
+          if (!summary) return null;
+          return (
+            <div className="space-y-1.5 rounded-md border border-[#243656] bg-[#070E1B] p-2.5 text-[11px]">
+              <p className="font-medium text-[#F7B267]">Control Flow Summary</p>
+              <div className="flex flex-wrap gap-1.5">
+                {summary.chips.map((c) => (
+                  <span
+                    key={c}
+                    className="rounded border border-[#243656] bg-[#0B1120] px-2 py-0.5 font-mono text-[10px] text-zinc-200"
+                  >
+                    {c}
+                  </span>
+                ))}
+                {summary.childExecId !== null && summary.targetWfId !== null && (
+                  <Link
+                    href={`/workflows/${summary.targetWfId}?executionId=${summary.childExecId}`}
+                    className="inline-flex items-center gap-1 rounded border border-[#F59E3F]/50 bg-[#F59E3F]/10 px-2 py-0.5 font-mono text-[10px] text-[#F7B267] hover:underline"
+                  >
+                    Child Execution #{summary.childExecId}
+                    <ExternalLink className="h-2.5 w-2.5" />
+                  </Link>
+                )}
+              </div>
+            </div>
+          );
+        })()}
 
         <JsonBlock label="Task Output (sanitized)" raw={task.outputJson} />
         <JsonBlock label="Task Config (sanitized)" raw={task.configJson} />
