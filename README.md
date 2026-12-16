@@ -160,4 +160,4 @@ Then in the browser:
     ./mvnw -B verify -Predis-recovery-it -DskipUTs=true
     ```
 
-For full endpoint references, architecture deep dives, and runbooks, see [`docs/API_ENDPOINTS.md`](docs/API_ENDPOINTS.md) and [`docs/DAG_EXECUTION_ENGINE.md`](docs/DAG_EXECUTION_ENGINE.md).
+For full endpoint references, architecture deep dives, environment setup, and runbooks, see the documentation index at [`docs/README.md`](docs/README.md), [`docs/API_ENDPOINTS.md`](docs/API_ENDPOINTS.md), [`docs/ENVIRONMENT_SETUP.md`](docs/ENVIRONMENT_SETUP.md), [`docs/ORYNX_ADMIN_BOOTSTRAP_CONFIGURATION.md`](docs/ORYNX_ADMIN_BOOTSTRAP_CONFIGURATION.md), [`docs/ORYNX_GOOGLE_OAUTH_CONFIGURATION.md`](docs/ORYNX_GOOGLE_OAUTH_CONFIGURATION.md), and [`ORYNX_AUTOMATION_INTEGRATION_ROADMAP.md`](ORYNX_AUTOMATION_INTEGRATION_ROADMAP.md).
