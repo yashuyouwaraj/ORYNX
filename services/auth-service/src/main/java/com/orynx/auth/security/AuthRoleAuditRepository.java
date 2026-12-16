@@ -6,4 +6,5 @@ import java.util.List;
 
 public interface AuthRoleAuditRepository extends JpaRepository<AuthRoleAudit, Long> {
     List<AuthRoleAudit> findByTargetUserIdOrderByCreatedAtAsc(Long targetUserId);
+    List<AuthRoleAudit> findTop50ByOrderByCreatedAtDesc();
 }

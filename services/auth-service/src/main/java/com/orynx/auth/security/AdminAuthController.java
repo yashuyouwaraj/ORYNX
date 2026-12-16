@@ -14,6 +14,10 @@ import lombok.RequiredArgsConstructor;
 import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
@@ -49,6 +53,75 @@ public class AdminAuthController {
 
     @Autowired(required = false)
     private AuthSigningKeyManager signingKeyManager;
+
+    @GetMapping("/summary")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ApiResponse<Map<String, Object>> getAdminSummary() {
+        long totalUsers = userRepository.count();
+        long adminCount = userRepository.countByRoleIgnoreCase("ADMIN");
+        long userCount = Math.max(0L, totalUsers - adminCount);
+        long recentAuditCount = roleAuditRepository.count();
+        String activeKeyId = null;
+        int keyCount = 0;
+        if (signingKeyManager != null) {
+            Map<String, Object> keyMeta = signingKeyManager.getKeyMetadata();
+            Object ak = keyMeta.get("activeKeyId");
+            activeKeyId = ak != null ? String.valueOf(ak) : null;
+            Object keysObj = keyMeta.get("verificationKeys");
+            if (keysObj instanceof List<?> list) {
+                keyCount = list.size();
+            }
+        }
+        Map<String, Object> summary = new java.util.LinkedHashMap<>();
+        summary.put("totalUsers", totalUsers);
+        summary.put("adminCount", adminCount);
+        summary.put("userCount", userCount);
+        summary.put("recentAuditCount", recentAuditCount);
+        summary.put("activeKeyId", activeKeyId);
+        summary.put("keyCount", keyCount);
+        return ApiResponse.<Map<String, Object>>builder()
+                .success(true)
+                .message("Admin auth summary retrieved")
+                .data(summary)
+                .build();
+    }
+
+    @GetMapping("/users")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ApiResponse<Page<AdminUserSummary>> listUsers(
+            @RequestParam(name = "search", required = false) String search,
+            @RequestParam(name = "page", defaultValue = "0") int page,
+            @RequestParam(name = "size", defaultValue = "20") int size
+    ) {
+        int safePage = Math.max(0, page);
+        int safeSize = Math.min(100, Math.max(1, size));
+        Pageable pageable = PageRequest.of(safePage, safeSize, Sort.by(Sort.Direction.ASC, "id"));
+        Page<User> usersPage = (search != null && !search.isBlank())
+                ? userRepository.findByEmailContainingIgnoreCase(search.trim(), pageable)
+                : userRepository.findAll(pageable);
+        Page<AdminUserSummary> mapped = usersPage.map(u -> new AdminUserSummary(
+                u.getId(),
+                u.getEmail(),
+                u.getRole(),
+                u.isEnabled(),
+                u.getTokensValidAfter()
+        ));
+        return ApiResponse.<Page<AdminUserSummary>>builder()
+                .success(true)
+                .message("Admin users retrieved")
+                .data(mapped)
+                .build();
+    }
+
+    @GetMapping("/role-audits")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ApiResponse<List<AuthRoleAudit>> listRecentRoleAudits() {
+        return ApiResponse.<List<AuthRoleAudit>>builder()
+                .success(true)
+                .message("Recent role audit logs retrieved")
+                .data(roleAuditRepository.findTop50ByOrderByCreatedAtDesc())
+                .build();
+    }
 
     @PostMapping("/users/{userId}/role")
     @PreAuthorize("hasRole('ADMIN')")
@@ -237,4 +310,12 @@ public class AdminAuthController {
         @Size(max = 512, message = "Reason must not exceed 512 characters")
         private String reason;
     }
+
+    public record AdminUserSummary(
+            Long id,
+            String email,
+            String role,
+            boolean enabled,
+            Instant tokensValidAfter
+    ) {}
 }

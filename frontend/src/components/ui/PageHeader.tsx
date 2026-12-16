@@ -3,6 +3,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { ChevronRight } from "lucide-react";
+import { FadeContent } from "@/components/reactbits";
 
 export interface BreadcrumbItem {
   label: string;
@@ -23,7 +24,8 @@ export function PageHeader({
   actions,
 }: PageHeaderProps) {
   return (
-    <div className="flex flex-col gap-3 border-b border-[#1B2B48] pb-4 sm:flex-row sm:items-center sm:justify-between">
+    <FadeContent yOffset={6} duration={260}>
+      <div className="flex flex-col gap-3 border-b border-[#1B2B48] pb-4 sm:flex-row sm:items-center sm:justify-between">
       <div className="min-w-0">
         {breadcrumbs && breadcrumbs.length > 0 && (
           <nav
@@ -68,6 +70,7 @@ export function PageHeader({
           {actions}
         </div>
       )}
-    </div>
+      </div>
+    </FadeContent>
   );
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import Button from "@mui/material/Button";
 import Dialog from "@mui/material/Dialog";
 import {
@@ -425,6 +426,42 @@ export default function PermissionsView() {
         : profileVerified
           ? "Authenticated"
           : "Unverified";
+
+  const isAdminRole =
+    hasAuthToken &&
+    (jwtClaims?.role?.toUpperCase() === "ADMIN" || adminStatus === "verified") &&
+    adminStatus !== "forbidden";
+
+  if (!loading && !isAdminRole) {
+    return (
+      <div className="space-y-4">
+        <PageHeader
+          breadcrumbs={[{ label: "OrynX", href: "/workspace" }, { label: "Permissions" }]}
+          title="RBAC & Permissions"
+          subtitle="Platform administrator access required"
+        />
+        <div className="rounded-xl border border-[#E06C75]/35 bg-[#0C1628] p-6">
+          <div className="flex items-start gap-3">
+            <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-[#E06C75]" aria-hidden="true" />
+            <div className="space-y-2">
+              <h2 className="text-base font-semibold text-[#F1F5FA]">
+                Administrator Access Required (403)
+              </h2>
+              <p className="text-sm text-[#9FB1CA]">
+                RBAC policy inspection, role assignment, and token revocation are restricted to authenticated <code className="font-mono text-[#F7B267]">ADMIN</code> operators.
+              </p>
+              <Link
+                href="/workspace"
+                className="inline-flex items-center rounded-md border border-[#243656] bg-[#12203A] px-3 py-1.5 text-xs font-medium text-[#F1F5FA] hover:border-[#F59E3F]/60"
+              >
+                Return to Workspace
+              </Link>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-4">

@@ -6,6 +6,7 @@ export interface NavItem {
   href: string;
   shortcut?: string;
   description: string;
+  adminOnly?: boolean;
 }
 
 export interface NavSection {
@@ -126,6 +127,7 @@ export const PRIMARY_NAV_ITEMS: NavItem[] = [
     href: "/organization",
     shortcut: "G T",
     description: "Tenant context, identity governance, and scoped secrets",
+    adminOnly: true,
   },
   {
     id: "permissions",
@@ -133,6 +135,15 @@ export const PRIMARY_NAV_ITEMS: NavItem[] = [
     href: "/permissions",
     shortcut: "G P",
     description: "RBAC roles, endpoint enforcement boundaries, and access audit",
+    adminOnly: true,
+  },
+  {
+    id: "admin",
+    label: "Admin Console",
+    href: "/admin",
+    shortcut: "G X",
+    description: "Platform users, roles, signing keys, and audit logs",
+    adminOnly: true,
   },
 ];
 
@@ -172,7 +183,7 @@ export const NAV_SECTIONS: NavSection[] = [
   {
     id: "admin",
     label: "Admin",
-    items: pickNavItems(["organization", "permissions"]),
+    items: pickNavItems(["organization", "permissions", "admin"]),
   },
 ];
 
@@ -180,6 +191,12 @@ export function resolveRouteContext(pathname: string): {
   title: string;
   section: string;
 } {
+  if (pathname === "/admin" || pathname.startsWith("/admin/")) {
+    return {
+      title: "Admin Console",
+      section: "Administration",
+    };
+  }
   if (pathname === "/analytics" || pathname.startsWith("/analytics/")) {
     return {
       title: "Workflow Analytics",

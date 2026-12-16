@@ -105,6 +105,7 @@ export default function AppShell({
   const hasToken = Boolean(activeAuthToken);
   const tokenExpired = Boolean(authToken) && isTokenExpired(authToken);
   const authProfile = decodeJwtProfile(activeAuthToken);
+  const isAdmin = authProfile?.role?.toUpperCase() === "ADMIN";
 
   useEffect(() => {
     if (
@@ -216,7 +217,7 @@ export default function AppShell({
           router.push("/workers");
           return;
         }
-        if (keyLower === "t") {
+        if (keyLower === "t" && isAdmin) {
           e.preventDefault();
           clearChord();
           router.push("/organization");
@@ -228,10 +229,16 @@ export default function AppShell({
           router.push("/capabilities");
           return;
         }
-        if (keyLower === "p") {
+        if (keyLower === "p" && isAdmin) {
           e.preventDefault();
           clearChord();
           router.push("/permissions");
+          return;
+        }
+        if (keyLower === "x" && isAdmin) {
+          e.preventDefault();
+          clearChord();
+          router.push("/admin");
           return;
         }
         if (keyLower === "l") {
@@ -301,7 +308,7 @@ export default function AppShell({
       clearChord();
       window.removeEventListener("keydown", handleKey);
     };
-  }, [toggleSidebar, setShortcutsModalOpen, router]);
+  }, [toggleSidebar, setShortcutsModalOpen, router, isAdmin]);
 
   const routeContext = resolveRouteContext(pathname);
 
@@ -328,6 +335,9 @@ export default function AppShell({
     }
     if (id === "permissions") {
       return <Lock className={cls} aria-hidden="true" />;
+    }
+    if (id === "admin") {
+      return <ShieldCheck className={cls} aria-hidden="true" />;
     }
     if (id === "templates") {
       return <LayoutTemplate className={cls} aria-hidden="true" />;
@@ -399,7 +409,14 @@ export default function AppShell({
 
         {/* Navigation Links */}
         <nav aria-label="Primary navigation" className="space-y-2 p-2">
-          {NAV_SECTIONS.map((section, sectionIdx) => (
+          {NAV_SECTIONS.map((section, sectionIdx) => {
+            const visibleItems = section.items.filter(
+              (item) => !item.adminOnly || isAdmin,
+            );
+            if (visibleItems.length === 0) {
+              return null;
+            }
+            return (
             <div key={section.id} className="space-y-0.5">
               {!collapsed || isMobile ? (
                 <p className="px-2 pb-0.5 pt-1 text-[10px] font-semibold uppercase tracking-[0.06em] text-zinc-500">
@@ -409,7 +426,7 @@ export default function AppShell({
                 <div className="mx-2 my-1 border-t border-[#1B2B48]" />
               ) : null}
 
-              {section.items.map((item) => {
+              {visibleItems.map((item) => {
                 const active =
                   item.href === "/workspace"
                     ? pathname === "/workspace"
@@ -424,8 +441,8 @@ export default function AppShell({
                     aria-current={active ? "page" : undefined}
                     className={`group flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-[13px] font-medium transition-colors ${collapsed && !isMobile ? "justify-center px-0" : ""
                       } ${active
-                        ? "bg-[#182948] text-[#F1F5FA]"
-                        : "text-[#9FB1CA] hover:bg-[#12203A] hover:text-[#F1F5FA]"
+                        ? "border-l-2 border-[#F59E3F] bg-[#182948] text-[#F1F5FA]"
+                        : "border-l-2 border-transparent text-[#9FB1CA] hover:bg-[#12203A] hover:text-[#F1F5FA]"
                       }`}
                   >
                     {renderNavIcon(item.id, active)}
@@ -455,7 +472,8 @@ export default function AppShell({
                 return linkEl;
               })}
             </div>
-          ))}
+            );
+          })}
         </nav>
       </div>
 
@@ -472,9 +490,22 @@ export default function AppShell({
           />
           {(!collapsed || isMobile) && (
             <div className="min-w-0 flex-1">
-              <p className="truncate text-[11px] font-medium text-zinc-300">
-                {hasToken ? "Session Active" : "Guest / Unauthenticated"}
-              </p>
+              <div className="flex items-center justify-between gap-1.5">
+                <p className="truncate text-[11px] font-medium text-zinc-300">
+                  {hasToken ? "Session Active" : "Guest / Unauthenticated"}
+                </p>
+                {hasToken && authProfile.role && (
+                  <span
+                    className={`rounded px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-wider ${
+                      isAdmin
+                        ? "border border-[#F59E3F]/40 bg-[#F59E3F]/15 text-[#F7B267]"
+                        : "border border-[#243656] bg-[#12203A] text-[#9FB1CA]"
+                    }`}
+                  >
+                    {authProfile.role}
+                  </span>
+                )}
+              </div>
               <p className="truncate font-mono text-[10px] text-zinc-500">
                 {hasToken ? (authProfile.email ?? "Bearer JWT") : "No local token"}
               </p>

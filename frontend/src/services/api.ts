@@ -971,6 +971,12 @@ export interface RegisteredUser {
   role?: string;
 }
 
+export interface AuthApiError extends Error {
+  status?: number;
+  correlationId?: string;
+  traceId?: string;
+}
+
 export const registerUser = async (
   payload: AuthCredentialsPayload,
 ): Promise<RegisteredUser> => {
@@ -990,8 +996,10 @@ export const registerUser = async (
     const suffix = serverMsg ? `: ${serverMsg}` : "";
     const err = new Error(
       `Registration failed (status=${safeCtx.status}, correlationId=${safeCtx.correlationId}, traceId=${safeCtx.traceId})${suffix}`,
-    ) as Error & { status?: number };
+    ) as AuthApiError;
     err.status = safeCtx.status;
+    err.correlationId = safeCtx.correlationId;
+    err.traceId = safeCtx.traceId;
     throw err;
   }
   const envelope = (await response.json()) as ApiEnvelope<RegisteredUser>;
@@ -1017,8 +1025,10 @@ export const loginUser = async (
     const suffix = serverMsg ? `: ${serverMsg}` : "";
     const err = new Error(
       `Sign in failed (status=${safeCtx.status}, correlationId=${safeCtx.correlationId}, traceId=${safeCtx.traceId})${suffix}`,
-    ) as Error & { status?: number };
+    ) as AuthApiError;
     err.status = safeCtx.status;
+    err.correlationId = safeCtx.correlationId;
+    err.traceId = safeCtx.traceId;
     throw err;
   }
   const envelope = (await response.json()) as ApiEnvelope<string>;
@@ -2106,4 +2116,99 @@ export const getConnectorSubscriptionDeliveries = async (
     | ConnectorDelivery[]
     | PageEnvelope<ConnectorDelivery>;
   return unwrapPageEnvelope(data, page, size);
+};
+
+// -----------------------------------------------------------------------------
+// Admin Console APIs (/api/v1/admin/auth/**)
+// -----------------------------------------------------------------------------
+
+export interface AdminAuthSummary {
+  totalUsers: number;
+  adminCount: number;
+  userCount: number;
+  recentAuditCount: number;
+  activeKeyId: string | null;
+  keyCount: number;
+}
+
+export interface AdminUserSummary {
+  id: number;
+  email: string;
+  role: string;
+  enabled: boolean;
+  tokensValidAfter: string | null;
+}
+
+export const getAdminAuthSummary = async (
+  token?: string,
+): Promise<AdminAuthSummary> => {
+  const response = await fetchWithCorrelation(
+    `${API_BASE_URL}/api/v1/admin/auth/summary`,
+    token,
+    "Failed to fetch admin auth summary",
+  );
+  const json = await response.json();
+  return (json.data ?? json) as AdminAuthSummary;
+};
+
+export const getAdminUsers = async (
+  params: { search?: string; page?: number; size?: number },
+  token?: string,
+): Promise<PageEnvelope<AdminUserSummary>> => {
+  const sp = new URLSearchParams();
+  if (params.search) sp.set("search", params.search);
+  sp.set("page", String(params.page ?? 0));
+  sp.set("size", String(params.size ?? 20));
+  const response = await fetchWithCorrelation(
+    `${API_BASE_URL}/api/v1/admin/auth/users?${sp.toString()}`,
+    token,
+    "Failed to fetch admin users",
+  );
+  const json = await response.json();
+  const payload = json.data ?? json;
+  return unwrapPageEnvelope<AdminUserSummary>(payload, params.page ?? 0, params.size ?? 20);
+};
+
+export const getAdminRoleAudits = async (
+  token?: string,
+): Promise<import("@/types/organization").AuthRoleAudit[]> => {
+  const response = await fetchWithCorrelation(
+    `${API_BASE_URL}/api/v1/admin/auth/role-audits`,
+    token,
+    "Failed to fetch role audit log",
+  );
+  const json = await response.json();
+  return (json.data ?? []) as import("@/types/organization").AuthRoleAudit[];
+};
+
+export const rotateSigningKey = async (
+  kid?: string,
+  token?: string,
+): Promise<import("@/types/organization").SigningKeyMetadata> => {
+  const res = await mutateWithCorrelation<{ data?: import("@/types/organization").SigningKeyMetadata }>(
+    `${API_BASE_URL}/api/v1/admin/auth/keys/rotate`,
+    "POST",
+    token,
+    kid ? { kid } : {},
+    "Failed to rotate signing key",
+  );
+  return (res.data ?? res) as import("@/types/organization").SigningKeyMetadata;
+};
+
+export interface GoogleOAuthStatus {
+  configured: boolean;
+  missingVariables: string[];
+  redirectUri: string;
+  frontendRedirectUrl: string;
+}
+
+export const getGoogleOAuthStatus = async (
+  token?: string,
+): Promise<GoogleOAuthStatus> => {
+  const response = await fetchWithCorrelation(
+    `${API_BASE_URL}/api/v1/connectors/oauth/google/status`,
+    token,
+    "Failed to fetch Google OAuth configuration status",
+  );
+  return (await response.json()) as GoogleOAuthStatus;
 };

@@ -52,6 +52,11 @@ public class ConnectorController {
         return ResponseEntity.noContent().build();
     }
 
+    @GetMapping("/oauth/google/status")
+    public ResponseEntity<GoogleOAuthService.OAuthConfigStatus> googleOAuthStatus() {
+        return ResponseEntity.ok(googleOAuthService.getOAuthConfigurationStatus());
+    }
+
     @GetMapping("/oauth/{provider}/authorize")
     public ResponseEntity<ConnectorDtos.OAuthAuthorizeResponse> authorizeOAuth(
             @PathVariable("provider") ConnectorProviderType provider

@@ -60,6 +60,7 @@ import NodePalette from "@/components/designer/NodePalette";
 import TriggerConfigurationPanel from "@/components/designer/TriggerConfigurationPanel";
 import ChainConfigurationPanel from "@/components/designer/ChainConfigurationPanel";
 import TaskNode, { type TaskFlowNode } from "@/components/designer/TaskNode";
+import { GlassIcons, SpotlightCard } from "@/components/reactbits";
 import AppShell from "@/components/shell/AppShell";
 import { ErrorState } from "@/components/ui/StateViews";
 import { StatusBadge } from "@/components/ui/StatusBadge";
@@ -76,6 +77,7 @@ import type {
   WorkflowTriggerMode,
 } from "@/lib/designer/types";
 import { validateDesignerDraft } from "@/lib/designer/validation";
+import { summarizeWorkflowSetup } from "@/lib/designer/setupStatus";
 import {
   createWorkflow,
   getAgentsPage,
@@ -464,9 +466,26 @@ function WorkflowDesignerInner() {
 
   const handleSaveWorkflow = async () => {
     if (!validation.valid) {
-      setFeedbackError(
-        `Fix ${validation.errorCount} validation error(s) before saving workflow.`,
-      );
+      const setup = summarizeWorkflowSetup(draft, validation);
+      if (typeof window !== "undefined") {
+        if (window.innerWidth < 1024) {
+          setInspectorDrawerOpen(true);
+        }
+        window.setTimeout(() => {
+          const targetId =
+            setup.firstInvalidTarget === "name"
+              ? "designer-workflow-name"
+              : setup.firstInvalidTarget === "goal"
+                ? "designer-workflow-goal"
+                : null;
+          if (targetId) {
+            const el = document.getElementById(targetId);
+            el?.scrollIntoView({ behavior: "smooth", block: "center" });
+            el?.focus();
+          }
+        }, 60);
+      }
+      setFeedbackError(setup.summaryLabel);
       return;
     }
     const token = readToken();
@@ -606,6 +625,18 @@ function WorkflowDesignerInner() {
     onSelectNode: (id: string) => {
       selectNode(id);
       setFeedbackError(null);
+    },
+    onAddFirstNode: () => {
+      if (typeof window !== "undefined" && window.innerWidth < 1024) {
+        setInspectorDrawerOpen(false);
+        setPaletteDrawerOpen(true);
+      } else {
+        const searchEl = document.querySelector<HTMLInputElement>(
+          'aside[aria-label="Task node palette"] input',
+        );
+        searchEl?.focus();
+        searchEl?.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
     },
   };
 
@@ -1054,17 +1085,21 @@ function WorkflowDesignerInner() {
           {/* Empty Canvas Onboarding */}
           {draft.nodes.length === 0 && (
             <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-6">
-              <div className="pointer-events-auto max-w-md rounded-lg border border-[#243656] bg-[#0C1628]/95 p-5 text-center">
-                <div className="mx-auto mb-2.5 flex h-8 w-8 items-center justify-center rounded-md border border-[#F59E3F]/35 bg-[#F59E3F]/15 text-[#FFA94D]">
-                  <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
+              <SpotlightCard className="pointer-events-auto max-w-md border-[#243656] bg-[#0C1628]/95 p-6 text-center shadow-2xl">
+                <div className="mx-auto mb-3 flex justify-center">
+                  <GlassIcons
+                    icon={<SlidersHorizontal className="h-4 w-4" aria-hidden="true" />}
+                    tone="amber"
+                    size="md"
+                  />
                 </div>
                 <h2 className="text-sm font-semibold text-[#F1F5FA]">
                   Start building your workflow DAG
                 </h2>
-                <p className="mt-1 text-xs leading-5 text-zinc-400">
+                <p className="mt-1.5 text-xs leading-5 text-[#9FB1CA]">
                   Drag task nodes from the palette or add a starting task below.
                   Connect output handles to target inputs to declare{" "}
-                  <span className="font-mono text-zinc-300">dependsOn</span>{" "}
+                  <span className="font-mono text-[#F1F5FA]">dependsOn</span>{" "}
                   edges.
                 </p>
                 <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
@@ -1087,13 +1122,13 @@ function WorkflowDesignerInner() {
                   <Button
                     variant="outlined"
                     size="small"
-                    startIcon={<Plus className="h-3.5 w-3.5" />}
-                    onClick={() => addNode("NOOP", { x: 140, y: 140 })}
+                    startIcon={<SlidersHorizontal className="h-3.5 w-3.5" />}
+                    onClick={() => setTriggerPanelOpen(true)}
                   >
-                    Add No-Op
+                    Configure Trigger
                   </Button>
                 </div>
-              </div>
+              </SpotlightCard>
             </div>
           )}
         </div>

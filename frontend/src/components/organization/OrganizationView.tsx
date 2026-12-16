@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import Button from "@mui/material/Button";
 import Dialog from "@mui/material/Dialog";
 import IconButton from "@mui/material/IconButton";
@@ -565,6 +566,42 @@ export default function OrganizationView() {
       ? `${analytics.workflowSuccessRate.toFixed(1)}%`
       : "—";
 
+  const isAdminRole =
+    hasAuthToken &&
+    (jwtClaims?.role?.toUpperCase() === "ADMIN" || adminStatus === "verified") &&
+    adminStatus !== "forbidden";
+
+  if (!loading && !isAdminRole) {
+    return (
+      <div className="space-y-4">
+        <PageHeader
+          breadcrumbs={[{ label: "OrynX", href: "/workspace" }, { label: "Organization" }]}
+          title="Tenant & Organization"
+          subtitle="Platform administrator access required"
+        />
+        <div className="rounded-xl border border-[#E06C75]/35 bg-[#0C1628] p-6">
+          <div className="flex items-start gap-3">
+            <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-[#E06C75]" aria-hidden="true" />
+            <div className="space-y-2">
+              <h2 className="text-base font-semibold text-[#F1F5FA]">
+                Administrator Access Required (403)
+              </h2>
+              <p className="text-sm text-[#9FB1CA]">
+                Organization governance, tenant secret administration, and identity metadata are restricted to authenticated <code className="font-mono text-[#F7B267]">ADMIN</code> operators.
+              </p>
+              <Link
+                href="/workspace"
+                className="inline-flex items-center rounded-md border border-[#243656] bg-[#12203A] px-3 py-1.5 text-xs font-medium text-[#F1F5FA] hover:border-[#F59E3F]/60"
+              >
+                Return to Workspace
+              </Link>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-4">
       <PageHeader
@@ -683,6 +720,24 @@ export default function OrganizationView() {
               icon={<KeyRound className="h-3.5 w-3.5" />}
             />
           </StatStrip>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#243656] bg-[#0C1628] px-4 py-3 text-xs">
+            <div className="text-[#9FB1CA]">
+              Native app connections (GitHub, Slack, Gmail, Sheets, Drive) are managed in{" "}
+              <Link href="/integrations" className="font-semibold text-[#F59E3F] hover:underline">
+                Integrations Hub
+              </Link>
+              .
+            </div>
+            {adminStatus === "verified" && (
+              <Link
+                href="/admin"
+                className="rounded-md border border-[#F59E3F]/40 bg-[#F59E3F]/10 px-3 py-1.5 font-semibold text-[#F59E3F] transition-colors hover:bg-[#F59E3F]/20"
+              >
+                Open Admin Console
+              </Link>
+            )}
+          </div>
 
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
             {/* Left Column: Identity & Tenant Activity */}
