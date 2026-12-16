@@ -139,6 +139,8 @@ data:
   ORYNX_ADMISSION_MAX_PER_USER: "10"
   ORYNX_ADMISSION_FAILURE_POLICY: "FAIL_CLOSED"
   ORYNX_SECRETS_KEY_VERSION: "1"
+  ORYNX_CONNECTORS_GOOGLE_REDIRECT_URI: "https://orynx.local/api/v1/connectors/oauth/google/callback"
+  ORYNX_CONNECTORS_FRONTEND_REDIRECT_URL: "https://orynx.local/integrations"
   ORYNX_OUTBOX_WRITE_ENABLED: "true"
   ORYNX_OUTBOX_RELAY_ENABLED: "true"
   ORYNX_OUTBOX_RELAY_BATCH_SIZE: "10"
@@ -165,6 +167,8 @@ metadata:
     app.kubernetes.io/name: execution-service
 data:
   OTEL_SERVICE_NAME: "execution-service"
+  ORCHESTRATOR_SERVICE_URL: "http://orchestrator-service.orynx.svc.cluster.local:8082"
+  ORYNX_ORCHESTRATOR_BASE_URL: "http://orchestrator-service.orynx.svc.cluster.local:8082"
   ORYNX_EXECUTION_WORKER_CORE_POOL_SIZE: "4"
   ORYNX_EXECUTION_WORKER_MAX_POOL_SIZE: "8"
   ORYNX_EXECUTION_WORKER_QUEUE_CAPACITY: "50"

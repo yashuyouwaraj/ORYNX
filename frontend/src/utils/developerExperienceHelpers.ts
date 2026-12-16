@@ -87,6 +87,56 @@ export function getTaskOutputSchemaFields(
       ];
     case "NOOP":
       return [];
+    case "IF_ELSE":
+      return [
+        { field: "result", description: "Boolean condition outcome" },
+        { field: "branch", description: "\"true\" or \"false\"" },
+        { field: "selectedLabel", description: "Selected branch label" },
+      ];
+    case "SWITCH":
+      return [
+        { field: "matched", description: "Whether a case matched" },
+        { field: "branch", description: "Matched case name or defaultBranch" },
+        { field: "matchedCase", description: "Matched case name or null" },
+      ];
+    case "MERGE":
+      return [
+        { field: "mode", description: "Merge strategy used" },
+        { field: "sourceCount", description: "Number of merged upstream tasks" },
+        { field: "merged", description: "Merged object or array" },
+      ];
+    case "LOOP":
+      return [
+        { field: "itemsProcessed", description: "Number of processed items" },
+        { field: "results", description: "Collected/mapped/filtered items" },
+        { field: "accumulator", description: "Sum/count accumulator" },
+      ];
+    case "WAIT":
+      return [
+        { field: "resumedByTimer", description: "True when resumed by durable timer" },
+      ];
+    case "CALL_WORKFLOW":
+      return [
+        { field: "childExecutionId", description: "Created child execution ID" },
+        { field: "targetWorkflowId", description: "Invoked child workflow ID" },
+        { field: "childStatus", description: "Initial child execution status" },
+      ];
+    case "DATA_MAP":
+      return [
+        { field: "mapped", description: "Mapped target object" },
+        { field: "fieldCount", description: "Number of mapped fields" },
+      ];
+    case "CSV_PARSE":
+      return [
+        { field: "headers", description: "Parsed CSV header columns" },
+        { field: "rows", description: "Parsed row objects" },
+        { field: "rowCount", description: "Valid row count" },
+      ];
+    case "HTML_EXTRACT":
+      return [
+        { field: "extracted", description: "Extracted selector results" },
+        { field: "selectorCount", description: "Number of selectors evaluated" },
+      ];
   }
 }
 

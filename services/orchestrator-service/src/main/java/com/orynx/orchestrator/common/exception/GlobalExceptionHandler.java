@@ -17,6 +17,10 @@ import com.orynx.orchestrator.hitl.HumanWaitValidationException;
 import com.orynx.orchestrator.form.FormTriggerConflictException;
 import com.orynx.orchestrator.form.FormTriggerNotFoundException;
 import com.orynx.orchestrator.form.FormValidationException;
+import com.orynx.orchestrator.connector.ConnectorConflictException;
+import com.orynx.orchestrator.connector.ConnectorNotFoundException;
+import com.orynx.orchestrator.connector.ConnectorUnauthorizedException;
+import com.orynx.orchestrator.connector.ConnectorValidationException;
 import com.orynx.orchestrator.webhook.WebhookTriggerConflictException;
 import com.orynx.orchestrator.webhook.WebhookTriggerNotFoundException;
 import com.orynx.orchestrator.webhook.WebhookUnauthorizedException;
@@ -281,6 +285,62 @@ public class GlobalExceptionHandler {
                 ApiErrorResponse.builder()
                         .timestamp(Instant.now().toString())
                         .status(HttpStatus.BAD_REQUEST.value())
+                        .error(ex.getMessage())
+                        .path(request.getRequestURI())
+                        .requestId(request.getHeader("X-Request-ID"))
+                        .build()
+        );
+    }
+
+    @ExceptionHandler(ConnectorNotFoundException.class)
+    @ResponseStatus(HttpStatus.NOT_FOUND)
+    public ResponseEntity<ApiErrorResponse> handleConnectorNotFound(ConnectorNotFoundException ex, HttpServletRequest request) {
+        return ResponseEntity.status(HttpStatus.NOT_FOUND).body(
+                ApiErrorResponse.builder()
+                        .timestamp(Instant.now().toString())
+                        .status(HttpStatus.NOT_FOUND.value())
+                        .error(ex.getMessage())
+                        .path(request.getRequestURI())
+                        .requestId(request.getHeader("X-Request-ID"))
+                        .build()
+        );
+    }
+
+    @ExceptionHandler(ConnectorConflictException.class)
+    @ResponseStatus(HttpStatus.CONFLICT)
+    public ResponseEntity<ApiErrorResponse> handleConnectorConflict(ConnectorConflictException ex, HttpServletRequest request) {
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(
+                ApiErrorResponse.builder()
+                        .timestamp(Instant.now().toString())
+                        .status(HttpStatus.CONFLICT.value())
+                        .error(ex.getMessage())
+                        .path(request.getRequestURI())
+                        .requestId(request.getHeader("X-Request-ID"))
+                        .build()
+        );
+    }
+
+    @ExceptionHandler(ConnectorValidationException.class)
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    public ResponseEntity<ApiErrorResponse> handleConnectorValidation(ConnectorValidationException ex, HttpServletRequest request) {
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(
+                ApiErrorResponse.builder()
+                        .timestamp(Instant.now().toString())
+                        .status(HttpStatus.BAD_REQUEST.value())
+                        .error(ex.getMessage())
+                        .path(request.getRequestURI())
+                        .requestId(request.getHeader("X-Request-ID"))
+                        .build()
+        );
+    }
+
+    @ExceptionHandler(ConnectorUnauthorizedException.class)
+    @ResponseStatus(HttpStatus.UNAUTHORIZED)
+    public ResponseEntity<ApiErrorResponse> handleConnectorUnauthorized(ConnectorUnauthorizedException ex, HttpServletRequest request) {
+        return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(
+                ApiErrorResponse.builder()
+                        .timestamp(Instant.now().toString())
+                        .status(HttpStatus.UNAUTHORIZED.value())
                         .error(ex.getMessage())
                         .path(request.getRequestURI())
                         .requestId(request.getHeader("X-Request-ID"))

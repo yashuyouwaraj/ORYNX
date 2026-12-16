@@ -35,6 +35,7 @@ import type {
   CreateWebhookTriggerPayload,
   UpdateWebhookTriggerPayload,
   WebhookDelivery,
+  WebhookDeliveryStatus,
   WebhookTrigger,
   WebhookTriggerTestRequest,
   WebhookTriggerTestResponse,
@@ -77,6 +78,17 @@ import type {
   RegisterCapabilityPayload,
 } from "@/types/capability";
 import type { CreateWorkflowPayload } from "@/lib/designer/types";
+import type {
+  ConnectorConnection,
+  ConnectorDelivery,
+  ConnectorProviderDescriptor,
+  ConnectorProviderType,
+  ConnectorSubscription,
+  ConnectorTestEventResult,
+  CreateConnectorConnectionPayload,
+  CreateConnectorSubscriptionPayload,
+  UpdateConnectorSubscriptionPayload,
+} from "@/types/connector";
 import type { WorkflowTriggersResponse } from "@/types/trigger";
 import { clearStoredAuthToken } from "@/lib/auth/session";
 import {
@@ -592,6 +604,7 @@ export const startWorkflowExecution = async (
   versionNumber?: number,
   token?: string,
   input?: Record<string, unknown>,
+  idempotencyKey?: string,
 ): Promise<WorkflowExecution> => {
   const payload: {
     versionNumber?: number;
@@ -603,12 +616,13 @@ export const startWorkflowExecution = async (
   if (input !== undefined && Object.keys(input).length > 0) {
     payload.input = input;
   }
-  return mutateWithCorrelation<WorkflowExecution>(
+  return mutateWithCorrelationIdempotent<WorkflowExecution>(
     `${API_BASE_URL}/api/v1/workflows/${workflowId}/executions`,
     "POST",
     token,
     payload,
     "Failed to start workflow execution",
+    idempotencyKey,
   );
 };
 
@@ -739,6 +753,52 @@ export const updateUserRole = async (
     "Failed to update user role",
   );
   return envelope.data;
+};
+
+const mutateWithCorrelationIdempotent = async <T>(
+  url: string,
+  method: "POST" | "PUT" | "DELETE" | "PATCH",
+  token?: string,
+  body?: unknown,
+  errorLabel = "Request failed",
+  idempotencyKey?: string,
+): Promise<T> => {
+  const traceCtx = generateTraceContext();
+  const headers: HeadersInit = {
+    "Content-Type": "application/json",
+    traceparent: traceCtx.traceparent,
+    "X-Request-ID": traceCtx.correlationId,
+    "X-Correlation-ID": traceCtx.correlationId,
+  };
+  // Include Idempotency-Key header if provided (optional per backend contract)
+  if (idempotencyKey !== undefined && idempotencyKey !== null) {
+    headers["Idempotency-Key"] = idempotencyKey;
+  }
+  if (token) {
+    headers["Authorization"] = `Bearer ${token}`;
+  }
+  const res = await fetch(url, {
+    method,
+    headers,
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+  });
+  if (!res.ok) {
+    if (res.status === 401 && token) {
+      clearStoredAuthToken();
+    }
+    const safeCtx = createSafeApiErrorContext(url, res.status, traceCtx);
+    const serverMsg = await extractSafeServerError(res);
+    const suffix = serverMsg ? `: ${serverMsg}` : "";
+    const err = new Error(
+      `${errorLabel} (status=${safeCtx.status}, correlationId=${safeCtx.correlationId}, traceId=${safeCtx.traceId})${suffix}`,
+    ) as Error & { status?: number };
+    err.status = safeCtx.status;
+    throw err;
+  }
+  if (res.status === 204) {
+    return undefined as T;
+  }
+  return res.json();
 };
 
 export const revokeUserTokens = async (
@@ -1237,6 +1297,202 @@ export const getWebhookDeliveriesPage = async (
   return unwrapPageEnvelope(data, page, size);
 };
 
+// ── GitHub Connector API ──────────────────────────────────────────
+
+export interface GitHubConnection {
+  id: number;
+  userId: number;
+  provider: string;
+  externalAccountId: string;
+  encryptedRefTokenRef?: string | null;
+  status: "active" | "revoked" | "expired";
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface GitHubConnectionCreatePayload {
+  installationId: string;
+  scopes: string;
+}
+
+export interface GitHubConnectionDetail {
+  id: number;
+  userId: number;
+  provider: string;
+  externalAccountId: string;
+  scopes: string;
+  status: string;
+  encryptedRefTokenRef?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface GitHubRepository {
+  id: number;
+  name: string;
+  fullName: string;
+  description?: string | null;
+  private: boolean;
+  pushableBranches?: string[] | null;
+  language?: string | null;
+}
+
+export interface GitHubTriggerConfiguration {
+  id: number;
+  triggerKey: string;
+  name: string;
+  eventType: string;
+  repositoryFullName?: string | null;
+  workflowId?: number | null;
+  status: "configured" | "active" | "disabled" | "failed";
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface GitHubTriggerCreatePayload {
+  workflowId: number;
+  triggerKey: string;
+  name: string;
+  eventType: string;
+  repositoryFullName?: string | null;
+  signingSecret?: string;
+  replayWindowSeconds?: number;
+}
+
+export interface GitHubDelivery {
+  id: number;
+  triggerId: number;
+  deliveryId: string;
+  eventType: string;
+  requestTimestamp: number;
+  status: WebhookDeliveryStatus;
+  executionId?: number | null;
+  failureReason?: string | null;
+  receivedAt: number;
+  maxAttempts: number;
+  attemptCount: number;
+  nextAttemptAt: number;
+}
+
+export const getGitHubConnectionsPage = async (
+  token?: string,
+  page = 0,
+  size = 20,
+): Promise<PageEnvelope<GitHubConnection>> => {
+  const response = await fetchWithCorrelation(
+    `${API_BASE_URL}/api/v1/github/connections?page=${page}&size=${size}`,
+    token,
+    "Failed to fetch GitHub connections",
+  );
+  const data = (await response.json()) as
+    | GitHubConnection[]
+    | PageEnvelope<GitHubConnection>;
+  return unwrapPageEnvelope(data, page, size);
+};
+
+export const createGitHubConnection = async (
+  payload: GitHubConnectionCreatePayload,
+  token?: string,
+): Promise<GitHubConnectionDetail> => {
+  const traceCtx = generateTraceContext();
+  const res = await fetch(`${API_BASE_URL}/api/v1/github/connect`, {
+    method: "POST",
+    headers: createHeaders(token, traceCtx),
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const safeCtx = createSafeApiErrorContext(
+      `${API_BASE_URL}/api/v1/github/connect`,
+      res.status,
+      traceCtx,
+    );
+    throw new Error(
+      `Failed to create GitHub connection (status=${safeCtx.status}, correlationId=${safeCtx.correlationId}, traceId=${safeCtx.traceId})`,
+    );
+  }
+  return res.json();
+};
+
+export const getGitHubTriggerConfigurationsPage = async (
+  token?: string,
+  page = 0,
+  size = 20,
+): Promise<PageEnvelope<GitHubTriggerConfiguration>> => {
+  const response = await fetchWithCorrelation(
+    `${API_BASE_URL}/api/v1/github/triggers?page=${page}&size=${size}`,
+    token,
+    "Failed to fetch GitHub trigger configurations",
+  );
+  const data = (await response.json()) as
+    | GitHubTriggerConfiguration[]
+    | PageEnvelope<GitHubTriggerConfiguration>;
+  return unwrapPageEnvelope(data, page, size);
+};
+
+export const createGitHubTrigger = async (
+  payload: GitHubTriggerCreatePayload,
+  token?: string,
+): Promise<GitHubTriggerConfiguration> => {
+  const traceCtx = generateTraceContext();
+  const res = await fetch(`${API_BASE_URL}/api/v1/github/triggers`, {
+    method: "POST",
+    headers: createHeaders(token, traceCtx),
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const safeCtx = createSafeApiErrorContext(
+      `${API_BASE_URL}/api/v1/github/triggers`,
+      res.status,
+      traceCtx,
+    );
+    throw new Error(
+      `Failed to create GitHub trigger (status=${safeCtx.status}, correlationId=${safeCtx.correlationId}, traceId=${safeCtx.traceId})`,
+    );
+  }
+  return res.json();
+};
+
+export const deleteGitHubTrigger = async (
+  triggerId: number,
+  token?: string,
+): Promise<void> => {
+  const traceCtx = generateTraceContext();
+  const res = await fetch(`${API_BASE_URL}/api/v1/github/triggers/${triggerId}`, {
+    method: "DELETE",
+    headers: createHeaders(token, traceCtx),
+  });
+  if (!res.ok) {
+    if (res.status === 401 && token) {
+      clearStoredAuthToken();
+    }
+    const safeCtx = createSafeApiErrorContext(
+      `${API_BASE_URL}/api/v1/github/triggers/${triggerId}`,
+      res.status,
+      traceCtx,
+    );
+    throw new Error(
+      `Failed to delete GitHub trigger (status=${safeCtx.status}, correlationId=${safeCtx.correlationId}, traceId=${safeCtx.traceId})`,
+    );
+  }
+};
+
+export const getGitHubDeliveriesPage = async (
+  triggerId: number,
+  token?: string,
+  page = 0,
+  size = DEFAULT_PAGE_SIZE,
+): Promise<PageEnvelope<GitHubDelivery>> => {
+  const response = await fetchWithCorrelation(
+    `${API_BASE_URL}/api/v1/webhooks/triggers/${triggerId}/deliveries?page=${page}&size=${size}`,
+    token,
+    "Failed to fetch GitHub deliveries",
+  );
+  const data = (await response.json()) as
+    | GitHubDelivery[]
+    | PageEnvelope<GitHubDelivery>;
+  return unwrapPageEnvelope(data, page, size);
+};
+
 export const updateWebhookTrigger = async (
   triggerId: number,
   payload: UpdateWebhookTriggerPayload,
@@ -1653,4 +1909,201 @@ export const deleteMemoryEntry = async (
     undefined,
     "Failed to delete memory entry",
   );
+};
+
+// ============================================================
+// Phase 2: Native App Connectors API (/api/v1/connectors)
+// ============================================================
+
+export const getConnectorProviders = async (
+  token?: string,
+): Promise<ConnectorProviderDescriptor[]> => {
+  const response = await fetchWithCorrelation(
+    `${API_BASE_URL}/api/v1/connectors/providers`,
+    token,
+    "Failed to load connector providers",
+  );
+  return response.json();
+};
+
+export const getConnectorConnections = async (
+  token?: string,
+  provider?: ConnectorProviderType,
+): Promise<ConnectorConnection[]> => {
+  const qs = provider ? `?provider=${encodeURIComponent(provider)}` : "";
+  const response = await fetchWithCorrelation(
+    `${API_BASE_URL}/api/v1/connectors/connections${qs}`,
+    token,
+    "Failed to load connector connections",
+  );
+  return response.json();
+};
+
+export const createConnectorConnection = async (
+  payload: CreateConnectorConnectionPayload,
+  token?: string,
+): Promise<ConnectorConnection> => {
+  return mutateWithCorrelation<ConnectorConnection>(
+    `${API_BASE_URL}/api/v1/connectors/connections`,
+    "POST",
+    token,
+    payload,
+    "Failed to create connector connection",
+  );
+};
+
+export const deleteConnectorConnection = async (
+  connectionId: number,
+  token?: string,
+): Promise<void> => {
+  return mutateWithCorrelation<void>(
+    `${API_BASE_URL}/api/v1/connectors/connections/${connectionId}`,
+    "DELETE",
+    token,
+    undefined,
+    "Failed to disconnect connector",
+  );
+};
+
+export const getConnectorOAuthAuthorizeUrl = async (
+  provider: ConnectorProviderType,
+  token?: string,
+): Promise<{ provider: ConnectorProviderType; authorizationUrl: string }> => {
+  const response = await fetchWithCorrelation(
+    `${API_BASE_URL}/api/v1/connectors/oauth/${encodeURIComponent(provider)}/authorize`,
+    token,
+    "Failed to initiate OAuth authorization",
+  );
+  return response.json();
+};
+
+export const getConnectorSubscriptions = async (
+  token?: string,
+  filters?: {
+    provider?: ConnectorProviderType;
+    workflowId?: number;
+    connectionId?: number;
+  },
+): Promise<ConnectorSubscription[]> => {
+  const params = new URLSearchParams();
+  if (filters?.provider) params.set("provider", filters.provider);
+  if (filters?.workflowId !== undefined) params.set("workflowId", String(filters.workflowId));
+  if (filters?.connectionId !== undefined) params.set("connectionId", String(filters.connectionId));
+  const qs = params.toString() ? `?${params.toString()}` : "";
+  const response = await fetchWithCorrelation(
+    `${API_BASE_URL}/api/v1/connectors/subscriptions${qs}`,
+    token,
+    "Failed to load connector subscriptions",
+  );
+  return response.json();
+};
+
+export const createConnectorSubscription = async (
+  payload: CreateConnectorSubscriptionPayload,
+  token?: string,
+): Promise<ConnectorSubscription> => {
+  return mutateWithCorrelation<ConnectorSubscription>(
+    `${API_BASE_URL}/api/v1/connectors/subscriptions`,
+    "POST",
+    token,
+    payload,
+    "Failed to create connector subscription",
+  );
+};
+
+export const updateConnectorSubscription = async (
+  subscriptionId: number,
+  payload: UpdateConnectorSubscriptionPayload,
+  token?: string,
+): Promise<ConnectorSubscription> => {
+  return mutateWithCorrelation<ConnectorSubscription>(
+    `${API_BASE_URL}/api/v1/connectors/subscriptions/${subscriptionId}`,
+    "PUT",
+    token,
+    payload,
+    "Failed to update connector subscription",
+  );
+};
+
+export const enableConnectorSubscription = async (
+  subscriptionId: number,
+  token?: string,
+): Promise<ConnectorSubscription> => {
+  return mutateWithCorrelation<ConnectorSubscription>(
+    `${API_BASE_URL}/api/v1/connectors/subscriptions/${subscriptionId}/enable`,
+    "POST",
+    token,
+    undefined,
+    "Failed to enable connector subscription",
+  );
+};
+
+export const disableConnectorSubscription = async (
+  subscriptionId: number,
+  token?: string,
+): Promise<ConnectorSubscription> => {
+  return mutateWithCorrelation<ConnectorSubscription>(
+    `${API_BASE_URL}/api/v1/connectors/subscriptions/${subscriptionId}/disable`,
+    "POST",
+    token,
+    undefined,
+    "Failed to disable connector subscription",
+  );
+};
+
+export const rotateConnectorSubscriptionSecret = async (
+  subscriptionId: number,
+  token?: string,
+): Promise<ConnectorSubscription> => {
+  return mutateWithCorrelation<ConnectorSubscription>(
+    `${API_BASE_URL}/api/v1/connectors/subscriptions/${subscriptionId}/rotate-secret`,
+    "POST",
+    token,
+    undefined,
+    "Failed to rotate subscription signing secret",
+  );
+};
+
+export const deleteConnectorSubscription = async (
+  subscriptionId: number,
+  token?: string,
+): Promise<void> => {
+  return mutateWithCorrelation<void>(
+    `${API_BASE_URL}/api/v1/connectors/subscriptions/${subscriptionId}`,
+    "DELETE",
+    token,
+    undefined,
+    "Failed to delete connector subscription",
+  );
+};
+
+export const testConnectorSubscription = async (
+  subscriptionId: number,
+  sampleOverrides?: Record<string, unknown>,
+  token?: string,
+): Promise<ConnectorTestEventResult> => {
+  return mutateWithCorrelation<ConnectorTestEventResult>(
+    `${API_BASE_URL}/api/v1/connectors/subscriptions/${subscriptionId}/test`,
+    "POST",
+    token,
+    sampleOverrides ? { sampleOverrides } : {},
+    "Failed to run connector test event",
+  );
+};
+
+export const getConnectorSubscriptionDeliveries = async (
+  subscriptionId: number,
+  page = 0,
+  size = 20,
+  token?: string,
+): Promise<PageEnvelope<ConnectorDelivery>> => {
+  const response = await fetchWithCorrelation(
+    `${API_BASE_URL}/api/v1/connectors/subscriptions/${subscriptionId}/deliveries?page=${page}&size=${size}`,
+    token,
+    "Failed to load connector deliveries",
+  );
+  const data = (await response.json()) as
+    | ConnectorDelivery[]
+    | PageEnvelope<ConnectorDelivery>;
+  return unwrapPageEnvelope(data, page, size);
 };

@@ -49,7 +49,8 @@ public class OrchestratorSchemaInvariantVerifier implements ApplicationRunner {
                 "workflow_versions", "workflow_schedules", "schedule_executions",
                 "capabilities", "webhook_triggers", "webhook_deliveries", "human_waits",
                 "agents", "agent_messages", "organizational_memory_entries",
-                "form_triggers", "form_submissions", "workflow_chain_dispatches")) {
+                "form_triggers", "form_submissions", "workflow_chain_dispatches",
+                "connector_connections", "connector_subscriptions", "connector_deliveries")) {
             verifyIdentityOrDefault(table, "id", violations);
         }
 
@@ -85,6 +86,12 @@ public class OrchestratorSchemaInvariantVerifier implements ApplicationRunner {
                 List.of("parent_execution_id", "child_workflow_id"), violations);
         verifyUniqueConstraint("workflow_chain_dispatches", "uk_wf_chain_dispatch_idem_key",
                 List.of("idempotency_key"), violations);
+        verifyUniqueConstraint("connector_connections", "uk_connector_conn_user_prov_ext",
+                List.of("user_id", "provider", "external_account_id"), violations);
+        verifyUniqueConstraint("connector_subscriptions", "uk_connector_sub_key",
+                List.of("subscription_key"), violations);
+        verifyUniqueConstraint("connector_deliveries", "uk_connector_delivery_idemp",
+                List.of("subscription_id", "external_event_id"), violations);
 
         // 3. Check constraints (token-normalized via pg_get_constraintdef)
         verifyCheckConstraintExists("workflows", "chk_workflows_max_conc", violations);
@@ -138,6 +145,20 @@ public class OrchestratorSchemaInvariantVerifier implements ApplicationRunner {
                 List.of("PENDING", "CLAIMED", "RETRY_WAIT", "DISPATCHED", "FAILED", "SKIPPED"), violations);
         verifyCheckConstraintExists("workflow_chain_dispatches", "chk_wf_chain_dispatch_attempts", violations);
         verifyCheckConstraintExists("workflow_chain_dispatches", "chk_wf_chain_dispatch_depth", violations);
+        verifyCheckConstraintTokens("connector_connections", "chk_connector_conn_provider",
+                List.of("GITHUB", "GMAIL", "GOOGLE_SHEETS", "GOOGLE_DRIVE", "SLACK"), violations);
+        verifyCheckConstraintTokens("connector_connections", "chk_connector_conn_auth_type",
+                List.of("GITHUB_APP", "OAUTH2", "SIGNING_SECRET", "BOT_TOKEN"), violations);
+        verifyCheckConstraintTokens("connector_connections", "chk_connector_conn_status",
+                List.of("ACTIVE", "EXPIRED", "REVOKED", "ERROR"), violations);
+        verifyCheckConstraintTokens("connector_subscriptions", "chk_connector_sub_provider",
+                List.of("GITHUB", "GMAIL", "GOOGLE_SHEETS", "GOOGLE_DRIVE", "SLACK"), violations);
+        verifyCheckConstraintTokens("connector_subscriptions", "chk_connector_sub_status",
+                List.of("ACTIVE", "PAUSED", "DISABLED", "ERROR"), violations);
+        verifyCheckConstraintExists("connector_subscriptions", "chk_connector_sub_poll_interval", violations);
+        verifyCheckConstraintTokens("connector_deliveries", "chk_connector_delivery_status",
+                List.of("ACCEPTED", "CLAIMED", "DISPATCHED", "FAILED"), violations);
+        verifyCheckConstraintExists("connector_deliveries", "chk_connector_delivery_attempts", violations);
         verifyCheckConstraintTokens("agents", "chk_agents_status",
                 List.of("ACTIVE", "DISABLED"), violations);
         verifyCheckConstraintTokens("agent_messages", "chk_agent_messages_type",

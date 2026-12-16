@@ -292,4 +292,36 @@ class JwtAuthenticationFilterTest {
         assertThat(downstreamHeaders.getFirst("X-User-Id")).isEqualTo("100");
         assertThat(downstreamHeaders.getFirst("X-User-Email")).isEqualTo("legit@orynx.io");
     }
+
+    @Test
+    @DisplayName("Should allow connector OAuth callback and ingress without JWT while protecting authorize")
+    void shouldEnforceConnectorOAuthAndIngressPublicBoundary() {
+        AtomicReference<ServerWebExchange> callbackDownstream = new AtomicReference<>();
+        MockServerWebExchange callbackEx = MockServerWebExchange.from(
+                MockServerHttpRequest.get("/api/v1/connectors/oauth/google/callback?code=x&state=y").build()
+        );
+        filter.filter(callbackEx, ex -> {
+            callbackDownstream.set(ex);
+            return Mono.empty();
+        }).block();
+        assertThat(callbackEx.getResponse().getStatusCode()).isNull();
+        assertThat(callbackDownstream.get()).isNotNull();
+
+        MockServerWebExchange authorizeEx = MockServerWebExchange.from(
+                MockServerHttpRequest.get("/api/v1/connectors/oauth/google/authorize").build()
+        );
+        filter.filter(authorizeEx, ex -> Mono.empty()).block();
+        assertThat(authorizeEx.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+
+        AtomicReference<ServerWebExchange> ingressDownstream = new AtomicReference<>();
+        MockServerWebExchange ingressEx = MockServerWebExchange.from(
+                MockServerHttpRequest.post("/api/v1/connectors/ingress/github/sub_1").build()
+        );
+        filter.filter(ingressEx, ex -> {
+            ingressDownstream.set(ex);
+            return Mono.empty();
+        }).block();
+        assertThat(ingressEx.getResponse().getStatusCode()).isNull();
+        assertThat(ingressDownstream.get()).isNotNull();
+    }
 }

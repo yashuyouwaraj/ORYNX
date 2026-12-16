@@ -2644,6 +2644,7 @@ public class WorkflowService {
                 .parentWorkflowId(parentWfId)
                 .triggerSource(execution.getTriggerSource())
                 .chainDepth(execution.getChainDepth())
+                .idempotencyKey(execution.getIdempotencyKey())
                 .build();
     }
 

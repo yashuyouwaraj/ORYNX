@@ -4,7 +4,16 @@ export type DesignerTaskType =
   | "TRANSFORM"
   | "ECHO"
   | "SIMULATED"
-  | "NOOP";
+  | "NOOP"
+  | "IF_ELSE"
+  | "SWITCH"
+  | "MERGE"
+  | "LOOP"
+  | "WAIT"
+  | "CALL_WORKFLOW"
+  | "DATA_MAP"
+  | "CSV_PARSE"
+  | "HTML_EXTRACT";
 
 export type JoinPolicy = "ALL_SUCCESS" | "ANY_SUCCESS";
 
@@ -156,5 +165,59 @@ export const TASK_TYPE_CATALOG: TaskTypeCatalogItem[] = [
     label: "No-Op",
     category: "Control & Testing",
     description: "Lightweight structural anchor, fan-in join gate, or start/terminal milestone.",
+  },
+  {
+    type: "IF_ELSE",
+    label: "IF / ELSE",
+    category: "Control & Testing",
+    description: "Evaluate typed conditions (EQ, NEQ, GT, CONTAINS, EXISTS) and select true/false branch.",
+  },
+  {
+    type: "SWITCH",
+    label: "Switch",
+    category: "Control & Testing",
+    description: "Route execution across multiple deterministic case branches with a default fallback.",
+  },
+  {
+    type: "MERGE",
+    label: "Merge",
+    category: "Control & Testing",
+    description: "Combine multiple upstream branches (COMBINE_OBJECTS, COLLECT_ARRAY, FIRST_COMPLETED).",
+  },
+  {
+    type: "LOOP",
+    label: "Loop",
+    category: "Control & Testing",
+    description: "Bounded collection iteration (max 1000) with filter, map, reduce, and break conditions.",
+  },
+  {
+    type: "WAIT",
+    label: "Durable Wait",
+    category: "Control & Testing",
+    description: "Pause workflow durably for a duration or until a scheduled ISO-8601 timestamp.",
+  },
+  {
+    type: "CALL_WORKFLOW",
+    label: "Call Workflow",
+    category: "Integration",
+    description: "Invoke a child workflow with version selection, input mapping, and cycle/depth guards.",
+  },
+  {
+    type: "DATA_MAP",
+    label: "Data Map",
+    category: "Data",
+    description: "Map upstream outputs to nested target paths with strict type conversion and defaults.",
+  },
+  {
+    type: "CSV_PARSE",
+    label: "CSV Parse",
+    category: "Data",
+    description: "Parse bounded RFC-4180 CSV data with headers, custom delimiters, and malformed-row reporting.",
+  },
+  {
+    type: "HTML_EXTRACT",
+    label: "HTML Extract",
+    category: "Data",
+    description: "Safely extract text, attributes, or HTML fragments using CSS selectors (scripts stripped).",
   },
 ];

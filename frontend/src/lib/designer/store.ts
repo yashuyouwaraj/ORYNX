@@ -73,6 +73,24 @@ function defaultNameForType(type: DesignerTaskType): string {
       return "Simulated Task";
     case "NOOP":
       return "No-Op Gate";
+    case "IF_ELSE":
+      return "IF / ELSE Branch";
+    case "SWITCH":
+      return "Switch Router";
+    case "MERGE":
+      return "Merge Branches";
+    case "LOOP":
+      return "Bounded Loop";
+    case "WAIT":
+      return "Durable Wait";
+    case "CALL_WORKFLOW":
+      return "Call Workflow";
+    case "DATA_MAP":
+      return "Data Map";
+    case "CSV_PARSE":
+      return "CSV Parse";
+    case "HTML_EXTRACT":
+      return "HTML Extract";
   }
 }
 

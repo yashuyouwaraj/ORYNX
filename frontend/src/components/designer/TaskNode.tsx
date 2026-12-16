@@ -2,7 +2,24 @@
 
 import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
 import { memo } from "react";
-import { AlertCircle, AlertTriangle, Globe, Layers, Play, Terminal, UserCheck, Zap } from "lucide-react";
+import {
+  AlertCircle,
+  AlertTriangle,
+  Clock,
+  Code2,
+  FileSpreadsheet,
+  GitBranch,
+  GitMerge,
+  Globe,
+  Layers,
+  Play,
+  Repeat,
+  Split,
+  Terminal,
+  UserCheck,
+  Workflow,
+  Zap,
+} from "lucide-react";
 
 import type { DesignerNode, DesignerTaskType } from "@/lib/designer/types";
 
@@ -30,6 +47,24 @@ function TypeIcon({ type }: { type: DesignerTaskType }) {
       return <Zap className={`${cls} text-amber-400`} aria-hidden="true" />;
     case "NOOP":
       return <Play className={`${cls} text-zinc-400`} aria-hidden="true" />;
+    case "IF_ELSE":
+      return <GitBranch className={`${cls} text-[#F7B267]`} aria-hidden="true" />;
+    case "SWITCH":
+      return <Split className={`${cls} text-cyan-300`} aria-hidden="true" />;
+    case "MERGE":
+      return <GitMerge className={`${cls} text-emerald-300`} aria-hidden="true" />;
+    case "LOOP":
+      return <Repeat className={`${cls} text-[#F59E3F]`} aria-hidden="true" />;
+    case "WAIT":
+      return <Clock className={`${cls} text-amber-300`} aria-hidden="true" />;
+    case "CALL_WORKFLOW":
+      return <Workflow className={`${cls} text-cyan-400`} aria-hidden="true" />;
+    case "DATA_MAP":
+      return <Layers className={`${cls} text-emerald-400`} aria-hidden="true" />;
+    case "CSV_PARSE":
+      return <FileSpreadsheet className={`${cls} text-emerald-300`} aria-hidden="true" />;
+    case "HTML_EXTRACT":
+      return <Code2 className={`${cls} text-amber-200`} aria-hidden="true" />;
   }
 }
 

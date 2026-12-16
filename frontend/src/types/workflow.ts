@@ -55,7 +55,16 @@ export interface WorkflowVersionTaskSpec {
     | "TRANSFORM"
     | "ECHO"
     | "SIMULATED"
-    | "NOOP";
+    | "NOOP"
+    | "IF_ELSE"
+    | "SWITCH"
+    | "MERGE"
+    | "LOOP"
+    | "WAIT"
+    | "CALL_WORKFLOW"
+    | "DATA_MAP"
+    | "CSV_PARSE"
+    | "HTML_EXTRACT";
   dependsOn?: string[] | null;
   config?: Record<string, unknown> | null;
   when?: Record<string, unknown> | null;

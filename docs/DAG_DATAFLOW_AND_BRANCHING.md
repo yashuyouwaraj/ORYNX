@@ -40,3 +40,14 @@ Extracts typed values from a JSON string, object, or array using the same bounde
 
 ## 6. Atomic Skip Checkpoints & Recovery
 `WorkflowTaskCheckpoint` persists `status = SKIPPED` and `skip_reason` (`BRANCH_SKIPPED`, `DEPENDENCY_SKIPPED`, or `DEPENDENCY_FAILED`) atomically under generation fencing. On `RECOVERY` and `RESUME`, `DagExecutionCoordinator` restores `SKIPPED` checkpoints without re-evaluating `when` or re-executing untaken branches.
+
+## 7. Phase 3 Workflow-Building Node Contracts
+- **`IF_ELSE`**: Evaluates typed `condition` via `DagConditionEvaluator`; outputs `{ result, branch: "true"|"false", selectedLabel, trueBranch, falseBranch }`.
+- **`SWITCH`**: Evaluates `value` against ordered `cases: [{ name, equals }]` with `defaultBranch`; outputs `{ matched, branch, matchedCase, defaultBranch, input }`.
+- **`MERGE`**: Deterministic upstream combination (`COMBINE_OBJECTS` with `LAST_WINS` or `PREFIX_TASK_KEY`, `COLLECT_ARRAY`, `FIRST_COMPLETED`); outputs `{ mode, sourceCount, sources, merged }`.
+- **`LOOP`**: Bounded array iteration (`maxIterations` <= 1000) supporting `COLLECT`, `MAP_FIELDS`, `FILTER`, `REDUCE_SUM`, `REDUCE_COUNT`, optional `breakCondition`, and cooperative cancellation checks.
+- **`WAIT`**: Computes `durationSeconds` (10..2,592,000) or ISO-8601 `resumeAt`, pauses via `timer_wait_<taskKey>` signal, and auto-resumes durably via `HumanWaitTimeoutScanner`.
+- **`CALL_WORKFLOW`**: Invokes `/api/v1/internal/ownership/workflows/{targetWorkflowId}/call-workflow` with `X-Service-Auth`, deterministic `idempotencyKey`, and cycle/depth guards.
+- **`DATA_MAP`**: Nested dot-path mapping with strict type validation/coercion (`STRING`, `NUMBER`, `BOOLEAN`, `ARRAY`, `OBJECT`, `ANY`), defaults, and required-field checks.
+- **`CSV_PARSE`**: Bounded RFC-4180 parser (512 KB, <= 5000 rows, custom delimiter, quoted fields, escaped quotes, malformed-row reporting).
+- **`HTML_EXTRACT`**: Bounded HTML extractor (512 KB, strips `<script>`/`<style>`, CSS selectors for `TEXT`/`ATTR`/`HTML`, single & repeated extraction).
