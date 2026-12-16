@@ -85,13 +85,35 @@ function summarizeNode(node: DesignerNode): string {
   return `${timeoutSec}s timeout · ${node.maxRetries} retries`;
 }
 
+function categoryAccentClass(type: DesignerTaskType): string {
+  switch (type) {
+    case "IF_ELSE":
+    case "SWITCH":
+    case "MERGE":
+    case "LOOP":
+    case "WAIT":
+      return "border-l-[3px] border-l-cyan-400/80";
+    case "HUMAN_WAIT":
+      return "border-l-[3px] border-l-amber-400/80";
+    case "DATA_MAP":
+    case "CSV_PARSE":
+    case "HTML_EXTRACT":
+    case "TRANSFORM":
+      return "border-l-[3px] border-l-emerald-400/80";
+    case "CALL_WORKFLOW":
+      return "border-l-[3px] border-l-[#F59E3F]";
+    default:
+      return "border-l-[3px] border-l-[#344D78]";
+  }
+}
+
 function TaskNodeComponent({ data, selected }: NodeProps<TaskFlowNode>) {
   const { node, errorCount, warningCount, isRoot } = data;
   const hasCondition = Boolean(node.whenJson && node.whenJson.trim() !== "");
 
   let borderClass = "border-[#243656] hover:border-[#344D78]";
   if (selected) {
-    borderClass = "border-[#F59E3F] ring-1 ring-[#F59E3F]/55";
+    borderClass = "border-[#F59E3F] ring-1 ring-[#F59E3F]/55 shadow-[0_0_20px_rgba(245,158,63,0.18)]";
   } else if (errorCount > 0) {
     borderClass = "border-rose-500/50";
   } else if (warningCount > 0) {
@@ -100,7 +122,7 @@ function TaskNodeComponent({ data, selected }: NodeProps<TaskFlowNode>) {
 
   return (
     <div
-      className={`w-[228px] rounded-lg border bg-[#0C1628] px-3 py-2.5 text-left transition-colors ${borderClass}`}
+      className={`w-[232px] rounded-lg border bg-[#0C1628] px-3 py-2.5 text-left transition-all ${categoryAccentClass(node.taskType)} ${borderClass}`}
     >
       <Handle
         type="target"

@@ -5,17 +5,23 @@ import {
   AlertCircle,
   AlertTriangle,
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
   Copy,
+  FileText,
+  Plus,
   RotateCcw,
+  Target,
   Trash2,
+  Workflow,
 } from "lucide-react";
 import { useState } from "react";
 
 import type { Agent } from "@/types/agent";
 import type { Capability } from "@/types/capability";
 import { filterSelectableAgents } from "@/lib/agents/helpers";
+import { summarizeWorkflowSetup } from "@/lib/designer/setupStatus";
 import type {
   DesignerDraft,
   DesignerEdge,
@@ -53,6 +59,7 @@ export interface NodeInspectorProps {
   onDeleteNode: (id: string) => void;
   onDeleteEdge: (id: string) => void;
   onSelectNode: (id: string) => void;
+  onAddFirstNode?: () => void;
 }
 
 const TASK_TYPES: DesignerTaskType[] = [
@@ -95,6 +102,7 @@ export default function NodeInspector({
   onDeleteNode,
   onDeleteEdge,
   onSelectNode,
+  onAddFirstNode,
 }: NodeInspectorProps) {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [dataflowOpen, setDataflowOpen] = useState(true);
@@ -1082,91 +1090,188 @@ export default function NodeInspector({
     );
   }
 
-  // Default: Workflow Metadata & Validation Summary
+  // Default: Workflow Setup & Guided Validation
+  const setup = summarizeWorkflowSetup(draft, validation);
+
   return (
     <div className="flex h-full flex-col bg-[#0C1628]">
-      <div className="flex items-center justify-between border-b border-[#1B2B48] px-3.5 py-2.5">
-        <p className="text-[11px] font-semibold uppercase tracking-[0.05em] text-zinc-400">
-          Workflow &amp; Validation
-        </p>
-        <StatusBadge
-          status={validation.valid ? "HEALTHY" : "FAILED"}
-          label={
+      <div className="flex items-center justify-between gap-2 border-b border-[#1B2B48] px-3.5 py-2.5">
+        <div className="min-w-0">
+          <p className="text-xs font-semibold tracking-tight text-[#F1F5FA]">
+            Workflow setup
+          </p>
+          <p className="text-[10px] text-[#7489A8]">
+            depth {validation.maxDepth} · {draft.nodes.length} node
+            {draft.nodes.length === 1 ? "" : "s"}
+          </p>
+        </div>
+        <span
+          className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-medium transition-colors ${
             validation.valid
-              ? "Valid DAG"
-              : `${validation.errorCount} error${validation.errorCount === 1 ? "" : "s"}`
-          }
-        />
+              ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-300"
+              : "border-[#F59E3F]/40 bg-[#F59E3F]/10 text-[#F7B267]"
+          }`}
+        >
+          {validation.valid && (
+            <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+          )}
+          {setup.summaryLabel}
+        </span>
       </div>
 
-      <div className="flex-1 space-y-4 overflow-y-auto p-3.5">
-        <div className="space-y-2.5">
-          <div>
-            <label
-              htmlFor="designer-workflow-name"
-              className="mb-1 block text-[11px] font-medium text-zinc-400"
-            >
-              Workflow Name
-            </label>
-            <input
-              id="designer-workflow-name"
-              type="text"
-              placeholder="e.g. nightly-order-reconciliation"
-              value={draft.name}
-              onChange={(e) => onUpdateMeta({ name: e.target.value })}
-              className={inputClass}
-            />
+      <div className="flex-1 space-y-3 overflow-y-auto p-3.5">
+        {/* Card 1: Workflow Name */}
+        <div
+          className={`rounded-lg border p-3 transition-colors ${
+            setup.hasName
+              ? "border-[#1B2B48] bg-[#070E1B]/70"
+              : "border-[#F59E3F]/35 bg-[#12203A]/55"
+          }`}
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <FileText
+                className={`h-3.5 w-3.5 shrink-0 ${
+                  setup.hasName ? "text-emerald-400" : "text-[#F59E3F]"
+                }`}
+                aria-hidden="true"
+              />
+              <label
+                htmlFor="designer-workflow-name"
+                className="text-xs font-semibold text-[#F1F5FA]"
+              >
+                Give your workflow a name
+              </label>
+            </div>
+            {setup.hasName && (
+              <CheckCircle2
+                className="h-3.5 w-3.5 shrink-0 text-emerald-400"
+                aria-label="Workflow name complete"
+              />
+            )}
           </div>
-
-          <div>
-            <label
-              htmlFor="designer-workflow-goal"
-              className="mb-1 block text-[11px] font-medium text-zinc-400"
-            >
-              Workflow Goal
-            </label>
-            <textarea
-              id="designer-workflow-goal"
-              rows={2}
-              placeholder="Describe the orchestration objective..."
-              value={draft.goal}
-              onChange={(e) => onUpdateMeta({ goal: e.target.value })}
-              className="w-full rounded-md border border-[#243656] bg-[#070E1B] p-2 text-xs text-[#F1F5FA] placeholder:text-zinc-500 focus:border-[#F59E3F] focus:outline-none"
-            />
-          </div>
+          <p className="mt-1 text-[11px] leading-relaxed text-[#9FB1CA]">
+            Choose a recognizable name so you can find this workflow later.
+          </p>
+          <input
+            id="designer-workflow-name"
+            type="text"
+            placeholder="e.g. nightly-order-reconciliation"
+            value={draft.name}
+            onChange={(e) => onUpdateMeta({ name: e.target.value })}
+            className={`${inputClass} mt-2`}
+          />
         </div>
 
-        <div className="border-t border-[#1B2B48] pt-3">
-          <div className="mb-2 flex items-center justify-between text-[11px]">
-            <span className="font-semibold uppercase tracking-wider text-zinc-400">
-              Validation Issues ({validation.issues.length})
-            </span>
-            <span className="font-mono text-zinc-500">
-              depth: {validation.maxDepth}
-            </span>
+        {/* Card 2: Workflow Goal */}
+        <div
+          className={`rounded-lg border p-3 transition-colors ${
+            setup.hasGoal
+              ? "border-[#1B2B48] bg-[#070E1B]/70"
+              : "border-[#F59E3F]/35 bg-[#12203A]/55"
+          }`}
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Target
+                className={`h-3.5 w-3.5 shrink-0 ${
+                  setup.hasGoal ? "text-emerald-400" : "text-[#F59E3F]"
+                }`}
+                aria-hidden="true"
+              />
+              <label
+                htmlFor="designer-workflow-goal"
+                className="text-xs font-semibold text-[#F1F5FA]"
+              >
+                What should this workflow accomplish?
+              </label>
+            </div>
+            {setup.hasGoal && (
+              <CheckCircle2
+                className="h-3.5 w-3.5 shrink-0 text-emerald-400"
+                aria-label="Workflow goal complete"
+              />
+            )}
           </div>
+          <p className="mt-1 text-[11px] leading-relaxed text-[#9FB1CA]">
+            Describe the outcome this workflow is designed to achieve.
+          </p>
+          <textarea
+            id="designer-workflow-goal"
+            rows={2}
+            placeholder="Describe the automation outcome..."
+            value={draft.goal}
+            onChange={(e) => onUpdateMeta({ goal: e.target.value })}
+            className="mt-2 w-full rounded-md border border-[#243656] bg-[#070E1B] p-2 text-xs text-[#F1F5FA] placeholder:text-zinc-500 focus:border-[#F59E3F] focus:outline-none"
+          />
+        </div>
 
-          {validation.issues.length === 0 ? (
-            <p className="rounded-md border border-emerald-500/25 bg-emerald-500/[0.06] px-3 py-2 text-xs text-emerald-300">
-              DAG structure and task configurations satisfy backend constraints.
+        {/* Card 3: First Task Node */}
+        <div
+          className={`rounded-lg border p-3 transition-colors ${
+            setup.hasTask
+              ? "border-[#1B2B48] bg-[#070E1B]/70"
+              : "border-[#F59E3F]/35 bg-[#12203A]/55"
+          }`}
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Workflow
+                className={`h-3.5 w-3.5 shrink-0 ${
+                  setup.hasTask ? "text-emerald-400" : "text-[#F59E3F]"
+                }`}
+                aria-hidden="true"
+              />
+              <span className="text-xs font-semibold text-[#F1F5FA]">
+                Your workflow needs its first task
+              </span>
+            </div>
+            {setup.hasTask && (
+              <CheckCircle2
+                className="h-3.5 w-3.5 shrink-0 text-emerald-400"
+                aria-label="First task added"
+              />
+            )}
+          </div>
+          <p className="mt-1 text-[11px] leading-relaxed text-[#9FB1CA]">
+            {setup.hasTask
+              ? `${draft.nodes.length} task node${draft.nodes.length === 1 ? "" : "s"} configured on the canvas.`
+              : "Add an action or task node to begin building your automation."}
+          </p>
+          {!setup.hasTask && onAddFirstNode && (
+            <button
+              type="button"
+              onClick={onAddFirstNode}
+              className="mt-2.5 inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-[#F59E3F]/50 bg-[#F59E3F]/15 px-3 py-1.5 text-xs font-semibold text-[#F7B267] transition-colors hover:bg-[#F59E3F]/25"
+            >
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              Add first node
+            </button>
+          )}
+        </div>
+
+        {/* Node & DAG Structural Issues (if any beyond the 3 setup items) */}
+        {setup.otherIssues.length > 0 && (
+          <div className="border-t border-[#1B2B48] pt-3">
+            <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-[#9FB1CA]">
+              Node &amp; DAG Checks ({setup.otherIssues.length})
             </p>
-          ) : (
             <div className="space-y-1.5">
-              {validation.issues.map((issue) => (
+              {setup.otherIssues.map((issue) => (
                 <button
                   key={issue.id}
                   type="button"
                   onClick={() => {
                     if (issue.nodeId) onSelectNode(issue.nodeId);
                   }}
-                  className={`flex w-full items-start gap-2 rounded-md border px-2.5 py-2 text-left text-[11px] transition-colors ${
+                  className={`flex w-full cursor-pointer items-start gap-2 rounded-md border px-2.5 py-2 text-left text-[11px] transition-colors ${
                     issue.severity === "error"
-                      ? "border-rose-500/30 bg-rose-500/[0.07] text-rose-200 hover:bg-rose-500/[0.12]"
+                      ? "border-[#E06C75]/35 bg-[#111B2E] text-[#F1F5FA] hover:border-[#E06C75]/55"
                       : "border-amber-500/30 bg-amber-500/[0.07] text-amber-200 hover:bg-amber-500/[0.12]"
                   }`}
                 >
                   {issue.severity === "error" ? (
-                    <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-400" />
+                    <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#E06C75]" />
                   ) : (
                     <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
                   )}
@@ -1174,8 +1279,15 @@ export default function NodeInspector({
                 </button>
               ))}
             </div>
-          )}
-        </div>
+          </div>
+        )}
+
+        {validation.valid && (
+          <div className="flex items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/[0.07] px-3 py-2.5 text-xs text-emerald-300">
+            <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>Your workflow is ready to create or run.</span>
+          </div>
+        )}
       </div>
     </div>
   );

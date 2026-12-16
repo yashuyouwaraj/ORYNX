@@ -38,6 +38,7 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import { SectionHeader } from "@/components/ui/SectionHeader";
 import { EmptyState, ErrorState, LoadingSkeleton } from "@/components/ui/StateViews";
 import { StatusBadge } from "@/components/ui/StatusBadge";
+import { GlassIcons, SpotlightCard } from "@/components/reactbits";
 import {
   API_BASE_URL,
   createConnectorConnection,
@@ -51,11 +52,13 @@ import {
   getConnectorProviders,
   getConnectorSubscriptionDeliveries,
   getConnectorSubscriptions,
+  getGoogleOAuthStatus,
   getTenantSecrets,
   getWorkflowsPage,
   rotateConnectorSubscriptionSecret,
   testConnectorSubscription,
   updateConnectorSubscription,
+  type GoogleOAuthStatus,
 } from "@/services/api";
 import type {
   ConnectorAuthType,
@@ -148,6 +151,7 @@ export default function IntegrationsView() {
   const [subscriptions, setSubscriptions] = useState<ConnectorSubscription[]>([]);
   const [workflows, setWorkflows] = useState<Workflow[]>([]);
   const [secrets, setSecrets] = useState<SecretMetadata[]>([]);
+  const [googleOAuthStatus, setGoogleOAuthStatus] = useState<GoogleOAuthStatus | null>(null);
 
   // One-time secret banner (cleared on dismiss, never persisted)
   const [oneTimeSecret, setOneTimeSecret] = useState<{
@@ -195,18 +199,20 @@ export default function IntegrationsView() {
     setLoading(true);
     setError(null);
     try {
-      const [provList, connList, subList, wfPage, secList] = await Promise.all([
+      const [provList, connList, subList, wfPage, secList, oauthStat] = await Promise.all([
         getConnectorProviders(authToken),
         getConnectorConnections(authToken),
         getConnectorSubscriptions(authToken),
         getWorkflowsPage(authToken, 0, 100).catch(() => ({ content: [] as Workflow[] })),
         getTenantSecrets(authToken).catch(() => [] as SecretMetadata[]),
+        getGoogleOAuthStatus(authToken).catch(() => null),
       ]);
       setProviders(provList);
       setConnections(connList);
       setSubscriptions(subList);
       setWorkflows(wfPage.content ?? []);
       setSecrets(secList);
+      setGoogleOAuthStatus(oauthStat);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Failed to load connectors");
     } finally {
@@ -218,12 +224,13 @@ export default function IntegrationsView() {
     let cancelled = false;
     (async () => {
       try {
-        const [provList, connList, subList, wfPage, secList] = await Promise.all([
+        const [provList, connList, subList, wfPage, secList, oauthStat] = await Promise.all([
           getConnectorProviders(authToken),
           getConnectorConnections(authToken),
           getConnectorSubscriptions(authToken),
           getWorkflowsPage(authToken, 0, 100).catch(() => ({ content: [] as Workflow[] })),
           getTenantSecrets(authToken).catch(() => [] as SecretMetadata[]),
+          getGoogleOAuthStatus(authToken).catch(() => null),
         ]);
         if (cancelled) return;
         setProviders(provList);
@@ -231,6 +238,7 @@ export default function IntegrationsView() {
         setSubscriptions(subList);
         setWorkflows(wfPage.content ?? []);
         setSecrets(secList);
+        setGoogleOAuthStatus(oauthStat);
         setError(null);
       } catch (err: unknown) {
         if (!cancelled) {
@@ -568,6 +576,28 @@ export default function IntegrationsView() {
           </div>
         }
       />
+
+      {googleOAuthStatus && !googleOAuthStatus.configured && (
+        <SpotlightCard className="border-amber-500/35 bg-[#0C1628] p-4">
+          <div className="flex items-start gap-3">
+            <GlassIcons icon={<KeyRound className="h-4 w-4" aria-hidden="true" />} tone="amber" size="sm" />
+            <div className="space-y-1 text-xs">
+              <p className="font-semibold text-[#F7B267]">
+                Google OAuth Needs Administrator Configuration (Gmail, Sheets, Drive)
+              </p>
+              <p className="text-[#9FB1CA]">
+                Google OAuth cannot start until an administrator configures{" "}
+                <span className="font-mono text-amber-200">
+                  {googleOAuthStatus.missingVariables.join(", ")}
+                </span>{" "}
+                in the server environment for <code className="font-mono text-[#F1F5FA]">orchestrator-service</code>.
+                Registered callback URI:{" "}
+                <code className="font-mono text-[#9FB1CA]">{googleOAuthStatus.redirectUri}</code>
+              </p>
+            </div>
+          </div>
+        </SpotlightCard>
+      )}
 
       {banner && (
         <div

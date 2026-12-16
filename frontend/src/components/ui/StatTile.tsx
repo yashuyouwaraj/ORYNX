@@ -2,6 +2,8 @@
 
 import type { ReactNode } from "react";
 
+import { CountUp } from "@/components/reactbits/CountUp";
+
 export interface StatTileProps {
   label: string;
   value: string | number;
@@ -26,18 +28,18 @@ export function StatTile({
   icon,
 }: StatTileProps) {
   return (
-    <div className="flex flex-col justify-between px-4 py-3">
+    <div className="group flex flex-col justify-between px-4 py-3 transition-colors hover:bg-[#12203A]/55">
       <div className="flex items-center justify-between gap-2">
         <span className="text-[11px] font-medium uppercase tracking-[0.04em] text-[#9FB1CA]">
           {label}
         </span>
-        {icon && <span className="text-[#9FB1CA]">{icon}</span>}
+        {icon && <span className="text-[#9FB1CA] transition-colors group-hover:text-[#F59E3F]">{icon}</span>}
       </div>
       <div className="mt-1.5 flex items-baseline gap-2">
         <span
           className={`font-mono text-xl font-semibold tracking-tight tabular-nums ${VALUE_TONE_CLASS[tone]}`}
         >
-          {value}
+          {typeof value === "number" ? <CountUp to={value} /> : value}
         </span>
         {meta && (
           <span className="truncate font-mono text-[11px] tabular-nums text-[#7489A8]">

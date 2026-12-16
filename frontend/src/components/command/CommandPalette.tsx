@@ -3,6 +3,11 @@
 import Dialog from "@mui/material/Dialog";
 import { useRouter } from "next/navigation";
 import {
+  decodeJwtProfile,
+  getActiveAuthToken,
+  getStoredAuthToken,
+} from "@/lib/auth/session";
+import {
   Activity,
   ArrowRight,
   Command,
@@ -191,26 +196,40 @@ export default function CommandPalette({
           router.push("/analytics");
         },
       },
-      {
-        id: "nav-organization",
-        group: "Navigation",
-        label: "Go to Tenant & Organization",
-        meta: "/organization",
-        onSelect: () => {
-          closePalette();
-          router.push("/organization");
-        },
-      },
-      {
-        id: "nav-permissions",
-        group: "Navigation",
-        label: "Go to RBAC & Permissions",
-        meta: "/permissions",
-        onSelect: () => {
-          closePalette();
-          router.push("/permissions");
-        },
-      },
+      ...(decodeJwtProfile(getActiveAuthToken(getStoredAuthToken())).role?.toUpperCase() === "ADMIN"
+        ? [
+            {
+              id: "nav-organization",
+              group: "Navigation" as const,
+              label: "Go to Tenant & Organization",
+              meta: "/organization",
+              onSelect: () => {
+                closePalette();
+                router.push("/organization");
+              },
+            },
+            {
+              id: "nav-permissions",
+              group: "Navigation" as const,
+              label: "Go to RBAC & Permissions",
+              meta: "/permissions",
+              onSelect: () => {
+                closePalette();
+                router.push("/permissions");
+              },
+            },
+            {
+              id: "nav-admin",
+              group: "Navigation" as const,
+              label: "Go to Admin Console",
+              meta: "/admin",
+              onSelect: () => {
+                closePalette();
+                router.push("/admin");
+              },
+            },
+          ]
+        : []),
     ];
 
     for (const item of navItems) {

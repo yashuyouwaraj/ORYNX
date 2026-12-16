@@ -40,6 +40,13 @@ public class GoogleOAuthService {
             String externalAccountId
     ) {}
 
+    public record OAuthConfigStatus(
+            boolean configured,
+            List<String> missingVariables,
+            String redirectUri,
+            String frontendRedirectUrl
+    ) {}
+
     public interface HttpExecutor {
         HttpResponse<String> send(HttpRequest request) throws Exception;
     }
@@ -111,13 +118,26 @@ public class GoogleOAuthService {
         };
     }
 
+    public OAuthConfigStatus getOAuthConfigurationStatus() {
+        List<String> missing = new ArrayList<>();
+        if (clientId.isBlank()) {
+            missing.add("GOOGLE_OAUTH_CLIENT_ID");
+        }
+        if (clientSecret.isBlank()) {
+            missing.add("GOOGLE_OAUTH_CLIENT_SECRET");
+        }
+        return new OAuthConfigStatus(missing.isEmpty(), List.copyOf(missing), redirectUri, frontendRedirectBase);
+    }
+
     public String buildAuthorizationUrl(Long userId, ConnectorProviderType provider) {
         if (!isGoogleProvider(provider)) {
             throw new ConnectorValidationException("OAuth authorization URL is only supported for Google providers");
         }
-        if (clientId.isBlank()) {
+        OAuthConfigStatus status = getOAuthConfigurationStatus();
+        if (!status.configured()) {
             throw new ConnectorValidationException(
-                    "Google OAuth is not configured on this server (missing GOOGLE_OAUTH_CLIENT_ID)");
+                    "Google OAuth is not configured on this server (missing "
+                            + String.join(", ", status.missingVariables()) + ")");
         }
         String state = signState(userId, provider, Instant.now().plusSeconds(600).getEpochSecond());
         String scopeParam = String.join(" ", leastPrivilegeScopes(provider));
