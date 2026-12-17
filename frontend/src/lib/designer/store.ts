@@ -63,6 +63,8 @@ function defaultNameForType(type: DesignerTaskType): string {
   switch (type) {
     case "HTTP_CALL":
       return "HTTP Request";
+    case "GOOGLE_CONNECTOR":
+      return "Google Operation";
     case "HUMAN_WAIT":
       return "Human Approval";
     case "TRANSFORM":
@@ -205,6 +207,8 @@ export const useDesignerStore = create<DesignerState>((set, get) => ({
       config:
         type === "HTTP_CALL"
           ? { method: "GET", url: "", headersJson: "", bodyText: "" }
+          : type === "GOOGLE_CONNECTOR"
+            ? { connectionId: "", operation: "", parametersJson: "" }
           : type === "HUMAN_WAIT"
             ? {
                 waitType: "APPROVAL",

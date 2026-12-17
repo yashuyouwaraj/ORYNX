@@ -8,7 +8,8 @@
 param(
     [string]$File = ".env",
     [switch]$Template,
-    [switch]$ObservabilityProfile
+    [switch]$ObservabilityProfile,
+    [switch]$Production
 )
 
 $ErrorActionPreference = "Stop"
@@ -75,7 +76,8 @@ $ephemeralDev = if ($vars.ContainsKey("ORYNX_AUTH_JWT_EPHEMERAL_DEV_KEY_ENABLED"
 
 if ((-not $Template) -and [string]::IsNullOrWhiteSpace($privPem) -and [string]::IsNullOrWhiteSpace($privPath)) {
     if ($ephemeralDev -eq "true") {
-        Warn "ORYNX_AUTH_JWT_EPHEMERAL_DEV_KEY_ENABLED=true — acceptable for local dev only, never in production"
+        if ($Production) { Fail "ORYNX_AUTH_JWT_EPHEMERAL_DEV_KEY_ENABLED=true is forbidden in production" }
+        else { Warn "ORYNX_AUTH_JWT_EPHEMERAL_DEV_KEY_ENABLED=true — acceptable for local dev only, never in production" }
     } else {
         Fail "RS256 signing requires ORYNX_AUTH_JWT_PRIVATE_KEY_PEM or ORYNX_AUTH_JWT_PRIVATE_KEY_PATH"
     }
@@ -117,6 +119,51 @@ if (-not [string]::IsNullOrEmpty($svcAuth)) {
         Fail "ORYNX_INTERNAL_SERVICE_AUTH_TOKEN must be at least 32 UTF-8 bytes when configured (current: $svcBytes bytes)"
     } else {
         Pass "ORYNX_INTERNAL_SERVICE_AUTH_TOKEN satisfies >= 32-byte minimum length"
+    }
+
+    if ($Production) {
+        $masterKey = if ($vars.ContainsKey("ORYNX_SECRETS_MASTER_KEY")) { $vars["ORYNX_SECRETS_MASTER_KEY"].Trim() } else { "" }
+        if ([string]::IsNullOrWhiteSpace($masterKey) -or $masterKey.StartsWith("replace_with_")) {
+            Fail "Production requires ORYNX_SECRETS_MASTER_KEY"
+        } else {
+            Pass "Production secrets master key is configured"
+        }
+
+        $oauthState = if ($vars.ContainsKey("ORYNX_CONNECTORS_OAUTH_STATE_SECRET")) { $vars["ORYNX_CONNECTORS_OAUTH_STATE_SECRET"].Trim() } else { "" }
+        if ([string]::IsNullOrWhiteSpace($oauthState) -or $oauthState.StartsWith("replace_with_")) {
+            Fail "Production requires ORYNX_CONNECTORS_OAUTH_STATE_SECRET"
+        } else {
+            Pass "Production OAuth state secret is configured"
+        }
+
+        $legacyAuth = if ($vars.ContainsKey("ORYNX_AUTH_JWT_LEGACY_HS256_ENABLED")) { $vars["ORYNX_AUTH_JWT_LEGACY_HS256_ENABLED"].Trim().ToLowerInvariant() } else { "false" }
+        $legacyVerify = if ($vars.ContainsKey("ORYNX_JWT_LEGACY_HS256_ENABLED")) { $vars["ORYNX_JWT_LEGACY_HS256_ENABLED"].Trim().ToLowerInvariant() } else { "false" }
+        if ($legacyAuth -eq "true" -or $legacyVerify -eq "true") {
+            Fail "Legacy HS256 JWT mode is forbidden in production"
+        } else {
+            Pass "Legacy HS256 JWT mode is disabled"
+        }
+
+        $corsCsv = if ($vars.ContainsKey("ORYNX_CORS_ALLOWED_ORIGINS")) { $vars["ORYNX_CORS_ALLOWED_ORIGINS"].Trim() } else { "http://localhost:3000,http://127.0.0.1:3000" }
+        $corsOrigins = $corsCsv.Split(",") | ForEach-Object { $_.Trim() } | Where-Object { $_ }
+        if ($corsOrigins.Count -eq 0 -or $corsOrigins -contains "*") {
+            Fail "Production CORS origins must be explicit and cannot contain '*'"
+        } elseif ($corsOrigins | Where-Object { $_ -match '^https?://(localhost|127\.0\.0\.1)([:/]|$)' }) {
+            Fail "Production CORS origins cannot use localhost or loopback"
+        } else {
+            Pass "Production CORS origins are explicit"
+        }
+
+        $callback = if ($vars.ContainsKey("ORYNX_CONNECTORS_GOOGLE_REDIRECT_URI")) { $vars["ORYNX_CONNECTORS_GOOGLE_REDIRECT_URI"].Trim() } else { "" }
+        if ([string]::IsNullOrWhiteSpace($callback) -or $callback -notmatch '^https://[^@/\s]+/' -or $callback.StartsWith("replace_with_")) {
+            Fail "Production Google OAuth callback must use an approved HTTPS URL"
+        } else {
+            Pass "Production Google OAuth callback is configured"
+        }
+
+        if ($bootEnabled -eq "true") {
+            Fail "ORYNX_AUTH_BOOTSTRAP_ENABLED=true is forbidden in production"
+        }
     }
 }
 

@@ -107,11 +107,11 @@ public class GoogleOAuthService {
                     "https://www.googleapis.com/auth/userinfo.email"
             );
             case GOOGLE_SHEETS -> List.of(
-                    "https://www.googleapis.com/auth/spreadsheets.readonly",
+                    "https://www.googleapis.com/auth/spreadsheets",
                     "https://www.googleapis.com/auth/userinfo.email"
             );
             case GOOGLE_DRIVE -> List.of(
-                    "https://www.googleapis.com/auth/drive.readonly",
+                    "https://www.googleapis.com/auth/drive.file",
                     "https://www.googleapis.com/auth/userinfo.email"
             );
             default -> throw new ConnectorValidationException("Provider does not use Google OAuth: " + provider);

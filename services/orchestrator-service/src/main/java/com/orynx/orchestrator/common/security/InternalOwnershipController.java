@@ -14,6 +14,7 @@ import com.orynx.orchestrator.workflow.WorkflowRepository;
 import com.orynx.orchestrator.workflow.WorkflowService;
 import com.orynx.orchestrator.workflow.dto.StartWorkflowExecutionRequest;
 import com.orynx.orchestrator.workflow.execution.dto.WorkflowExecutionResponse;
+import com.orynx.orchestrator.connector.ConnectorService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -37,6 +38,7 @@ public class InternalOwnershipController {
     private final WorkflowRepository workflowRepository;
     private final WorkflowExecutionRepository workflowExecutionRepository;
     private final AgentRepository agentRepository;
+    private final ConnectorService connectorService;
 
     @Autowired(required = false)
     private WorkflowService workflowService;
@@ -46,9 +48,20 @@ public class InternalOwnershipController {
             WorkflowExecutionRepository workflowExecutionRepository,
             AgentRepository agentRepository
     ) {
+        this(workflowRepository, workflowExecutionRepository, agentRepository, null);
+    }
+
+    @Autowired
+    public InternalOwnershipController(
+            WorkflowRepository workflowRepository,
+            WorkflowExecutionRepository workflowExecutionRepository,
+            AgentRepository agentRepository,
+            ConnectorService connectorService
+    ) {
         this.workflowRepository = workflowRepository;
         this.workflowExecutionRepository = workflowExecutionRepository;
         this.agentRepository = agentRepository;
+        this.connectorService = connectorService;
     }
 
     @GetMapping("/workflows/{workflowId}")
@@ -100,6 +113,25 @@ public class InternalOwnershipController {
         body.put("agentKey", agent.getAgentKey());
         body.put("status", agent.getStatus() != null ? agent.getStatus().name() : null);
         return ResponseEntity.ok(body);
+    }
+
+    @PostMapping("/connectors/connections/{connectionId}/execute")
+    @SuppressWarnings("unchecked")
+    public ResponseEntity<Map<String, Object>> executeGoogleConnector(
+            @PathVariable Long connectionId,
+            @RequestBody(required = false) Map<String, Object> payload
+    ) {
+        if (connectorService == null) {
+            throw new IllegalStateException("ConnectorService unavailable");
+        }
+        Long userId = requireTenantUserId();
+        Map<String, Object> req = payload != null ? payload : Map.of();
+        String operation = req.get("operation") != null ? String.valueOf(req.get("operation")) : "";
+        Map<String, Object> parameters = req.get("parameters") instanceof Map<?, ?> m
+                ? new LinkedHashMap<>((Map<String, Object>) m)
+                : Map.of();
+        return ResponseEntity.ok(connectorService.executeGoogleOperation(
+                userId, connectionId, operation, parameters));
     }
 
     @PostMapping("/workflows/{targetWorkflowId}/call-workflow")

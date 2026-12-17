@@ -183,6 +183,61 @@ public class GoogleDriveConnectorHandler implements ConnectorProviderHandler {
         return out;
     }
 
+    public Map<String, Object> createTextFile(String name, String content, String accessToken) {
+        try {
+            String boundary = "orynx-" + UUID.randomUUID();
+            String metadata = JSON_MAPPER.writeValueAsString(Map.of("name", name, "mimeType", "text/plain"));
+            String multipart = "--" + boundary + "\r\n"
+                    + "Content-Type: application/json; charset=UTF-8\r\n\r\n"
+                    + metadata + "\r\n--" + boundary + "\r\n"
+                    + "Content-Type: text/plain\r\n\r\n"
+                    + content + "\r\n--" + boundary + "--\r\n";
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart"))
+                    .timeout(Duration.ofSeconds(20))
+                    .header("Authorization", "Bearer " + accessToken)
+                    .header("Content-Type", "multipart/related; boundary=" + boundary)
+                    .POST(HttpRequest.BodyPublishers.ofString(multipart, StandardCharsets.UTF_8))
+                    .build();
+            HttpResponse<String> response = httpExecutor.send(request);
+            if (response.statusCode() < 200 || response.statusCode() >= 300) {
+                throw new ConnectorUnauthorizedException("Google Drive create failed (HTTP " + response.statusCode() + ")");
+            }
+            return JSON_MAPPER.readValue(response.body(), MAP_TYPE);
+        } catch (ConnectorUnauthorizedException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new RuntimeException("Google Drive create failed: " + e.getMessage(), e);
+        }
+    }
+
+    public Map<String, Object> getFileMetadata(String fileId, String accessToken) {
+        String url = DRIVE_API_BASE + "/" + URLEncoder.encode(fileId, StandardCharsets.UTF_8)
+                + "?fields=" + URLEncoder.encode("id,name,mimeType,size,webViewLink,createdTime,modifiedTime,version", StandardCharsets.UTF_8);
+        return getJson(url, accessToken);
+    }
+
+    public Map<String, Object> getFileContent(String fileId, String accessToken) {
+        try {
+            String url = DRIVE_API_BASE + "/" + URLEncoder.encode(fileId, StandardCharsets.UTF_8) + "?alt=media";
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(url))
+                    .timeout(Duration.ofSeconds(20))
+                    .header("Authorization", "Bearer " + accessToken)
+                    .GET()
+                    .build();
+            HttpResponse<String> response = httpExecutor.send(request);
+            if (response.statusCode() < 200 || response.statusCode() >= 300) {
+                throw new ConnectorUnauthorizedException("Google Drive content read failed (HTTP " + response.statusCode() + ")");
+            }
+            return Map.of("fileId", fileId, "content", response.body());
+        } catch (ConnectorUnauthorizedException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new RuntimeException("Google Drive content read failed: " + e.getMessage(), e);
+        }
+    }
+
     private Map<String, Object> getJson(String url, String accessToken) {
         try {
             HttpRequest request = HttpRequest.newBuilder()

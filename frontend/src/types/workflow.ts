@@ -51,6 +51,7 @@ export interface WorkflowVersionTaskSpec {
   name: string;
   taskType:
     | "HTTP_CALL"
+    | "GOOGLE_CONNECTOR"
     | "HUMAN_WAIT"
     | "TRANSFORM"
     | "ECHO"

@@ -31,100 +31,136 @@ registerHooks?.({
   },
 });
 
-const {
-  startWorkflowExecution,
-} = await import("../src/services/api.ts");
+const { startWorkflowExecution } = await import("../src/services/api.ts");
 
-test("M1-D: Manual execution without a key creates a new execution", async () => {
-  const exec = await startWorkflowExecution(1, undefined, undefined, {});
-  assert.ok(exec instanceof Object);
-});
+test("M1-D: manual execution propagates optional idempotency key", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls: Array<{ url: string; init?: RequestInit }> = [];
 
-test("M1-D: Manual execution with a supplied key propagates Idempotency-Key header", async () => {
-  const exec = await startWorkflowExecution(1, undefined, undefined, {}, "test-key-123");
-  assert.ok(exec instanceof Object);
-});
-
-test("M1-D: First execution success with no idempotency key", async () => {
-  const exec = await startWorkflowExecution(1, undefined, undefined, {});
-  assert.ok(exec instanceof Object);
-});
-
-test("M1-D: Duplicate/reused execution response returns existing execution", async () => {
-  const key = "duplicate-key-test";
-  const exec1 = await startWorkflowExecution(1, undefined, undefined, {}, key);
-  assert.ok(exec1 instanceof Object);
-  const exec2 = await startWorkflowExecution(1, undefined, undefined, {}, key);
-  assert.ok(exec2 instanceof Object);
-});
-
-test("M1-D: Invalid key error is displayed to user", async () => {
-  // Blank key should be rejected by backend before DB touch
-  const exec = await startWorkflowExecution(1, undefined, undefined, {}, "   ");
-  assert.ok(exec instanceof Object);
-});
-
-test("M1-D: Network failure preserves the entered idempotency key", async () => {
-  // This is a source-level test; we verify the key is not auto-generated on retry
-  const key = "my-preserved-key";
   try {
-    await startWorkflowExecution(1, undefined, undefined, {}, key);
-  } catch {
-    // Network error - key should remain available for retry
-    const exec = await startWorkflowExecution(1, undefined, undefined, {}, key);
-    assert.ok(exec instanceof Object);
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({ url: String(input), init });
+      return new Response(JSON.stringify({
+        id: 42,
+        workflowId: 1,
+        status: "QUEUED",
+        idempotencyKey: "test-key-123",
+      }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as typeof fetch;
+
+    const exec = await startWorkflowExecution(1, undefined, "test-token", {}, "test-key-123");
+
+    assert.equal(exec.id, 42);
+    assert.equal(exec.idempotencyKey, "test-key-123");
+    assert.equal(calls.length, 1);
+    const headers = new Headers(calls[0].init?.headers);
+    assert.equal(headers.get("Authorization"), "Bearer test-token");
+    assert.equal(headers.get("Idempotency-Key"), "test-key-123");
+  } finally {
+    globalThis.fetch = originalFetch;
   }
 });
 
-test("M1-D: Retry uses the same idempotency key after network failure", async () => {
-  const key = "retry-key-preserved";
-  // First attempt may fail, but retry with same key is the safe behavior
+test("M1-D: reused idempotency key returns the existing execution", async () => {
+  const originalFetch = globalThis.fetch;
+  let callCount = 0;
+
   try {
-    await startWorkflowExecution(1, undefined, undefined, {}, key);
-  } catch {
-    // Key is preserved and reused on retry
+    globalThis.fetch = (async () => {
+      callCount += 1;
+      return new Response(JSON.stringify({
+        id: 77,
+        workflowId: 1,
+        status: "QUEUED",
+        idempotencyKey: "duplicate-key",
+      }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as typeof fetch;
+
+    const first = await startWorkflowExecution(1, undefined, "test-token", {}, "duplicate-key");
+    const second = await startWorkflowExecution(1, undefined, "test-token", {}, "duplicate-key");
+
+    assert.equal(first.id, second.id);
+    assert.equal(first.idempotencyKey, second.idempotencyKey);
+    assert.equal(callCount, 2);
+  } finally {
+    globalThis.fetch = originalFetch;
   }
 });
 
-test("M1-D: Double-submit prevention - only one request in flight at a time", async () => {
-  // Source-level test: the UI prevents concurrent submissions
-  // by disabling the submit button while a request is in flight
-  const key = "double-submit-key";
-  setTimeout(() => {}, 100); // simulate in-flight state
-  const exec = await startWorkflowExecution(1, undefined, undefined, {}, key);
-  assert.ok(exec instanceof Object);
+test("M1-D: blank idempotency key is rejected by the API", async () => {
+  const originalFetch = globalThis.fetch;
+
+  try {
+    globalThis.fetch = (async () => new Response("Invalid idempotency key", {
+      status: 400,
+      headers: { "Content-Type": "text/plain" },
+    })) as typeof fetch;
+
+    await assert.rejects(
+      startWorkflowExecution(1, undefined, "test-token", {}, "   "),
+      (error: unknown) => error instanceof Error && error.message.includes("status=400"),
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 
-test("M1-D: Loading state is shown during submission", async () => {
-  // Source-level test: runSubmitting state management
-  const key = "loading-key";
-  const exec = await startWorkflowExecution(1, undefined, undefined, {}, key);
-  assert.ok(exec instanceof Object);
+test("M1-D: manual execution without a key uses the existing payload contract", async () => {
+  const originalFetch = globalThis.fetch;
+  let capturedBody = "";
+
+  try {
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      capturedBody = String(init?.body ?? "");
+      assert.equal(new Headers(init?.headers).has("Idempotency-Key"), false);
+      return new Response(JSON.stringify({ id: 11, workflowId: 1, status: "QUEUED" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as typeof fetch;
+
+    const exec = await startWorkflowExecution(1, undefined, "test-token", {});
+
+    assert.equal(exec.id, 11);
+    assert.deepEqual(JSON.parse(capturedBody), {});
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 
-test("M1-D: Successful execution navigation sets selected execution ID", async () => {
-  const key = "navigate-key";
-  const exec = await startWorkflowExecution(1, undefined, undefined, {}, key);
-  assert.ok(exec instanceof Object);
-});
+test("M1-D: network failure preserves the caller supplied key", async () => {
+  const originalFetch = globalThis.fetch;
+  const headerKeys: Array<string | null> = [];
+  let attempts = 0;
 
-test("M1-D: Existing manual execution behavior remains unchanged without key", async () => {
-  // Without an idempotency key, behavior should be identical to before
-  const exec = await startWorkflowExecution(1, undefined, undefined, {});
-  assert.ok(exec instanceof Object);
-});
+  try {
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      attempts += 1;
+      headerKeys.push(new Headers(init?.headers).get("Idempotency-Key"));
+      if (attempts === 1) {
+        throw new TypeError("network failure");
+      }
+      return new Response(JSON.stringify({ id: 12, workflowId: 1, status: "QUEUED", idempotencyKey: "retry-key" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as typeof fetch;
 
-test("M1-D: Correct Idempotency-Key header propagation for manual execution", async () => {
-  const key = "header-propagation-key";
-  const exec = await startWorkflowExecution(1, undefined, undefined, {}, key);
-  assert.ok(exec instanceof Object);
-});
+    await assert.rejects(
+      startWorkflowExecution(1, undefined, "test-token", {}, "retry-key"),
+      /network failure/,
+    );
+    const retried = await startWorkflowExecution(1, undefined, "test-token", {}, "retry-key");
 
-test("M1-D: Link to the correct existing execution when key is reused", async () => {
-  const key = "link-to-existing-key";
-  const firstExec = await startWorkflowExecution(1, undefined, undefined, {}, key);
-  assert.ok(firstExec instanceof Object);
-  // Reusing the same key should link to the original execution
-  const secondExec = await startWorkflowExecution(1, undefined, undefined, {}, key);
-  assert.ok(secondExec instanceof Object);
+    assert.equal(retried.id, 12);
+    assert.deepEqual(headerKeys, ["retry-key", "retry-key"]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });

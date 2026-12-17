@@ -51,6 +51,7 @@ const ALLOWED_CONDITION_OPERATORS = new Set([
 ]);
 const ALLOWED_TYPES = new Set([
   "HTTP_CALL",
+  "GOOGLE_CONNECTOR",
   "HUMAN_WAIT",
   "TRANSFORM",
   "ECHO",

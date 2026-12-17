@@ -7,11 +7,13 @@ set -euo pipefail
 ENV_FILE=".env"
 TEMPLATE_MODE="false"
 OBSERVABILITY_PROFILE="false"
+PRODUCTION_MODE="false"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --file) ENV_FILE="$2"; shift 2 ;;
     --template) TEMPLATE_MODE="true"; shift ;;
+    --production) PRODUCTION_MODE="true"; shift ;;
     --profile)
       if [[ "$2" == "observability" ]]; then OBSERVABILITY_PROFILE="true"; fi
       shift 2
@@ -109,6 +111,38 @@ if [[ "${boot_enabled,,}" == "true" ]]; then
   fi
 else
   pass "ORYNX_AUTH_BOOTSTRAP_ENABLED is safely disabled"
+fi
+
+if [[ "$PRODUCTION_MODE" == "true" ]]; then
+  ephemeral="${VARS[ORYNX_AUTH_JWT_EPHEMERAL_DEV_KEY_ENABLED]:-false}"
+  if [[ "${ephemeral,,}" == "true" ]]; then
+    fail "ORYNX_AUTH_JWT_EPHEMERAL_DEV_KEY_ENABLED=true is forbidden in production"
+  fi
+  if [[ -z "${VARS[ORYNX_AUTH_JWT_PRIVATE_KEY_PEM]:-}" && -z "${VARS[ORYNX_AUTH_JWT_PRIVATE_KEY_PATH]:-}" ]]; then
+    fail "Production requires ORYNX_AUTH_JWT_PRIVATE_KEY_PEM or ORYNX_AUTH_JWT_PRIVATE_KEY_PATH"
+  fi
+  for k in ORYNX_SECRETS_MASTER_KEY ORYNX_CONNECTORS_OAUTH_STATE_SECRET; do
+    val="${VARS[$k]:-}"
+    if [[ -z "$val" || "$val" == replace_with_* ]]; then
+      fail "Production requires $k"
+    else
+      pass "Production variable configured: $k"
+    fi
+  done
+  if [[ "${VARS[ORYNX_AUTH_JWT_LEGACY_HS256_ENABLED]:-false,,}" == "true" || "${VARS[ORYNX_JWT_LEGACY_HS256_ENABLED]:-false,,}" == "true" ]]; then
+    fail "Legacy HS256 JWT mode is forbidden in production"
+  fi
+  cors="${VARS[ORYNX_CORS_ALLOWED_ORIGINS]:-http://localhost:3000,http://127.0.0.1:3000}"
+  if [[ "$cors" == "*" || "$cors" =~ (^|,)localhost(:|/|$|,) || "$cors" =~ (^|,)127\.0\.0\.1(:|/|$|,) ]]; then
+    fail "Production CORS origins must be explicit and cannot use loopback or '*'"
+  fi
+  callback="${VARS[ORYNX_CONNECTORS_GOOGLE_REDIRECT_URI]:-}"
+  if [[ -z "$callback" || "$callback" == replace_with_* || ! "$callback" =~ ^https://[^@/\ ]+/ ]]; then
+    fail "Production Google OAuth callback must use an approved HTTPS URL"
+  fi
+  if [[ "${boot_enabled,,}" == "true" ]]; then
+    fail "ORYNX_AUTH_BOOTSTRAP_ENABLED=true is forbidden in production"
+  fi
 fi
 
 if [[ "$OBSERVABILITY_PROFILE" == "true" ]]; then

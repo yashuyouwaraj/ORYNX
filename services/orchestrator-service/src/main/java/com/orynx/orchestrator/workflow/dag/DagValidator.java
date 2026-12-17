@@ -40,7 +40,7 @@ public class DagValidator {
     public static final double MAX_RETRY_MULTIPLIER = 10.0;
 
     public static final Set<String> ALLOWED_TASK_TYPES = Set.of(
-            "NOOP", "ECHO", "TRANSFORM", "SIMULATED", "HTTP_CALL", "HUMAN_WAIT",
+            "NOOP", "ECHO", "TRANSFORM", "SIMULATED", "HTTP_CALL", "GOOGLE_CONNECTOR", "HUMAN_WAIT",
             "IF_ELSE", "SWITCH", "MERGE", "LOOP", "WAIT", "CALL_WORKFLOW", "DATA_MAP", "CSV_PARSE", "HTML_EXTRACT"
     );
     public static final String DEFAULT_PRIORITY = "NORMAL";
@@ -210,9 +210,10 @@ public class DagValidator {
                 }
                 if ("HUMAN_WAIT".equals(taskType)) {
                     validateHumanWaitConfig(key, req.getConfig());
-                } else if ("IF_ELSE".equals(taskType) || "SWITCH".equals(taskType) || "MERGE".equals(taskType)
+                }                 else if ("IF_ELSE".equals(taskType) || "SWITCH".equals(taskType) || "MERGE".equals(taskType)
                         || "LOOP".equals(taskType) || "WAIT".equals(taskType) || "CALL_WORKFLOW".equals(taskType)
-                        || "DATA_MAP".equals(taskType) || "CSV_PARSE".equals(taskType) || "HTML_EXTRACT".equals(taskType)) {
+                        || "GOOGLE_CONNECTOR".equals(taskType) || "DATA_MAP".equals(taskType)
+                        || "CSV_PARSE".equals(taskType) || "HTML_EXTRACT".equals(taskType)) {
                     validatePhase3TaskConfig(key, taskType, req.getConfig());
                 }
             }
@@ -472,6 +473,15 @@ public class DagValidator {
             case "CALL_WORKFLOW" -> {
                 if (!(cfg.get("targetWorkflowId") instanceof Number num) || num.longValue() <= 0) {
                     throw new IllegalArgumentException("CALL_WORKFLOW task '" + key + "' requires positive 'targetWorkflowId'");
+                }
+            }
+            case "GOOGLE_CONNECTOR" -> {
+                if (!(cfg.get("connectionId") instanceof Number num) || num.longValue() <= 0) {
+                    throw new IllegalArgumentException("GOOGLE_CONNECTOR task '" + key + "' requires positive 'connectionId'");
+                }
+                Object rawOperation = cfg.get("operation");
+                if (!(rawOperation instanceof String operation) || operation.isBlank()) {
+                    throw new IllegalArgumentException("GOOGLE_CONNECTOR task '" + key + "' requires 'operation'");
                 }
             }
             case "DATA_MAP" -> {
