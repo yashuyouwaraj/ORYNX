@@ -65,4 +65,16 @@ class GatewayCorsTest {
                 .expectHeader().valueEquals(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, "http://localhost:3000")
                 .expectHeader().valueEquals(HttpHeaders.ACCESS_CONTROL_ALLOW_CREDENTIALS, "true");
     }
+
+    @Test
+    void includesBaselineSecurityHeaders() {
+        webTestClient.get()
+                .uri("http://localhost:8080/api/v1/analytics")
+                .exchange()
+                .expectStatus().isUnauthorized()
+                .expectHeader().valueEquals("X-Content-Type-Options", "nosniff")
+                .expectHeader().valueEquals("X-Frame-Options", "DENY")
+                .expectHeader().valueEquals("Referrer-Policy", "strict-origin-when-cross-origin")
+                .expectHeader().valueEquals("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+    }
 }

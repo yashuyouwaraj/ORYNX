@@ -88,6 +88,11 @@ export default function AppShell({
 
   const [signingOut, setSigningOut] = useState(false);
   const [pendingApprovalsCount, setPendingApprovalsCount] = useState(0);
+  const [authHydrated, setAuthHydrated] = useState(false);
+
+  useEffect(() => {
+    setAuthHydrated(true);
+  }, []);
 
   const authToken = useSyncExternalStore(
     (onStoreChange) => {
@@ -108,6 +113,9 @@ export default function AppShell({
   const isAdmin = authProfile?.role?.toUpperCase() === "ADMIN";
 
   useEffect(() => {
+    if (!authHydrated) {
+      return;
+    }
     if (
       pathname === "/" ||
       pathname.startsWith("/login") ||
@@ -123,7 +131,7 @@ export default function AppShell({
       const search = typeof window !== "undefined" ? window.location.search : "";
       router.replace(buildLoginRedirectUrl(pathname, search));
     }
-  }, [authToken, hasToken, pathname, router]);
+  }, [authHydrated, authToken, hasToken, pathname, router]);
 
   const handleSignOut = async () => {
     if (signingOut) return;
@@ -383,7 +391,11 @@ export default function AppShell({
             className="flex min-w-0 items-center gap-2.5 focus-visible:outline-none"
           >
             <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[#F59E3F]/50 bg-[#F59E3F]/15 font-mono text-xs font-semibold text-[#F7B267]">
-              OX
+              <img
+              src="/assets/Neon%20Oryx%20Orbital%20App%20Icon.png"
+              alt="ORYNX"
+              className="h-8 w-8 rounded-lg object-contain"
+            />
             </div>
             {(!collapsed || isMobile) && (
               <div className="min-w-0">

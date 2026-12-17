@@ -200,6 +200,19 @@ public class GmailConnectorHandler implements ConnectorProviderHandler {
         return out;
     }
 
+    public Map<String, Object> listMessages(String accessToken, String query) {
+        StringBuilder url = new StringBuilder(GMAIL_API_BASE + "/messages?maxResults=20");
+        if (query != null && !query.isBlank()) {
+            url.append("&q=").append(URLEncoder.encode(query.trim(), StandardCharsets.UTF_8));
+        }
+        Map<String, Object> list = getJson(url.toString(), accessToken);
+        List<?> messages = list.get("messages") instanceof List<?> m ? m : List.of();
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("messages", messages);
+        out.put("resultSizeEstimate", list.get("resultSizeEstimate"));
+        return out;
+    }
+
     private Map<String, Object> getJson(String url, String accessToken) {
         try {
             HttpRequest request = HttpRequest.newBuilder()

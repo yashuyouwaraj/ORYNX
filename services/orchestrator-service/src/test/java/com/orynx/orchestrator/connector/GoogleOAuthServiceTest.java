@@ -67,9 +67,9 @@ class GoogleOAuthServiceTest {
             if (provider == ConnectorProviderType.GMAIL) {
                 assertThat(url).contains("gmail.readonly");
             } else if (provider == ConnectorProviderType.GOOGLE_SHEETS) {
-                assertThat(url).contains("spreadsheets.readonly");
+                assertThat(url).contains("spreadsheets");
             } else {
-                assertThat(url).contains("drive.readonly");
+                assertThat(url).contains("drive.file");
             }
         }
     }

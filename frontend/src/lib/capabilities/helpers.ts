@@ -12,6 +12,7 @@ export const MAX_JSON_DEPTH = 8;
 
 export const CAPABILITY_EXECUTION_TYPES = [
   "HTTP_CALL",
+  "GOOGLE_CONNECTOR",
   "HUMAN_WAIT",
   "TRANSFORM",
   "ECHO",

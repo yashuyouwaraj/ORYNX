@@ -298,7 +298,7 @@ test("NAV_SECTIONS groups routes into Core, Build, Observe, and Admin without mi
   assert.ok(observeIds.includes("observability"));
   assert.ok(!observeIds.includes("organization"));
   assert.ok(!observeIds.includes("permissions"));
-  assert.deepEqual(adminIds, ["organization", "permissions"]);
+  assert.deepEqual(adminIds, ["organization", "permissions", "admin"]);
 });
 
 test("Approval prompt helper selects only non-expired pending APPROVAL waits and respects snooze/Wait", () => {

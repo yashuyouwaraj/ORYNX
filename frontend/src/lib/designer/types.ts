@@ -1,5 +1,6 @@
 export type DesignerTaskType =
   | "HTTP_CALL"
+  | "GOOGLE_CONNECTOR"
   | "HUMAN_WAIT"
   | "TRANSFORM"
   | "ECHO"
@@ -36,6 +37,10 @@ export interface DesignerNodeConfig {
   url?: string;
   headersJson?: string;
   bodyText?: string;
+  // GOOGLE_CONNECTOR fields
+  connectionId?: string;
+  operation?: string;
+  parametersJson?: string;
   // HUMAN_WAIT fields
   waitType?: "APPROVAL" | "SIGNAL";
   prompt?: string;
@@ -135,6 +140,12 @@ export const TASK_TYPE_CATALOG: TaskTypeCatalogItem[] = [
     label: "HTTP Call",
     category: "Integration",
     description: "Invoke an external HTTP/REST endpoint with SSRF protection and {{secret:...}} refs.",
+  },
+  {
+    type: "GOOGLE_CONNECTOR",
+    label: "Google Connector",
+    category: "Integration",
+    description: "Execute a tenant-owned Google Sheets or Google Drive operation.",
   },
   {
     type: "HUMAN_WAIT",

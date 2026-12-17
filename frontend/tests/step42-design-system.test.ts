@@ -42,6 +42,7 @@ test("navigation config exposes only real application routes and resolves contex
       "/analytics",
       "/organization",
       "/permissions",
+      "/admin",
     ],
   );
   assert.deepEqual(resolveRouteContext("/"), {

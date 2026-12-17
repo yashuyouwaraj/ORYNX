@@ -57,6 +57,11 @@ export function getTaskOutputSchemaFields(
         { field: "json", description: "Parsed JSON body (if valid JSON)" },
         { field: "headers", description: "Allowlisted response headers" },
       ];
+    case "GOOGLE_CONNECTOR":
+      return [
+        { field: "operation", description: "Executed Google connector operation" },
+        { field: "providerResult", description: "Provider API response fields" },
+      ];
     case "HUMAN_WAIT":
       return [
         { field: "status", description: "APPROVED or SIGNALLED" },

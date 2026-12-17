@@ -139,6 +139,7 @@ export function validateWorkflowCreateInput(
 
 const ALLOWED_TASK_TYPES = new Set<DesignerTaskType>([
   "HTTP_CALL",
+  "GOOGLE_CONNECTOR",
   "TRANSFORM",
   "ECHO",
   "SIMULATED",

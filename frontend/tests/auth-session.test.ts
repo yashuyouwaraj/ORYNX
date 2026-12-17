@@ -320,6 +320,24 @@ test("authenticated 401 response clears stored session tokens and fires AUTH_CHA
   }
 });
 
+test("AppShell waits for auth hydration before redirecting protected routes", () => {
+  const appShellSource = fs.readFileSync(
+    path.resolve(
+      path.dirname(fileURLToPath(import.meta.url)),
+      "..",
+      "src",
+      "components",
+      "shell",
+      "AppShell.tsx",
+    ),
+    "utf8",
+  );
+
+  assert.match(appShellSource, /const \[authHydrated, setAuthHydrated\] = useState\(false\)/);
+  assert.match(appShellSource, /if \(!authHydrated\) \{\s*return;/);
+  assert.match(appShellSource, /\[authHydrated, authToken, hasToken, pathname, router\]/);
+});
+
 test("landingContent references existing public/assets files and required CTA routes", async () => {
   const { LANDING_ASSETS, LANDING_CTAS, LANDING_FEATURES } = await import(
     "../src/data/landingContent.ts"

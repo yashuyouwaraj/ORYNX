@@ -260,17 +260,27 @@ if (-not $ing2.duplicate -or $ing1.executionId -ne $ing2.executionId) {
 $done5 = Wait-ExecutionTerminal -WfId $childWf.id -ExecId $ing1.executionId -AuthHeaders $auth
 Write-Output "[PASS] LIVE E2E5 (GitHub Ingress + Dedup): subId=$($sub.id) execId=$($ing1.executionId) dup=$($ing2.duplicate) status=$($done5.status)"
 
-# Verify missing Google OAuth credentials fail cleanly with 400
+# Verify Google OAuth authorization is configured or fails cleanly.
+$oauthConfigured = $false
 $oauthBlocked = $false
 try {
-    Invoke-WebRequest -Uri "$gw/api/v1/connectors/oauth/GMAIL/authorize" -Headers $auth -UseBasicParsing | Out-Null
+    $oauthResp = Invoke-RestMethod -Uri "$gw/api/v1/connectors/oauth/GMAIL/authorize" -Headers $auth -Method Get -TimeoutSec 20
+    if ($oauthResp.authorizationUrl -match '^https://accounts\.google\.com/') {
+        $oauthConfigured = $true
+    }
 } catch {
     if ($_.Exception.Response -and $_.Exception.Response.StatusCode.value__ -eq 400) {
         $oauthBlocked = $true
     }
 }
-if (-not $oauthBlocked) { throw "Expected 400 when GOOGLE_OAUTH_CLIENT_ID is unconfigured" }
-Write-Output "[PASS] Missing Google OAuth credentials rejected cleanly with HTTP 400"
+if (-not $oauthConfigured -and -not $oauthBlocked) {
+    throw "Google OAuth authorization neither returned a Google URL nor a clean HTTP 400"
+}
+if ($oauthConfigured) {
+    Write-Output "[PASS] Google OAuth authorization URL generated; live account consent remains external"
+} else {
+    Write-Output "[PASS] Missing Google OAuth credentials rejected cleanly with HTTP 400"
+}
 
 # ------------------------------------------------------------------------------
 # LIVE FRONTEND CHECKS

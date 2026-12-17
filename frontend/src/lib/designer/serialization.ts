@@ -22,6 +22,7 @@ const MAX_IMPORT_BYTES = 512 * 1024;
 
 const ALLOWED_TASK_TYPES = new Set<DesignerTaskType>([
   "HTTP_CALL",
+  "GOOGLE_CONNECTOR",
   "HUMAN_WAIT",
   "TRANSFORM",
   "ECHO",
@@ -108,6 +109,17 @@ function toDesignerNodeConfig(
           ? rawConfig.body
           : JSON.stringify(rawConfig.body, null, 2);
     return { method, url, headersJson, bodyText };
+  }
+  if (taskType === "GOOGLE_CONNECTOR") {
+    const parameters =
+      rawConfig.parameters && typeof rawConfig.parameters === "object"
+        ? rawConfig.parameters
+        : {};
+    return {
+      connectionId: rawConfig.connectionId != null ? String(rawConfig.connectionId) : "",
+      operation: typeof rawConfig.operation === "string" ? rawConfig.operation : "",
+      parametersJson: JSON.stringify(parameters, null, 2),
+    };
   }
   if (taskType === "HUMAN_WAIT") {
     const wtRaw = String(rawConfig.waitType ?? "APPROVAL").toUpperCase();
@@ -297,6 +309,20 @@ export function exportWorkflowDraftToJson(draft: DesignerDraft): string {
         );
       }
       config = cfg;
+    } else if (node.taskType === "GOOGLE_CONNECTOR") {
+      let parameters: Record<string, unknown> = {};
+      if (node.config.parametersJson?.trim()) {
+        try {
+          parameters = sanitizeExportValue(JSON.parse(node.config.parametersJson)) as Record<string, unknown>;
+        } catch {
+          parameters = {};
+        }
+      }
+      config = {
+        connectionId: Number(node.config.connectionId),
+        operation: sanitizeDisplayText((node.config.operation ?? "").trim()),
+        parameters,
+      };
     } else if (node.taskType === "HUMAN_WAIT") {
       const waitType = node.config.waitType ?? "APPROVAL";
       const cfg: Record<string, unknown> = {

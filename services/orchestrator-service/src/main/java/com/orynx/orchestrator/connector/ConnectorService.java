@@ -162,6 +162,73 @@ public class ConnectorService {
         return toConnectionResponse(connectionRepository.save(conn));
     }
 
+    public Map<String, Object> executeGoogleOperation(
+            Long userId,
+            Long connectionId,
+            String operation,
+            Map<String, Object> parameters
+    ) {
+        ConnectorConnection connection = connectionRepository.findByIdAndUserId(connectionId, userId)
+                .orElseThrow(() -> new ConnectorNotFoundException("Connector connection not found"));
+        String accessToken = googleOAuthService.getValidAccessToken(connection);
+        Map<String, Object> params = parameters != null ? parameters : Map.of();
+
+        return switch (operation) {
+            case "GMAIL_LIST_MESSAGES" -> {
+                String query = Objects.toString(params.get("query"), "");
+                GmailConnectorHandler handler = (GmailConnectorHandler) handlers.get(ConnectorProviderType.GMAIL);
+                yield handler.listMessages(accessToken, query);
+            }
+            case "GOOGLE_SHEETS_CREATE_SPREADSHEET" -> {
+                String title = Objects.toString(params.get("title"), "").trim();
+                if (title.isBlank()) throw new ConnectorValidationException("title is required");
+                GoogleSheetsConnectorHandler handler = (GoogleSheetsConnectorHandler) handlers.get(ConnectorProviderType.GOOGLE_SHEETS);
+                yield handler.createSpreadsheet(title, accessToken);
+            }
+            case "GOOGLE_SHEETS_UPDATE_VALUES" -> {
+                String spreadsheetId = Objects.toString(params.get("spreadsheetId"), "").trim();
+                String range = Objects.toString(params.get("range"), "").trim();
+                if (spreadsheetId.isBlank() || range.isBlank()) throw new ConnectorValidationException("spreadsheetId and range are required");
+                List<List<Object>> values = params.get("values") instanceof List<?> rows
+                        ? rows.stream()
+                                .map(row -> row instanceof List<?> r
+                                        ? r.stream().map(Object::toString).map(value -> (Object) value).toList()
+                                        : List.<Object>of())
+                                .toList()
+                        : List.of();
+                GoogleSheetsConnectorHandler handler = (GoogleSheetsConnectorHandler) handlers.get(ConnectorProviderType.GOOGLE_SHEETS);
+                yield handler.updateValues(spreadsheetId, range, values, accessToken);
+            }
+            case "GOOGLE_SHEETS_READ_VALUES" -> {
+                String spreadsheetId = Objects.toString(params.get("spreadsheetId"), "").trim();
+                String range = Objects.toString(params.get("range"), "").trim();
+                if (spreadsheetId.isBlank() || range.isBlank()) throw new ConnectorValidationException("spreadsheetId and range are required");
+                GoogleSheetsConnectorHandler handler = (GoogleSheetsConnectorHandler) handlers.get(ConnectorProviderType.GOOGLE_SHEETS);
+                yield handler.readValues(spreadsheetId, range, accessToken);
+            }
+            case "GOOGLE_DRIVE_CREATE_TEXT_FILE" -> {
+                String name = Objects.toString(params.get("name"), "").trim();
+                String content = Objects.toString(params.get("content"), "");
+                if (name.isBlank()) throw new ConnectorValidationException("name is required");
+                GoogleDriveConnectorHandler handler = (GoogleDriveConnectorHandler) handlers.get(ConnectorProviderType.GOOGLE_DRIVE);
+                yield handler.createTextFile(name, content, accessToken);
+            }
+            case "GOOGLE_DRIVE_GET_METADATA" -> {
+                String fileId = Objects.toString(params.get("fileId"), "").trim();
+                if (fileId.isBlank()) throw new ConnectorValidationException("fileId is required");
+                GoogleDriveConnectorHandler handler = (GoogleDriveConnectorHandler) handlers.get(ConnectorProviderType.GOOGLE_DRIVE);
+                yield handler.getFileMetadata(fileId, accessToken);
+            }
+            case "GOOGLE_DRIVE_GET_CONTENT" -> {
+                String fileId = Objects.toString(params.get("fileId"), "").trim();
+                if (fileId.isBlank()) throw new ConnectorValidationException("fileId is required");
+                GoogleDriveConnectorHandler handler = (GoogleDriveConnectorHandler) handlers.get(ConnectorProviderType.GOOGLE_DRIVE);
+                yield handler.getFileContent(fileId, accessToken);
+            }
+            default -> throw new ConnectorValidationException("Unsupported Google connector operation: " + operation);
+        };
+    }
+
     @Transactional
     public void deleteConnection(Long userId, Long connectionId) {
         ConnectorConnection conn = connectionRepository.findByIdAndUserId(connectionId, userId)

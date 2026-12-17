@@ -218,6 +218,64 @@ public class GoogleSheetsConnectorHandler implements ConnectorProviderHandler {
         }
     }
 
+    public Map<String, Object> createSpreadsheet(String title, String accessToken) {
+        try {
+            Map<String, Object> properties = Map.of("title", title);
+            Map<String, Object> sheet = Map.of("properties", Map.of("title", "AcceptanceTest"));
+            Map<String, Object> body = Map.of("properties", properties, "sheets", List.of(sheet));
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(SHEETS_API_BASE))
+                    .timeout(Duration.ofSeconds(20))
+                    .header("Authorization", "Bearer " + accessToken)
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(JSON_MAPPER.writeValueAsString(body), StandardCharsets.UTF_8))
+                    .build();
+            HttpResponse<String> response = httpExecutor.send(request);
+            if (response.statusCode() < 200 || response.statusCode() >= 300) {
+                String providerBody = response.body() != null
+                        ? response.body().replaceAll("[\\r\\n]+", " ").substring(0, Math.min(response.body().length(), 300))
+                        : "no response body";
+                throw new ConnectorUnauthorizedException("Google Sheets create failed (HTTP " + response.statusCode() + "): " + providerBody);
+            }
+            return JSON_MAPPER.readValue(response.body(), MAP_TYPE);
+        } catch (ConnectorUnauthorizedException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new RuntimeException("Google Sheets create failed: " + e.getMessage(), e);
+        }
+    }
+
+    public Map<String, Object> updateValues(String spreadsheetId, String range, List<List<Object>> values, String accessToken) {
+        try {
+            Map<String, Object> body = Map.of("range", range, "majorDimension", "ROWS", "values", values);
+            String url = SHEETS_API_BASE + "/" + URLEncoder.encode(spreadsheetId, StandardCharsets.UTF_8)
+                    + "/values/" + URLEncoder.encode(range, StandardCharsets.UTF_8)
+                    + "?valueInputOption=USER_ENTERED";
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(url))
+                    .timeout(Duration.ofSeconds(20))
+                    .header("Authorization", "Bearer " + accessToken)
+                    .header("Content-Type", "application/json")
+                    .PUT(HttpRequest.BodyPublishers.ofString(JSON_MAPPER.writeValueAsString(body), StandardCharsets.UTF_8))
+                    .build();
+            HttpResponse<String> response = httpExecutor.send(request);
+            if (response.statusCode() < 200 || response.statusCode() >= 300) {
+                throw new ConnectorUnauthorizedException("Google Sheets update failed (HTTP " + response.statusCode() + ")");
+            }
+            return JSON_MAPPER.readValue(response.body(), MAP_TYPE);
+        } catch (ConnectorUnauthorizedException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new RuntimeException("Google Sheets update failed: " + e.getMessage(), e);
+        }
+    }
+
+    public Map<String, Object> readValues(String spreadsheetId, String range, String accessToken) {
+        String url = SHEETS_API_BASE + "/" + URLEncoder.encode(spreadsheetId, StandardCharsets.UTF_8)
+                + "/values/" + URLEncoder.encode(range, StandardCharsets.UTF_8);
+        return getJson(url, accessToken);
+    }
+
     private Map<String, Object> getJson(String url, String accessToken) {
         try {
             HttpRequest request = HttpRequest.newBuilder()
