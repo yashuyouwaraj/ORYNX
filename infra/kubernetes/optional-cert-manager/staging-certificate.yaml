@@ -1,0 +1,15 @@
+# Optional only: replace STAGING_HOST_REQUIRED before applying. This produces
+# the TLS Secret already referenced by 40-ingress.yaml.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: orynx-staging-certificate
+  namespace: orynx
+spec:
+  secretName: orynx-staging-tls
+  dnsNames:
+    - STAGING_HOST_REQUIRED
+  issuerRef:
+    name: orynx-acme-staging
+    kind: ClusterIssuer
+    group: cert-manager.io

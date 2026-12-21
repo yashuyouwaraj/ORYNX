@@ -10,12 +10,16 @@ This guide describes how to configure environment variables required to run Oryn
 | :--- | :--- | :--- | :--- |
 | `SPRING_DATASOURCE_USERNAME` | `auth-service`, `orchestrator-service`, `execution-service` | PostgreSQL database username | `postgres` |
 | `SPRING_DATASOURCE_PASSWORD` | `auth-service`, `orchestrator-service`, `execution-service` | PostgreSQL database user password | *(Strong local password)* |
-| `JWT_SECRET` | `auth-service` | Secret key for signing HS-256 JWT tokens (min 32 bytes / 256 bits) | *(At least 32 characters)* |
+| `JWT_SECRET` | `auth-service` (legacy mode only) | Legacy HS-256 migration key; unused by normal RS256 signing | Leave unset unless legacy HS256 is explicitly enabled; then use at least 32 random bytes |
 | `JWT_EXPIRATION` | `auth-service` | Token expiration in milliseconds (optional, defaults to `3600000` = 1 hour) | `3600000` |
 | `NVIDIA_API_KEY` | `planning-service`, `orchestrator-service` | API key for NVIDIA NIM LLM inference endpoints | `nvapi-...` |
 | `POSTGRES_PASSWORD` | Docker Compose (`postgres`) | Password initialized for PostgreSQL root container | Same as `SPRING_DATASOURCE_PASSWORD` |
 
 ---
+
+For local development, RS256 can use the explicitly enabled ephemeral signing
+key. Staging and production must instead use a persistent RSA-2048+ PKCS#8 key;
+the production validators reject ephemeral signing and legacy HS256.
 
 ## 2. Setting Environment Variables
 
@@ -24,16 +28,16 @@ To set environment variables in your current PowerShell session:
 ```powershell
 $env:SPRING_DATASOURCE_USERNAME = "postgres"
 $env:SPRING_DATASOURCE_PASSWORD = "your_secure_password"
-$env:JWT_SECRET = "your-at-least-32-chars-long-secure-random-jwt-secret-key!"
 $env:JWT_EXPIRATION = "3600000"
 $env:NVIDIA_API_KEY = "your_nvidia_api_key"
+# Only for an explicitly enabled legacy HS256 migration:
+# $env:JWT_SECRET = "<at-least-32-random-bytes>"
 ```
 
 To persist permanently in your Windows user profile:
 ```powershell
 [System.Environment]::SetEnvironmentVariable("SPRING_DATASOURCE_USERNAME", "postgres", "User")
 [System.Environment]::SetEnvironmentVariable("SPRING_DATASOURCE_PASSWORD", "your_secure_password", "User")
-[System.Environment]::SetEnvironmentVariable("JWT_SECRET", "your-at-least-32-chars-long-secure-random-jwt-secret-key!", "User")
 [System.Environment]::SetEnvironmentVariable("NVIDIA_API_KEY", "your_nvidia_api_key", "User")
 ```
 
@@ -42,9 +46,10 @@ To set environment variables in your current terminal session:
 ```bash
 export SPRING_DATASOURCE_USERNAME="postgres"
 export SPRING_DATASOURCE_PASSWORD="your_secure_password"
-export JWT_SECRET="your-at-least-32-chars-long-secure-random-jwt-secret-key!"
 export JWT_EXPIRATION="3600000"
 export NVIDIA_API_KEY="your_nvidia_api_key"
+# Only for an explicitly enabled legacy HS256 migration:
+# export JWT_SECRET="<at-least-32-random-bytes>"
 ```
 
 To persist permanently, add the export statements above to your `~/.bashrc` or `~/.zshrc`.
@@ -64,6 +69,73 @@ To persist permanently, add the export statements above to your `~/.bashrc` or `
    Docker Compose automatically loads `.env` and injects variables into service definitions.
 
 ---
+
+### Staging configuration (separate from local `.env`)
+
+Use the secret-free [staging environment template](../.env.staging.example) as
+a checklist, not as deployable configuration. Copy it to an ignored
+`.env.staging` file and supply real values from the approved staging platform
+and secret manager. Never edit or overwrite the existing `.env`.
+
+The template's structural check only confirms that its required entries and
+optional observability-profile placeholders are present; it does **not** prove
+that staging values are valid:
+
+```powershell
+powershell -NoProfile -File .\scripts\ops\validate-env.ps1 -File .env.staging.example -Template -ObservabilityProfile
+```
+
+```bash
+bash scripts/ops/validate-env.sh --file .env.staging.example --template --profile observability
+```
+
+After supplying operator-owned values, validate the exact file intended for
+deployment. Both commands return nonzero for invalid configuration and report
+setting names plus safe remediation only; they do not print secret values or
+modify the input file:
+
+```powershell
+powershell -NoProfile -File .\scripts\ops\validate-env.ps1 -File .env.staging -Production
+```
+
+```bash
+bash scripts/ops/validate-env.sh --file .env.staging --production
+```
+
+Add `-ObservabilityProfile` or `--profile observability` only when that
+Compose profile is enabled. Require `errors=0 warnings=0` before any
+operator-approved deployment. See the [staging deployment checklist](runbooks/STAGING_DEPLOYMENT_CHECKLIST.md)
+for required values, key provisioning, migration, health, backup, rollback,
+and provider acceptance steps. Do not copy secrets into Git or this guide.
+
+### Kubernetes staging configuration
+
+Kubernetes uses two separate local inputs:
+
+- `.env.staging` is the application/secret-manager inventory validated above.
+- `infra/kubernetes/staging/staging-values.env` contains only the approved
+  public hostname, HTTPS origins, OAuth URLs, and immutable application image
+  digests. Create it from the tracked `staging-values.example`; never put
+  credentials, key material, or tokens in it.
+
+Validate both the manifest contracts and the operator-supplied public values:
+
+```powershell
+python .\infra\scripts\validate-kubernetes.py
+python .\infra\scripts\validate-kubernetes.py --staging-values .\infra\kubernetes\staging\staging-values.env --application-env .env.staging
+kubectl kustomize .\infra\kubernetes | Out-Null
+```
+
+The staging overlay injects the hostname, API/WebSocket origins, exact Google
+callback/redirect paths, and image digests. The frontend API and WebSocket
+URLs are compiled into its browser bundle; build the frontend image with
+matching `NEXT_PUBLIC_API_BASE_URL` and `NEXT_PUBLIC_WS_BASE_URL` arguments.
+The `--application-env` check requires the public URLs and OAuth paths in
+`.env.staging` to match the overlay values; it never prints environment values.
+Kubernetes credentials belong in the approved secret manager or namespace
+Secrets, never in the public values file or `15-secrets.template.yaml`. See
+the [Kubernetes staging runbook](runbooks/DeploymentAndStartup.md#6-kubernetes-staging)
+for TLS, DNS, operator confirmation, rollout checks, and rollback commands.
 
 ## 4. Network Boundary & Actuator Hardening Defaults
 

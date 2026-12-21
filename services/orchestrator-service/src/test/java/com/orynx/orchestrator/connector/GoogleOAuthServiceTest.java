@@ -5,11 +5,16 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.net.http.HttpResponse;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class GoogleOAuthServiceTest {
@@ -89,5 +94,77 @@ class GoogleOAuthServiceTest {
         String expiredState = service.signState(19L, ConnectorProviderType.GMAIL, Instant.now().minusSeconds(10).getEpochSecond());
         assertThatThrownBy(() -> service.verifyState(expiredState))
                 .isInstanceOf(ConnectorUnauthorizedException.class);
+    }
+
+    @Test
+    void refreshesExpiredAccessTokenAndUpdatesEncryptedCredentials() {
+        GoogleOAuthService service = newService("client-id", "client-secret");
+        ConnectorConnection connection = ConnectorConnection.builder()
+                .id(31L)
+                .provider(ConnectorProviderType.GOOGLE_SHEETS)
+                .status(ConnectorConnectionStatus.ACTIVE)
+                .build();
+        Map<String, Object> credentials = Map.of(
+                "accessToken", "old-access",
+                "refreshToken", "refresh-token");
+
+        service.setHttpExecutor(request -> mockJsonResponse(200,
+                "{\"access_token\":\"new-access\",\"expires_in\":3600}"));
+        when(credentialService.encryptCredentials(any()))
+                .thenReturn(new com.orynx.orchestrator.secrets.SecretCipher.EncryptedPayload(
+                        "cipher", "iv", 1));
+
+        String accessToken = service.refreshAccessToken(connection, credentials, "refresh-token");
+
+        assertThat(accessToken).isEqualTo("new-access");
+        assertThat(connection.getStatus()).isEqualTo(ConnectorConnectionStatus.ACTIVE);
+        assertThat(connection.getCredentialsCiphertext()).isEqualTo("cipher");
+        assertThat(connection.getLastError()).isNull();
+    }
+
+    @Test
+    void marksRefreshTokenExpiredOnlyForRevokedOrInvalidOAuthResponses() {
+        GoogleOAuthService revoked = newService("client-id", "client-secret");
+        revoked.setHttpExecutor(request -> mockJsonResponse(401,
+                "{\"error\":\"invalid_grant\"}"));
+        ConnectorConnection revokedConnection = ConnectorConnection.builder()
+                .id(32L)
+                .provider(ConnectorProviderType.GOOGLE_DRIVE)
+                .status(ConnectorConnectionStatus.ACTIVE)
+                .build();
+        Map<String, Object> credentials = Map.of(
+                "accessToken", "old-access",
+                "refreshToken", "revoked-refresh");
+
+        assertThatThrownBy(() -> revoked.refreshAccessToken(
+                revokedConnection, credentials, "revoked-refresh"))
+                .isInstanceOf(ConnectorUnauthorizedException.class);
+        assertThat(revokedConnection.getStatus()).isEqualTo(ConnectorConnectionStatus.EXPIRED);
+        assertThat(revokedConnection.getLastError()).contains("invalid or revoked");
+
+        GoogleOAuthService rateLimited = newService("client-id", "client-secret");
+        rateLimited.setHttpExecutor(request -> mockJsonResponse(429,
+                "{\"error\":\"rate_limit_exceeded\"}"));
+        ConnectorConnection rateLimitedConnection = ConnectorConnection.builder()
+                .id(33L)
+                .provider(ConnectorProviderType.GMAIL)
+                .status(ConnectorConnectionStatus.ACTIVE)
+                .build();
+
+        assertThatThrownBy(() -> rateLimited.refreshAccessToken(
+                rateLimitedConnection, credentials, "refresh-token"))
+                .isInstanceOf(ConnectorUnauthorizedException.class);
+        assertThat(rateLimitedConnection.getStatus()).isEqualTo(ConnectorConnectionStatus.ACTIVE);
+        assertThat(rateLimitedConnection.getLastError()).contains("Temporary token refresh failure");
+    }
+
+    @SuppressWarnings("unchecked")
+    private static HttpResponse<String> mockJsonResponse(int status, String body) {
+        HttpResponse<String> response = mock(HttpResponse.class);
+        when(response.statusCode()).thenReturn(status);
+        if (status >= 200 && status < 300) {
+            when(response.body()).thenReturn(body);
+        }
+        return response;
     }
 }

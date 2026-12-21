@@ -48,6 +48,7 @@ spec:
         app.kubernetes.io/name: planning-service
         app.kubernetes.io/component: backend
     spec:
+      automountServiceAccountToken: false
       terminationGracePeriodSeconds: 30
       # Image already runs as non-root (USER orynx:orynx); runAsNonRoot is omitted
       # until Dockerfiles pin numeric UIDs so kubelet does not reject non-numeric USER.

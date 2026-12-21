@@ -2,19 +2,9 @@
 
 import { useEffect, useState } from "react";
 import Button from "@mui/material/Button";
-import {
-  CheckCircle,
-  Clock,
-  Download,
-  FileText,
-  Home,
-  ShieldAlert,
-} from "lucide-react";
-import { useDispatch, useSelector } from "react-redux";
 import { API_BASE_URL } from "@/services/api";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { EmptyState, ErrorState, LoadingSkeleton } from "@/components/ui/StateViews";
-import { useNavigate } from "react-router-dom";
 
 interface GitHubDelivery {
   id: number;
@@ -53,8 +43,6 @@ export default function GitHubDeliveryHistoryView() {
   const [deliveries, setDeliveries] = useState<GitHubDelivery[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const navigate = useNavigate();
-
   const fetchDeliveries = async (triggerId = 0) => {
     setLoading(true);
     setError(null);
@@ -69,9 +57,24 @@ export default function GitHubDeliveryHistoryView() {
         const text = await response.text();
         throw new Error(`Failed to fetch deliveries: ${response.status} ${text}`);
       }
-      const data = await response.json();
+      const data = await response.json() as {
+        deliveries?: Array<{
+          id: number;
+          triggerId: number;
+          deliveryId: string;
+          eventType: string;
+          requestTimestamp: number;
+          status: GitHubDelivery["status"];
+          executionId?: number | null;
+          failureReason?: string | null;
+          receivedAt: number;
+          maxAttempts?: number;
+          attemptCount?: number;
+          nextAttemptAt?: number;
+        }>;
+      };
       // Transform to match our GitHubDelivery interface
-      const transformed: GitHubDelivery[] = (data.deliveries || []).map((d: any) => ({
+      const transformed: GitHubDelivery[] = (data.deliveries || []).map((d) => ({
         id: d.id,
         triggerId: d.triggerId,
         deliveryId: d.deliveryId,
@@ -86,8 +89,8 @@ export default function GitHubDeliveryHistoryView() {
         nextAttemptAt: d.nextAttemptAt,
       }));
       setDeliveries(transformed);
-    } catch (err: any) {
-      setError(err.message || "Failed to fetch deliveries");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to fetch deliveries");
     } finally {
       setLoading(false);
     }
@@ -95,7 +98,10 @@ export default function GitHubDeliveryHistoryView() {
 
   // Effect to fetch deliveries on mount
   useEffect(() => {
-    fetchDeliveries();
+    const timer = window.setTimeout(() => {
+      void fetchDeliveries();
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, []);
 
   if (loading) {
@@ -209,7 +215,7 @@ export default function GitHubDeliveryHistoryView() {
                   <span className="text-[11px] text-[#9FB1CA]">{row.eventType}</span>
                 </td>
                 <td className="text-[12px] p-4">
-                  <StatusBadge status={row.status as any} />
+                  <StatusBadge status={row.status} />
                 </td>
                 <td className="text-[12px] p-4">
                   <span className="text-[11px] text-[#6B7280]">

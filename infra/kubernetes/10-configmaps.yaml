@@ -17,7 +17,7 @@ data:
   SPRING_DATA_REDIS_HOST: "redis.orynx.svc.cluster.local"
   SPRING_DATA_REDIS_PORT: "6379"
   ORYNX_JWT_JWKS_URI: "http://auth-service.orynx.svc.cluster.local:8081/.well-known/jwks.json"
-  ORYNX_JWT_JWKS_ALLOWED_HOSTS: "auth-service,auth-service.orynx.svc.cluster.local,localhost,127.0.0.1"
+  ORYNX_JWT_JWKS_ALLOWED_HOSTS: "auth-service,auth-service.orynx.svc.cluster.local"
   ORYNX_JWT_ISSUER: "orynx-auth"
   ORYNX_JWT_AUDIENCE: "orynx-platform"
   ORYNX_JWT_LEGACY_HS256_ENABLED: "false"
@@ -41,6 +41,17 @@ data:
   OTEL_BLRP_MAX_QUEUE_SIZE: "2048"
   OTEL_BLRP_EXPORT_TIMEOUT: "5000"
   OTEL_INSTRUMENTATION_SPRING_SCHEDULING_ENABLED: "false"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: postgres-config
+  namespace: orynx
+  labels:
+    app.kubernetes.io/part-of: orynx
+    app.kubernetes.io/name: postgres
+data:
+  POSTGRES_DB: "orynx"
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -114,7 +125,7 @@ data:
   ORCHESTRATOR_SERVICE_URL: "http://orchestrator-service.orynx.svc.cluster.local:8082"
   ORYNX_REALTIME_REDIS_FANOUT_ENABLED: "true"
   ORYNX_REALTIME_OWNERSHIP_TIMEOUT_MS: "2000"
-  ORYNX_WEBSOCKET_ALLOWED_ORIGINS: "https://orynx.local,http://orynx.local"
+  ORYNX_WEBSOCKET_ALLOWED_ORIGINS: "STAGING_ORIGIN_REQUIRED"
   OTEL_INSTRUMENTATION_LOGBACK_APPENDER_EXPERIMENTAL_CAPTURE_MDC_ATTRIBUTES: "correlationId,workflowId,executionId,eventId"
   OTEL_INSTRUMENTATION_KAFKA_EXPERIMENTAL_SPAN_ATTRIBUTES: "true"
   JAVA_OPTS: "-XX:+UseContainerSupport -XX:MaxRAMPercentage=75.0"
@@ -139,8 +150,8 @@ data:
   ORYNX_ADMISSION_MAX_PER_USER: "10"
   ORYNX_ADMISSION_FAILURE_POLICY: "FAIL_CLOSED"
   ORYNX_SECRETS_KEY_VERSION: "1"
-  ORYNX_CONNECTORS_GOOGLE_REDIRECT_URI: "https://orynx.local/api/v1/connectors/oauth/google/callback"
-  ORYNX_CONNECTORS_FRONTEND_REDIRECT_URL: "https://orynx.local/integrations"
+  ORYNX_CONNECTORS_GOOGLE_REDIRECT_URI: "STAGING_GOOGLE_CALLBACK_URL_REQUIRED"
+  ORYNX_CONNECTORS_FRONTEND_REDIRECT_URL: "STAGING_FRONTEND_REDIRECT_URL_REQUIRED"
   ORYNX_OUTBOX_WRITE_ENABLED: "true"
   ORYNX_OUTBOX_RELAY_ENABLED: "true"
   ORYNX_OUTBOX_RELAY_BATCH_SIZE: "10"
@@ -150,7 +161,8 @@ data:
   ORYNX_OUTBOX_RELAY_POLL_INTERVAL_MS: "1000"
   ORYNX_OUTBOX_RELAY_MAX_BATCHES_PER_TICK: "5"
   ORYNX_OUTBOX_RELAY_MAX_ATTEMPTS: "10"
-  WEBSOCKET_ALLOWED_ORIGINS: "https://orynx.local,http://orynx.local"
+  WEBSOCKET_ALLOWED_ORIGINS: "STAGING_ORIGIN_REQUIRED"
+  ORYNX_CORS_ALLOWED_ORIGINS: "STAGING_ORIGIN_REQUIRED"
   OTEL_INSTRUMENTATION_LOGBACK_APPENDER_EXPERIMENTAL_CAPTURE_MDC_ATTRIBUTES: "correlationId,requestId,workflowId,executionId,eventId,workerId,attemptNumber,errorCategory"
   OTEL_INSTRUMENTATION_KAFKA_EXPERIMENTAL_SPAN_ATTRIBUTES: "true"
   OTEL_INSTRUMENTATION_HIBERNATE_ENABLED: "false"
@@ -225,6 +237,7 @@ data:
   # Slice 3C-1 reversible cutover routes /ws/** to realtime-service;
   # config-only rollback: restore http://orchestrator-service.orynx.svc.cluster.local:8082 and restart gateway-service.
   REALTIME_WS_SERVICE_URL: "http://realtime-service.orynx.svc.cluster.local:8085"
+  ORYNX_SECURITY_HSTS_ENABLED: "true"
   OTEL_INSTRUMENTATION_LOGBACK_APPENDER_EXPERIMENTAL_CAPTURE_MDC_ATTRIBUTES: "correlationId,requestId"
   JAVA_OPTS: "-XX:+UseContainerSupport -XX:MaxRAMPercentage=75.0"
 ---
@@ -241,3 +254,5 @@ data:
   NEXT_TELEMETRY_DISABLED: "1"
   PORT: "3000"
   HOSTNAME: "0.0.0.0"
+  NEXT_PUBLIC_API_BASE_URL: "STAGING_API_BASE_URL_REQUIRED"
+  NEXT_PUBLIC_WS_BASE_URL: "STAGING_WS_BASE_URL_REQUIRED"

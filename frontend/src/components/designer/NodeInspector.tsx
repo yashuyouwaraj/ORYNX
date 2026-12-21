@@ -32,7 +32,6 @@ import type {
   TaskPriority,
   ValidationReport,
 } from "@/lib/designer/types";
-import { StatusBadge } from "@/components/ui/StatusBadge";
 import {
   buildSanitizedTaskConfigSnippet,
   getUpstreamAncestors,

@@ -18,13 +18,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Validate .env.example template and placeholder rejection
+      - name: Validate environment templates and placeholder rejection
         run: |
           bash scripts/ops/validate-env.sh --file .env.example --template --profile observability
           if bash scripts/ops/validate-env.sh --file .env.example >/dev/null 2>&1; then
             echo "ERROR: non-template mode must reject placeholders" >&2
             exit 1
           fi
+          bash scripts/ops/validate-env.sh --file .env.staging.example --template --profile observability
+          if bash scripts/ops/validate-env.sh --file .env.staging.example --production >/dev/null 2>&1; then
+            echo "ERROR: staging template must not pass production validation" >&2
+            exit 1
+          fi
+      - name: Test production environment validation
+        run: bash scripts/ops/tests/validate-env.test.sh
 
       - name: Validate Docker Compose configurations
         env:

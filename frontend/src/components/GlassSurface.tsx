@@ -1276,7 +1276,6 @@ const GlassSurface = ({
   const softId = `soft-${uniqueId}`;
 
   const [engine, setEngine] = useState<GlassEngine | null>(null);
-  const [kind, setKind] = useState<'none' | 'motion' | 'still' | 'element'>('none');
   const [blurSupported, setBlurSupported] = useState(true);
   const [webglFailed, setWebglFailed] = useState(false);
   const [mirrorFailed, setMirrorFailed] = useState(false);
@@ -1301,15 +1300,18 @@ const GlassSurface = ({
   const foldedRef = useRef('');
   const stampRef = useRef(0);
   const settingsRef = useRef<GlassSettings | null>(null);
-  settingsRef.current = {
-    backdrop,
-    displace,
-    saturation,
-    distortionScale,
-    redOffset,
-    greenOffset,
-    blueOffset
-  };
+
+  useEffect(() => {
+    settingsRef.current = {
+      backdrop,
+      displace,
+      saturation,
+      distortionScale,
+      redOffset,
+      greenOffset,
+      blueOffset
+    };
+  }, [backdrop, displace, saturation, distortionScale, redOffset, greenOffset, blueOffset]);
 
   const generateDisplacementMap = (calm = true) => {
     const rect = containerRef.current?.getBoundingClientRect();
@@ -1409,27 +1411,28 @@ const GlassSurface = ({
 
   useEffect(() => {
     const measure = () => setDensity(window.devicePixelRatio || 1);
-    setEngine(readEngine());
-    setBlurSupported(
-      CSS.supports('backdrop-filter', 'blur(1px)') || CSS.supports('-webkit-backdrop-filter', 'blur(1px)')
-    );
-    measure();
+    const timer = window.setTimeout(() => {
+      setEngine(readEngine());
+      setBlurSupported(
+        CSS.supports('backdrop-filter', 'blur(1px)') || CSS.supports('-webkit-backdrop-filter', 'blur(1px)')
+      );
+      measure();
+    }, 0);
     window.addEventListener('resize', measure);
-    return () => window.removeEventListener('resize', measure);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('resize', measure);
+    };
   }, []);
 
-  useEffect(() => {
-    const node = backdropNode(backdrop);
-    setKind(
-      !node
-        ? 'none'
-        : node instanceof HTMLVideoElement || node instanceof HTMLCanvasElement
-          ? 'motion'
-          : node instanceof HTMLImageElement
-            ? 'still'
-            : 'element'
-    );
-  });
+  const node = backdropNode(backdrop);
+  const kind = !node
+    ? 'none'
+    : node instanceof HTMLVideoElement || node instanceof HTMLCanvasElement
+      ? 'motion'
+      : node instanceof HTMLImageElement
+        ? 'still'
+        : 'element';
 
   const canMirror = Boolean(engine?.mirror) && !mirrorFailed;
   const wantsWebgl =
@@ -1565,7 +1568,6 @@ const GlassSurface = ({
     try {
       return createMirror(glass, host, pick, () => setMirrorFailed(true));
     } catch {
-      setMirrorFailed(true);
       return undefined;
     }
   }, [mirror]);
