@@ -6,6 +6,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
@@ -227,7 +228,20 @@ public class GoogleOAuthService {
     /**
      * Returns a valid access token for the connection, refreshing via Google OAuth if expiring within 5 minutes.
      */
+    @Transactional
     public String getValidAccessToken(ConnectorConnection connection) {
+        ConnectorConnection lockedConnection = connection;
+        if (connection != null && connection.getId() != null) {
+            lockedConnection = connectionRepository.findByIdForUpdate(connection.getId())
+                    .orElse(connection);
+        }
+        return getValidAccessTokenLocked(lockedConnection);
+    }
+
+    private String getValidAccessTokenLocked(ConnectorConnection connection) {
+        if (connection == null) {
+            throw new ConnectorNotFoundException("Connector connection not found");
+        }
         Map<String, Object> creds = credentialService.decryptCredentials(connection);
         String accessToken = stringVal(creds.get("accessToken"));
         String refreshToken = stringVal(creds.get("refreshToken"));
@@ -282,8 +296,19 @@ public class GoogleOAuthService {
             connectionRepository.save(connection);
             return newAccessToken;
         } catch (Exception e) {
-            connection.setStatus(ConnectorConnectionStatus.EXPIRED);
-            connection.setLastError("Token refresh failed: " + sanitizeError(e.getMessage()));
+            String error = sanitizeError(e.getMessage());
+            boolean invalidOrRevoked = e instanceof ConnectorUnauthorizedException
+                    && error != null
+                    && (error.contains("Google OAuth HTTP 400")
+                    || error.contains("Google OAuth HTTP 401")
+                    || error.contains("Google OAuth HTTP 403"));
+            if (invalidOrRevoked) {
+                connection.setStatus(ConnectorConnectionStatus.EXPIRED);
+                connection.setLastError("Google OAuth refresh token is invalid or revoked");
+            } else {
+                connection.setStatus(ConnectorConnectionStatus.ACTIVE);
+                connection.setLastError("Temporary token refresh failure: " + error);
+            }
             connectionRepository.save(connection);
             throw new ConnectorUnauthorizedException("Failed to refresh Google OAuth token");
         }

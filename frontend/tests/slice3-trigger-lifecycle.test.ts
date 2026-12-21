@@ -47,14 +47,6 @@ const formView = fs
   )
   .replace(/\r\n/g, "\n");
 
-function section(startMarker: string, endMarker: string, source: string = webhookView): string {
-  const start = source.indexOf(startMarker);
-  assert.ok(start >= 0, `missing marker: ${startMarker}`);
-  const end = source.indexOf(endMarker, start);
-  assert.ok(end > start, `missing marker: ${endMarker}`);
-  return source.slice(start, end);
-}
-
 test("updateWebhookTrigger PUTs to correct endpoint with auth and body", async () => {
   const originalFetch = globalThis.fetch;
   const calls: Array<{ url: string; init?: RequestInit }> = [];
@@ -85,7 +77,7 @@ test("updateWebhookTrigger PUTs to correct endpoint with auth and body", async (
     const traceparent = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01";
     const correlationId = "test-correlation-id";
     
-    const res = await fetch(`${API_BASE_URL}/api/v1/webhooks/triggers/42`, {
+    await fetch(`${API_BASE_URL}/api/v1/webhooks/triggers/42`, {
       method: "PUT",
       headers: {
         "Content-Type": "application/json",

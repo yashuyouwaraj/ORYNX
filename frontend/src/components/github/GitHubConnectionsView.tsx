@@ -2,19 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Button from "@mui/material/Button";
-import Dialog from "@mui/material/Dialog";
-import DialogContent from "@mui/material/DialogContent";
-import DialogActions from "@mui/material/DialogActions";
-import TextField from "@mui/material/TextField";
-import {
-  CheckCircle,
-  Info,
-  Key,
-  RefreshCw,
-  ShieldAlert,
-  ShieldCheck,
-} from "lucide-react";
-import { useDispatch, useSelector } from "react-redux";
+import { Key } from "lucide-react";
 import { API_BASE_URL } from "@/services/api";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { EmptyState, ErrorState, LoadingSkeleton } from "@/components/ui/StateViews";
@@ -32,17 +20,10 @@ interface GitHubConnection {
   scopes?: string;
 }
 
-interface GitHubConnectionFormValues {
-  installationId: string;
-  scopes: string;
-}
-
 export default function GitHubConnectionsView() {
   const [connections, setConnections] = useState<GitHubConnection[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [showDisconnectDialog, setShowDisconnectDialog] = useState(false);
-  const [connectionToDisconnect, setConnectionToDisconnect] = useState<GitHubConnection | null>(null);
   const navigate = useNavigate();
 
   const fetchConnections = async () => {
@@ -61,41 +42,31 @@ export default function GitHubConnectionsView() {
       }
       const data = await response.json();
       setConnections(data.connections || []);
-    } catch (err: any) {
-      setError(err.message || "Failed to fetch connections");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to fetch connections");
     } finally {
       setLoading(false);
     }
   };
 
   const handleDisconnect = async (connectionId: number) => {
-    setShowDisconnectDialog(true);
-    setConnectionToDisconnect(
-      connections.find((c) => c.id === connectionId) || null
-    );
-  };
-
-  const confirmDisconnect = async () => {
-    const conn = connectionToDisconnect;
-    if (!conn) return;
-    setShowDisconnectDialog(false);
     setLoading(true);
     setError(null);
     try {
       const response = await fetch(
-        `${API_BASE_URL}/api/v1/github/connections/${conn.id}/disconnect`,
+        `${API_BASE_URL}/api/v1/github/connections/${connectionId}/disconnect`,
         {
           method: "POST",
           credentials: "include",
-        }
+        },
       );
       if (!response.ok) {
         const text = await response.text();
         throw new Error(`Failed to disconnect: ${response.status} ${text}`);
       }
       await fetchConnections();
-    } catch (err: any) {
-      setError(err.message || "Failed to disconnect");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to disconnect");
     } finally {
       setLoading(false);
     }
@@ -103,7 +74,10 @@ export default function GitHubConnectionsView() {
 
   // Effect to fetch connections on mount
   useEffect(() => {
-    fetchConnections();
+    const timer = window.setTimeout(() => {
+      void fetchConnections();
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, []);
 
   if (loading) {
@@ -166,13 +140,6 @@ export default function GitHubConnectionsView() {
                 sx={{ mr: 1 }}
               >
                 Disconnect
-              </Button>
-              <Button
-                variant="text"
-                size="small"
-                onClick={() => setShowDisconnectDialog(true)}
-              >
-                Remove
               </Button>
             </div>
           )}

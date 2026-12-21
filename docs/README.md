@@ -10,6 +10,7 @@ Central navigation for ORYNX architecture, APIs, environment setup, security, op
 | --- | --- |
 | [../README.md](../README.md) | Platform overview, architecture diagram, Docker quick start, and verification commands |
 | [ENVIRONMENT_SETUP.md](./ENVIRONMENT_SETUP.md) | Full environment variable reference, local/staging configuration, and startup profiles |
+| [../.env.staging.example](../.env.staging.example) | Secret-free staging variable inventory; placeholders are not deployable values |
 | [ORYNX_ADMIN_BOOTSTRAP_CONFIGURATION.md](./ORYNX_ADMIN_BOOTSTRAP_CONFIGURATION.md) | Secure initial administrator bootstrap variables and reconciliation policy |
 | [ORYNX_GOOGLE_OAUTH_CONFIGURATION.md](./ORYNX_GOOGLE_OAUTH_CONFIGURATION.md) | Google OAuth 2.0 client, state secret, and connector setup (Gmail, Sheets, Drive) |
 | [../ORYNX_AUTOMATION_INTEGRATION_ROADMAP.md](../ORYNX_AUTOMATION_INTEGRATION_ROADMAP.md) | Authoritative Automation & Integration Platform roadmap (Phases 1–4) |
@@ -54,6 +55,7 @@ Central navigation for ORYNX architecture, APIs, environment setup, security, op
 | [RETRY_RESILIENCE.md](./RETRY_RESILIENCE.md) | Exponential backoff and retry policy semantics |
 | [PLATFORM_RELIABILITY_AND_DR.md](./PLATFORM_RELIABILITY_AND_DR.md) | Disaster recovery, PostgreSQL backup/restore, and DR drills |
 | [PRODUCTION_READINESS_AND_OPERATIONS.md](./PRODUCTION_READINESS_AND_OPERATIONS.md) | Operational checklists and production readiness criteria |
+| [runbooks/STAGING_DEPLOYMENT_CHECKLIST.md](./runbooks/STAGING_DEPLOYMENT_CHECKLIST.md) | Operator-owned configuration and controlled staging release checklist |
 | [MEMORY_SERVICE_STAGING_VALIDATION_RUNBOOK.md](./MEMORY_SERVICE_STAGING_VALIDATION_RUNBOOK.md) | Staging validation runbook for `memory-service` |
 | [runbooks/](./runbooks/) | Incident response runbooks (Kafka, PostgreSQL, Redis, SLO burn, Outbox, Workers) |
 

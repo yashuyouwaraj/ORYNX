@@ -1,5 +1,11 @@
 # OrynX Step 73 — Kubernetes Deployment Foundations
 
+> Archived foundation notes. Sections below contain historical direct-apply
+> examples and are not the staging deployment procedure. Do not use them to
+> deploy staging. Use the current [Kubernetes staging runbook](../../runbooks/DeploymentAndStartup.md#6-kubernetes-staging)
+> and [staging checklist](../../runbooks/STAGING_DEPLOYMENT_CHECKLIST.md#5-kubernetes-staging-deployment);
+> the staging overlay and validation-only script are authoritative.
+
 ## 1. Overview
 Step 73 adds plain, additive Kubernetes manifests under `infra/kubernetes/` for all currently deployable ORYNX services and foundation infrastructure, preserving existing Docker Compose workflows (`docker-compose.yml`).
 

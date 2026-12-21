@@ -12,10 +12,12 @@ Step 73: Validates ORYNX Kubernetes manifests under infra/kubernetes/ for:
 
 from __future__ import annotations
 
+import argparse
 import pathlib
 import re
 import sys
 from typing import Any
+from urllib.parse import urlsplit
 
 import yaml
 
@@ -36,6 +38,141 @@ FORBIDDEN_SECRET_PATTERNS = [
     re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
     re.compile(r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"),
 ]
+STAGING_IMAGE_SERVICES = {
+    "STAGING_IMAGE_AUTH_SERVICE": "auth-service",
+    "STAGING_IMAGE_EXECUTION_SERVICE": "execution-service",
+    "STAGING_IMAGE_FRONTEND": "frontend",
+    "STAGING_IMAGE_GATEWAY_SERVICE": "gateway-service",
+    "STAGING_IMAGE_MEMORY_SERVICE": "memory-service",
+    "STAGING_IMAGE_ORCHESTRATOR_SERVICE": "orchestrator-service",
+    "STAGING_IMAGE_PLANNING_SERVICE": "planning-service",
+    "STAGING_IMAGE_REALTIME_SERVICE": "realtime-service",
+}
+STAGING_IMAGE_KEYS = set(STAGING_IMAGE_SERVICES)
+STAGING_VALUE_KEYS = {
+    "STAGING_HOST",
+    "STAGING_ORIGIN",
+    "STAGING_API_BASE_URL",
+    "STAGING_WS_BASE_URL",
+    "STAGING_GOOGLE_CALLBACK_URL",
+    "STAGING_FRONTEND_REDIRECT_URL",
+} | STAGING_IMAGE_KEYS
+DEV_HOSTS = {"localhost", "127.0.0.1", "orynx.local"}
+
+
+def parse_staging_values(path: pathlib.Path) -> tuple[dict[str, str], list[str]]:
+    values: dict[str, str] = {}
+    errors: list[str] = []
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return {}, [f"Cannot read staging values file: {path.name}"]
+
+    for line_number, line in enumerate(lines, start=1):
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        key, separator, value = stripped.partition("=")
+        if not separator or not key or not value:
+            errors.append(f"{path.name}:{line_number}: expected KEY=VALUE")
+            continue
+        if key not in STAGING_VALUE_KEYS:
+            errors.append(f"{path.name}:{line_number}: unsupported setting '{key}'")
+            continue
+        if key in values:
+            errors.append(f"{path.name}:{line_number}: duplicate setting '{key}'")
+            continue
+        values[key] = value
+    return values, errors
+
+
+def validate_staging_values(values: dict[str, str]) -> list[str]:
+    errors: list[str] = []
+    missing = STAGING_VALUE_KEYS - values.keys()
+    for key in sorted(missing):
+        errors.append(f"staging values: missing required setting '{key}'")
+    if missing:
+        return errors
+
+    host = values["STAGING_HOST"]
+    if (
+        len(host) > 253
+        or not re.fullmatch(r"(?i)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}", host)
+        or host != host.lower()
+        or host.lower() in DEV_HOSTS
+        or host.lower().endswith((".local", ".test", ".invalid", ".example"))
+    ):
+        errors.append("staging values: STAGING_HOST must be an operator-owned public DNS hostname")
+        return errors
+
+    origin = f"https://{host}"
+    for key in ("STAGING_ORIGIN", "STAGING_API_BASE_URL", "STAGING_WS_BASE_URL"):
+        if values[key] != origin:
+            errors.append(f"staging values: {key} must equal the HTTPS origin for STAGING_HOST")
+
+    expected_urls = {
+        "STAGING_GOOGLE_CALLBACK_URL": f"{origin}/api/v1/connectors/oauth/google/callback",
+        "STAGING_FRONTEND_REDIRECT_URL": f"{origin}/integrations",
+    }
+    for key, expected in expected_urls.items():
+        value = values[key]
+        try:
+            parsed = urlsplit(value)
+            valid_https = (
+                parsed.scheme == "https"
+                and parsed.hostname == host
+                and parsed.username is None
+                and parsed.password is None
+                and parsed.port in (None, 443)
+                and not parsed.query
+                and not parsed.fragment
+            )
+        except ValueError:
+            valid_https = False
+        if not valid_https or value != expected:
+            errors.append(f"staging values: {key} must use its exact HTTPS callback path")
+    for key, service in STAGING_IMAGE_SERVICES.items():
+        image_name = values[key].split("@sha256:", 1)[0]
+        if (
+            not re.fullmatch(r"[a-z0-9][a-z0-9._:/-]*@sha256:[0-9a-f]{64}", values[key])
+            or not image_name.endswith(f"/orynx/{service}")
+        ):
+            errors.append(f"staging values: {key} must be an immutable sha256 image reference")
+    return errors
+
+
+def validate_application_endpoints(path: pathlib.Path, staging_values: dict[str, str]) -> list[str]:
+    env_keys = {
+        "ORYNX_CORS_ALLOWED_ORIGINS": "STAGING_ORIGIN",
+        "WEBSOCKET_ALLOWED_ORIGINS": "STAGING_ORIGIN",
+        "NEXT_PUBLIC_API_BASE_URL": "STAGING_API_BASE_URL",
+        "NEXT_PUBLIC_WS_BASE_URL": "STAGING_WS_BASE_URL",
+        "ORYNX_CONNECTORS_GOOGLE_REDIRECT_URI": "STAGING_GOOGLE_CALLBACK_URL",
+        "ORYNX_CONNECTORS_FRONTEND_REDIRECT_URL": "STAGING_FRONTEND_REDIRECT_URL",
+    }
+    found: dict[str, str] = {}
+    errors: list[str] = []
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return [f"Cannot read application environment file: {path.name}"]
+
+    for line_number, line in enumerate(lines, start=1):
+        key, separator, value = line.strip().partition("=")
+        if not separator or key not in env_keys:
+            continue
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+            value = value[1:-1]
+        if key in found:
+            errors.append(f"{path.name}:{line_number}: duplicate endpoint setting '{key}'")
+        found[key] = value
+    for key, staging_key in env_keys.items():
+        if key not in found:
+            errors.append(f"{path.name}: missing endpoint setting '{key}'")
+        elif staging_values.get(staging_key) != found[key]:
+            errors.append(f"{path.name}: '{key}' does not match the Kubernetes staging endpoint")
+    return errors
 
 
 def load_manifests(k8s_dir: pathlib.Path) -> tuple[list[tuple[pathlib.Path, dict[str, Any]]], list[str]]:
@@ -58,6 +195,9 @@ def load_manifests(k8s_dir: pathlib.Path) -> tuple[list[tuple[pathlib.Path, dict
                 if not isinstance(doc, dict):
                     errors.append(f"{path.relative_to(ROOT)} doc#{idx}: expected mapping")
                     continue
+                relative_parts = path.relative_to(k8s_dir).parts
+                if path.name == "kustomization.yaml" or "optional-cert-manager" in relative_parts:
+                    continue
                 docs.append((path, doc))
         except yaml.YAMLError as exc:
             errors.append(f"{path.relative_to(ROOT)}: YAML parse error: {exc}")
@@ -65,7 +205,39 @@ def load_manifests(k8s_dir: pathlib.Path) -> tuple[list[tuple[pathlib.Path, dict
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description="Validate ORYNX Kubernetes staging manifests offline.")
+    parser.add_argument("--staging-values", type=pathlib.Path, help="Validate operator-supplied public staging endpoints.")
+    parser.add_argument("--application-env", type=pathlib.Path, help="Check public endpoint parity with .env.staging.")
+    args = parser.parse_args()
+
     docs, errors = load_manifests(K8S_DIR)
+    kustomization_path = K8S_DIR / "kustomization.yaml"
+    try:
+        kustomization = yaml.safe_load(kustomization_path.read_text(encoding="utf-8")) or {}
+        if not isinstance(kustomization, dict):
+            errors.append("kustomization.yaml: expected a mapping")
+            resources = []
+        else:
+            resources = kustomization.get("resources") or []
+        if any("15-secrets.template.yaml" in str(resource) for resource in resources):
+            errors.append("kustomization.yaml: placeholder Secret templates must not be deployed")
+        if any("optional-cert-manager" in str(resource) for resource in resources):
+            errors.append("kustomization.yaml: optional cert-manager resources must remain opt-in")
+    except (OSError, yaml.YAMLError):
+        errors.append("kustomization.yaml: missing or invalid Kustomize configuration")
+
+    values_path = args.staging_values
+    if values_path is None:
+        default_values = K8S_DIR / "staging" / "staging-values.env"
+        values_path = default_values if default_values.exists() else None
+    if values_path is not None:
+        values, values_errors = parse_staging_values(values_path)
+        errors.extend(values_errors)
+        errors.extend(validate_staging_values(values))
+        if args.application_env is not None:
+            errors.extend(validate_application_endpoints(args.application_env, values))
+    elif args.application_env is not None:
+        errors.append("--application-env requires --staging-values")
 
     namespaces: set[str] = set()
     configmaps: dict[str, dict[str, Any]] = {}
@@ -75,6 +247,7 @@ def main() -> int:
     services: dict[str, dict[str, Any]] = {}
     hpas: list[tuple[pathlib.Path, dict[str, Any]]] = []
     ingresses: list[tuple[pathlib.Path, dict[str, Any]]] = []
+    pdbs: list[tuple[pathlib.Path, dict[str, Any]]] = []
     netpols: list[tuple[pathlib.Path, dict[str, Any]]] = []
     seen_resources: dict[tuple[str, str], pathlib.Path] = {}
 
@@ -111,8 +284,6 @@ def main() -> int:
             if not path.name.endswith(".template.yaml"):
                 errors.append(f"{rel} ({kind}/{name}): Secret manifests must use *.template.yaml")
             for k, v in (doc.get("stringData") or {}).items():
-                if k == "POSTGRES_DB":
-                    continue
                 if not isinstance(v, str) or not v.startswith("REPLACE_WITH_"):
                     errors.append(
                         f"{rel} (Secret/{name}): key '{k}' must use a REPLACE_WITH_* placeholder"
@@ -144,6 +315,8 @@ def main() -> int:
                     errors.append(f"{rel} ({kind}/{name}): container '{c.get('name')}' missing requests/limits")
                 if not c.get("readinessProbe") or not c.get("livenessProbe"):
                     errors.append(f"{rel} ({kind}/{name}): container '{c.get('name')}' missing readiness/liveness probe")
+                if not c.get("startupProbe"):
+                    errors.append(f"{rel} ({kind}/{name}): container '{c.get('name')}' missing startup probe")
                 for probe_key in ("startupProbe", "readinessProbe", "livenessProbe"):
                     probe = c.get(probe_key) or {}
                     http_get = probe.get("httpGet")
@@ -155,6 +328,8 @@ def main() -> int:
                             )
 
             pod_sc = (template.get("spec") or {}).get("securityContext") or {}
+            if (template.get("spec") or {}).get("automountServiceAccountToken") is not False:
+                errors.append(f"{rel} ({kind}/{name}): service-account token automount must be disabled")
             if app_name in SERVICE_DOCKERFILES and SERVICE_DOCKERFILES[app_name].exists():
                 df_text = SERVICE_DOCKERFILES[app_name].read_text(encoding="utf-8")
                 user_matches = re.findall(r"^\s*USER\s+(\S+)", df_text, flags=re.MULTILINE)
@@ -184,6 +359,8 @@ def main() -> int:
             hpas.append((rel, doc))
         elif kind == "Ingress":
             ingresses.append((rel, doc))
+        elif kind == "PodDisruptionBudget":
+            pdbs.append((rel, doc))
         elif kind == "NetworkPolicy":
             netpols.append((rel, doc))
 
@@ -228,7 +405,25 @@ def main() -> int:
 
     # Verify Ingress exposes ONLY allowed edge services and never port 9100
     for rel, doc in ingresses:
-        for rule in (doc.get("spec") or {}).get("rules") or []:
+        spec = doc.get("spec") or {}
+        rules = spec.get("rules") or []
+        annotations = (doc.get("metadata") or {}).get("annotations") or {}
+        tls = spec.get("tls") or []
+        if not tls or len(tls) != len(rules):
+            errors.append(f"{rel}: HTTPS TLS hosts must be configured for every ingress host")
+        for tls_entry in tls:
+            if tls_entry.get("secretName") != "orynx-staging-tls":
+                errors.append(f"{rel}: TLS must reference the operator-provisioned Secret 'orynx-staging-tls'")
+        if annotations.get("nginx.ingress.kubernetes.io/ssl-redirect") != "true":
+            errors.append(f"{rel}: HTTP-to-HTTPS redirection must be enabled")
+        if annotations.get("nginx.ingress.kubernetes.io/force-ssl-redirect") != "true":
+            errors.append(f"{rel}: HTTPS redirection must be enforced")
+        for rule in rules:
+            host = str(rule.get("host") or "")
+            if "orynx.local" in host.lower() or host in DEV_HOSTS or ".local" in host.lower():
+                errors.append(f"{rel}: development hostname is not allowed")
+            if host != "STAGING_HOST_REQUIRED":
+                errors.append(f"{rel}: ingress host must remain an explicit staging placeholder before rendering")
             for p in ((rule.get("http") or {}).get("paths") or []):
                 backend_svc = ((p.get("backend") or {}).get("service") or {})
                 svc_name = backend_svc.get("name")
@@ -239,6 +434,56 @@ def main() -> int:
                     errors.append(f"{rel}: Ingress must not expose non-edge Service '{svc_name}'")
                 if svc_port.get("name") == "metrics" or svc_port.get("number") == 9100:
                     errors.append(f"{rel}: Ingress must not expose metrics port 9100")
+                service = services.get(svc_name)
+                service_ports = ((service or {}).get("doc", {}).get("spec") or {}).get("ports") or []
+                if not any(
+                    (svc_port.get("name") and service_port.get("name") == svc_port["name"])
+                    or (svc_port.get("number") and service_port.get("port") == svc_port["number"])
+                    for service_port in service_ports
+                ):
+                    errors.append(f"{rel}: Ingress backend port does not exist on Service '{svc_name}'")
+        paths = {
+            entry.get("path"): (((entry.get("backend") or {}).get("service") or {}).get("name"))
+            for rule in rules
+            for entry in ((rule.get("http") or {}).get("paths") or [])
+        }
+        if paths != {"/api": "gateway-service", "/ws": "gateway-service", "/": "frontend"}:
+            errors.append(f"{rel}: frontend, API, and WebSocket routes do not match the staging edge contract")
+        tls_hosts = {host for entry in tls for host in entry.get("hosts", [])}
+        rule_hosts = {rule.get("host") for rule in rules}
+        if tls_hosts != rule_hosts:
+            errors.append(f"{rel}: TLS hosts must exactly match ingress rule hosts")
+
+    for rel, doc in pdbs:
+        spec = doc.get("spec") or {}
+        selector = ((spec.get("selector") or {}).get("matchLabels") or {}).get("app.kubernetes.io/name")
+        if selector != "gateway-service" or spec.get("minAvailable") != 1:
+            errors.append(f"{rel}: PodDisruptionBudget must preserve one gateway replica")
+
+    for cm_name, keys in {
+        "orchestrator-service-config": (
+            "ORYNX_CORS_ALLOWED_ORIGINS",
+            "WEBSOCKET_ALLOWED_ORIGINS",
+            "ORYNX_CONNECTORS_GOOGLE_REDIRECT_URI",
+            "ORYNX_CONNECTORS_FRONTEND_REDIRECT_URL",
+        ),
+        "realtime-service-config": ("ORYNX_WEBSOCKET_ALLOWED_ORIGINS",),
+        "frontend-config": ("NEXT_PUBLIC_API_BASE_URL", "NEXT_PUBLIC_WS_BASE_URL"),
+        "gateway-service-config": ("ORYNX_SECURITY_HSTS_ENABLED",),
+    }.items():
+        config = configmaps.get(cm_name) or {}
+        for key in keys:
+            if key not in config:
+                errors.append(f"{cm_name}: missing staging endpoint setting '{key}'")
+    if (configmaps.get("orchestrator-service-config") or {}).get("ORYNX_AUTH_BOOTSTRAP_ENABLED") == "true":
+        errors.append("orchestrator-service-config: administrator bootstrap must be disabled")
+    if "POSTGRES_DB" not in (configmaps.get("postgres-config") or {}):
+        errors.append("postgres-config: non-secret POSTGRES_DB must be stored in a ConfigMap")
+    auth_config = configmaps.get("auth-service-config") or {}
+    if auth_config.get("ORYNX_AUTH_BOOTSTRAP_ENABLED") != "false":
+        errors.append("auth-service-config: administrator bootstrap must be disabled")
+    if (configmaps.get("gateway-service-config") or {}).get("ORYNX_SECURITY_HSTS_ENABLED") != "true":
+        errors.append("gateway-service-config: HSTS must be enabled for HTTPS staging")
 
     # Verify metrics bind address when internal Prometheus metrics are enabled
     common_cm = configmaps.get("orynx-common-config") or {}
@@ -275,12 +520,18 @@ def main() -> int:
             print(f"  - {err}", file=sys.stderr)
         return 1
 
+    rendered_status = (
+        f"validated {len(STAGING_VALUE_KEYS)} staging endpoint values from {values_path.name}"
+        if values_path is not None
+        else "operator staging values absent; rendered endpoint validation not tested"
+    )
     print(
         f"ORYNX Kubernetes manifest validation PASSED: "
         f"{len(docs)} resources validated across {len(workloads)} workloads, "
         f"{len(services)} services, {len(configmaps)} configmaps, "
         f"{len(secrets)} secret templates, {len(hpas)} HPAs, "
-        f"{len(ingresses)} ingresses, {len(netpols)} network policies."
+        f"{len(ingresses)} ingresses, {len(pdbs)} PDBs, "
+        f"{len(netpols)} network policies; {rendered_status}."
     )
     return 0
 

@@ -2,21 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Button from "@mui/material/Button";
-import Dialog from "@mui/material/Dialog";
-import DialogContent from "@mui/material/DialogContent";
-import DialogActions from "@mui/material/DialogActions";
-import TextField from "@mui/material/TextField";
-import {
-  CheckCircle,
-  Info,
-  Key,
-  RefreshCw,
-  ShieldAlert,
-  ShieldCheck,
-} from "lucide-react";
-import { useDispatch, useSelector } from "react-redux";
 import { API_BASE_URL } from "@/services/api";
-import { StatusBadge } from "@/components/ui/StatusBadge";
 import { EmptyState, ErrorState, LoadingSkeleton } from "@/components/ui/StateViews";
 import { SectionHeader } from "@/components/ui/SectionHeader";
 import { useNavigate } from "react-router-dom";
@@ -91,8 +77,12 @@ export default function GitHubTriggerConfigView() {
       if (!res.ok) throw new Error(`Failed to fetch connections: ${res.status}`);
       const data = await res.json();
       setState((s) => ({ ...s, connections: data.connections || [], loadingConnections: false }));
-    } catch (err: any) {
-      setState((s) => ({ ...s, triggerError: err.message, loadingConnections: false }));
+    } catch (err: unknown) {
+      setState((s) => ({
+        ...s,
+        triggerError: err instanceof Error ? err.message : "Failed to fetch GitHub connections",
+        loadingConnections: false,
+      }));
     }
   };
 
@@ -133,18 +123,24 @@ export default function GitHubTriggerConfigView() {
         const text = await response.text();
         throw new Error(`Failed to create trigger: ${response.status} ${text}`);
       }
-      const data = await response.json();
-      // Navigate back or show success
+      await response.json();
       navigate("/organizations/github-triggers");
-    } catch (err: any) {
-      setState((s) => ({ ...s, triggerError: err.message, triggerLoading: false }));
+    } catch (err: unknown) {
+      setState((s) => ({
+        ...s,
+        triggerError: err instanceof Error ? err.message : "Failed to create GitHub trigger",
+        triggerLoading: false,
+      }));
     }
   };
 
   // Effect to fetch data on mount
   useEffect(() => {
-    fetchConnections();
-    fetchRepositories();
+    const timer = window.setTimeout(() => {
+      void fetchConnections();
+      void fetchRepositories();
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, []);
 
   const connections = state.connections.filter(

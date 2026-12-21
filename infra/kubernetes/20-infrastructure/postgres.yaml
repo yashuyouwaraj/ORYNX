@@ -41,6 +41,7 @@ spec:
         app.kubernetes.io/name: postgres
         app.kubernetes.io/component: database
     spec:
+      automountServiceAccountToken: false
       terminationGracePeriodSeconds: 30
       containers:
         - name: postgres
@@ -51,6 +52,8 @@ spec:
               containerPort: 5432
               protocol: TCP
           envFrom:
+            - configMapRef:
+                name: postgres-config
             - secretRef:
                 name: postgres-secret
           resources:
@@ -60,6 +63,15 @@ spec:
             limits:
               cpu: "1000m"
               memory: "512Mi"
+          startupProbe:
+            exec:
+              command:
+                - /bin/sh
+                - -c
+                - pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 30
           readinessProbe:
             exec:
               command:

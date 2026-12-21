@@ -131,13 +131,6 @@ public class ConnectorService {
         GoogleOAuthService.OAuthStatePayload statePayload = googleOAuthService.verifyState(state);
         GoogleOAuthService.OAuthTokenResult tokens = googleOAuthService.exchangeAuthorizationCode(code, statePayload.provider());
 
-        Map<String, Object> creds = new LinkedHashMap<>();
-        creds.put("accessToken", tokens.accessToken());
-        if (tokens.refreshToken() != null) {
-            creds.put("refreshToken", tokens.refreshToken());
-        }
-        SecretCipher.EncryptedPayload encrypted = credentialService.encryptCredentials(creds);
-
         ConnectorConnection conn = connectionRepository
                 .findByUserIdAndProviderAndExternalAccountId(
                         statePayload.userId(), statePayload.provider(), tokens.externalAccountId())
@@ -147,6 +140,19 @@ public class ConnectorService {
                         .externalAccountId(tokens.externalAccountId())
                         .authType(ConnectorAuthType.OAUTH2)
                         .build());
+
+        Map<String, Object> creds = new LinkedHashMap<>();
+        creds.put("accessToken", tokens.accessToken());
+        if (tokens.refreshToken() != null) {
+            creds.put("refreshToken", tokens.refreshToken());
+        } else if (conn.getId() != null) {
+            Map<String, Object> existingCreds = credentialService.decryptCredentials(conn);
+            Object existingRefreshToken = existingCreds.get("refreshToken");
+            if (existingRefreshToken != null && !existingRefreshToken.toString().isBlank()) {
+                creds.put("refreshToken", existingRefreshToken);
+            }
+        }
+        SecretCipher.EncryptedPayload encrypted = credentialService.encryptCredentials(creds);
 
         conn.setDisplayName(tokens.email() != null ? tokens.email() : tokens.externalAccountId());
         conn.setScopes(writeJson(tokens.scopes()));

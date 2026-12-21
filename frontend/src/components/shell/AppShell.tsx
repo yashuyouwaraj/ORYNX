@@ -4,6 +4,7 @@ import Dialog from "@mui/material/Dialog";
 import Drawer from "@mui/material/Drawer";
 import IconButton from "@mui/material/IconButton";
 import Tooltip from "@mui/material/Tooltip";
+import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -88,11 +89,18 @@ export default function AppShell({
 
   const [signingOut, setSigningOut] = useState(false);
   const [pendingApprovalsCount, setPendingApprovalsCount] = useState(0);
-  const [authHydrated, setAuthHydrated] = useState(false);
-
-  useEffect(() => {
-    setAuthHydrated(true);
-  }, []);
+  const authHydrated = useSyncExternalStore(
+    (onStoreChange) => {
+      window.addEventListener("storage", onStoreChange);
+      window.addEventListener(AUTH_CHANGED_EVENT, onStoreChange);
+      return () => {
+        window.removeEventListener("storage", onStoreChange);
+        window.removeEventListener(AUTH_CHANGED_EVENT, onStoreChange);
+      };
+    },
+    () => true,
+    () => false,
+  );
 
   const authToken = useSyncExternalStore(
     (onStoreChange) => {
@@ -391,9 +399,11 @@ export default function AppShell({
             className="flex min-w-0 items-center gap-2.5 focus-visible:outline-none"
           >
             <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[#F59E3F]/50 bg-[#F59E3F]/15 font-mono text-xs font-semibold text-[#F7B267]">
-              <img
+              <Image
               src="/assets/Neon%20Oryx%20Orbital%20App%20Icon.png"
               alt="ORYNX"
+              width={32}
+              height={32}
               className="h-8 w-8 rounded-lg object-contain"
             />
             </div>

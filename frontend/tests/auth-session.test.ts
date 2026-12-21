@@ -333,7 +333,8 @@ test("AppShell waits for auth hydration before redirecting protected routes", ()
     "utf8",
   );
 
-  assert.match(appShellSource, /const \[authHydrated, setAuthHydrated\] = useState\(false\)/);
+  assert.match(appShellSource, /const authHydrated = useSyncExternalStore\(/);
+  assert.match(appShellSource, /\(\) => true,\s*\(\) => false,/);
   assert.match(appShellSource, /if \(!authHydrated\) \{\s*return;/);
   assert.match(appShellSource, /\[authHydrated, authToken, hasToken, pathname, router\]/);
 });
