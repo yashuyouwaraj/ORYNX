@@ -49,6 +49,8 @@ spec:
         app.kubernetes.io/component: worker
     spec:
       automountServiceAccountToken: false
+      imagePullSecrets:
+        - name: orynx-registry-pull
       terminationGracePeriodSeconds: 45
       # Image already runs as non-root (USER orynx:orynx); runAsNonRoot is omitted
       # until Dockerfiles pin numeric UIDs so kubelet does not reject non-numeric USER.

@@ -17,6 +17,10 @@ $valuesPath = Join-Path $overlayPath 'staging\staging-values.env'
 $validatorPath = Join-Path $repositoryRoot 'infra\scripts\validate-kubernetes.py'
 $stagingEnvPath = Join-Path $repositoryRoot '.env.staging'
 
+if ($Context -match '(^|[-_.])(prod|production)([-_.]|$)' ) {
+    throw 'No production Kubernetes context is accepted by this staging deployment script.'
+}
+
 if ($Apply -and -not $ConfirmStaging) {
     throw 'Cluster changes require both -Apply and -ConfirmStaging.'
 }
@@ -76,6 +80,11 @@ if (Test-Path -LiteralPath $valuesPath) {
     if ($renderedManifest -match 'STAGING_[A-Z_]+_REQUIRED|replace_with_staging_fqdn') {
         throw 'A required staging placeholder remains in the rendered manifest.'
     }
+    $imageVerifierPath = Join-Path $PSScriptRoot 'verify-staging-images.ps1'
+    & powershell.exe -NoProfile -File $imageVerifierPath -StagingValues $valuesPath -SkipRegistryAvailability
+    if ($LASTEXITCODE -ne 0) {
+        throw 'Immutable staging image reference verification failed.'
+    }
     Write-Output 'LOCAL_RENDER_PASSED: staging overlay rendered without contacting a cluster.'
 } else {
     Write-Output 'STAGING_VALUES_MISSING: only static manifests were validated; rendering and live checks were not tested.'
@@ -97,6 +106,19 @@ if ([string]$contextServer -cne $ExpectedClusterServer) {
 $namespaceEnvironment = & kubectl "--context=$Context" get namespace orynx -o 'jsonpath={.metadata.labels.orynx\.io/environment}' 2>$null
 if ($LASTEXITCODE -ne 0 -or [string]$namespaceEnvironment -cne 'staging') {
     throw "Namespace 'orynx' must already exist and carry the orynx.io/environment=staging label."
+}
+
+$storageClassLine = Select-String -LiteralPath $valuesPath -Pattern '^STAGING_STORAGE_CLASS=' | Select-Object -First 1
+if (-not $storageClassLine) {
+    throw 'STAGING_STORAGE_CLASS is required in staging-values.env.'
+}
+$storageClass = $storageClassLine.Line.Substring('STAGING_STORAGE_CLASS='.Length).Trim()
+if ([string]::IsNullOrWhiteSpace($storageClass) -or $storageClass.StartsWith('replace_with_')) {
+    throw 'STAGING_STORAGE_CLASS must name an operator-approved Kubernetes StorageClass.'
+}
+$storageClassExists = & kubectl "--context=$Context" get storageclass $storageClass -o 'jsonpath={.metadata.name}' 2>$null
+if ($LASTEXITCODE -ne 0 -or [string]$storageClassExists -ne $storageClass) {
+    throw "The approved StorageClass is unavailable in the staging cluster: $storageClass"
 }
 
 function Get-SecretValueBase64 {
@@ -206,9 +228,25 @@ foreach ($key in @('tls.crt', 'tls.key')) {
         throw "Required TLS Secret data key is missing: $key."
     }
 }
+$pullSecretLine = Select-String -LiteralPath $valuesPath -Pattern '^STAGING_REGISTRY_PULL_SECRET=' | Select-Object -First 1
+if (-not $pullSecretLine) {
+    throw 'STAGING_REGISTRY_PULL_SECRET is required in staging-values.env.'
+}
+$pullSecretName = $pullSecretLine.Line.Substring('STAGING_REGISTRY_PULL_SECRET='.Length).Trim()
+if ([string]::IsNullOrWhiteSpace($pullSecretName) -or $pullSecretName.StartsWith('replace_with_')) {
+    throw 'STAGING_REGISTRY_PULL_SECRET must name an approved Kubernetes pull Secret.'
+}
+$pullSecretType = & kubectl "--context=$Context" --namespace=orynx get secret $pullSecretName -o 'jsonpath={.type}' 2>$null
+if ($LASTEXITCODE -ne 0 -or [string]$pullSecretType -cne 'kubernetes.io/dockerconfigjson') {
+    throw "Required registry pull Secret is missing or has the wrong type: $pullSecretName"
+}
 if (-not (Get-Command curl.exe -ErrorAction SilentlyContinue)) {
     throw 'curl.exe is required for public DNS/HTTPS post-deployment checks.'
 }
+
+Write-Output 'PRE_DEPLOYMENT_SUMMARY: environment, manifests, image references, storage, context, namespace, required Secrets, TLS, registry pull auth, and recovery evidence gates passed.'
+Write-Output 'PVC_PRESERVATION: apply uses the existing overlay only; this script contains no PVC or volume deletion operation.'
+Write-Output 'DEPLOYMENT_CONFIRMATION_REQUIRED: explicit -Apply and -ConfirmStaging remain mandatory.'
 
 if (-not $PSCmdlet.ShouldProcess("context '$Context', staging namespace 'orynx'", 'apply the staging overlay and restart configuration consumers')) {
     return

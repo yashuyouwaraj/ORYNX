@@ -64,7 +64,7 @@ WARNINGS=0
 
 fail() {
   echo "[FAIL] $1"
-  echo "[FIX] Correct the named setting in the supplied file; see .env.staging.example and docs/runbooks/STAGING_DEPLOYMENT_CHECKLIST.md."
+  echo "[FIX] Correct the named setting in the supplied file; see canonical .env and docs/runbooks/STAGING_DEPLOYMENT_CHECKLIST.md."
   ERRORS=$((ERRORS + 1))
 }
 warn() { echo "[WARN] $1"; WARNINGS=$((WARNINGS + 1)); }

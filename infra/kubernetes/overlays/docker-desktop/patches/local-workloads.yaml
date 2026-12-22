@@ -1,0 +1,100 @@
+# Local-only workload adjustments:
+# - imagePullPolicy: Never (prevents accidental pull of unrelated public images)
+# - gateway-service replicas: 1 for single-node local usage
+# (imagePullSecrets are removed via JSON patch in kustomization.yaml.)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: auth-service
+  namespace: orynx
+spec:
+  template:
+    spec:
+      containers:
+        - name: auth-service
+          imagePullPolicy: Never
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: execution-service
+  namespace: orynx
+spec:
+  template:
+    spec:
+      containers:
+        - name: execution-service
+          imagePullPolicy: Never
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: frontend
+  namespace: orynx
+spec:
+  template:
+    spec:
+      containers:
+        - name: frontend
+          imagePullPolicy: Never
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gateway-service
+  namespace: orynx
+spec:
+  replicas: 1
+  template:
+    spec:
+      containers:
+        - name: gateway-service
+          imagePullPolicy: Never
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: memory-service
+  namespace: orynx
+spec:
+  template:
+    spec:
+      containers:
+        - name: memory-service
+          imagePullPolicy: Never
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: orchestrator-service
+  namespace: orynx
+spec:
+  template:
+    spec:
+      containers:
+        - name: orchestrator-service
+          imagePullPolicy: Never
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: planning-service
+  namespace: orynx
+spec:
+  template:
+    spec:
+      containers:
+        - name: planning-service
+          imagePullPolicy: Never
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: realtime-service
+  namespace: orynx
+spec:
+  template:
+    spec:
+      containers:
+        - name: realtime-service
+          imagePullPolicy: Never

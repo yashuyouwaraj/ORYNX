@@ -1,8 +1,8 @@
-﻿<#
+<#
 .SYNOPSIS
-    OrynX Environment Configuration Validator (Step 37 — Hardened).
+    OrynX Environment Configuration Validator (Step 37 - Hardened).
 .DESCRIPTION
-    Validates .env or .env.example without ever printing secret values or modifying the file.
+    Validates .env (canonical environment config) without ever printing secret values or modifying the file.
     Detects duplicate keys and strips matching surrounding quotes before checking lengths/placeholders.
 #>
 param(
@@ -41,7 +41,7 @@ $warnings = 0
 
 function Fail([string]$msg) {
     Write-Output "[FAIL] $msg"
-    Write-Output "[FIX] Correct the named setting in the supplied file; see .env.staging.example and docs/runbooks/STAGING_DEPLOYMENT_CHECKLIST.md."
+    Write-Output "[FIX] Correct the named setting in the supplied file; see canonical .env and docs/runbooks/STAGING_DEPLOYMENT_CHECKLIST.md."
     $script:errors++
 }
 function Warn([string]$msg) { Write-Output "[WARN] $msg"; $script:warnings++ }
@@ -183,7 +183,7 @@ if ($Production) {
     }
 } elseif ((-not $Template) -and [string]::IsNullOrWhiteSpace($privPem) -and [string]::IsNullOrWhiteSpace($privPath)) {
     if ($ephemeralDev -eq "true") {
-        Warn "ORYNX_AUTH_JWT_EPHEMERAL_DEV_KEY_ENABLED=true — acceptable for local dev only, never in production"
+        Warn "ORYNX_AUTH_JWT_EPHEMERAL_DEV_KEY_ENABLED=true - acceptable for local dev only, never in production"
     } else {
         Fail "RS256 signing requires ORYNX_AUTH_JWT_PRIVATE_KEY_PEM or ORYNX_AUTH_JWT_PRIVATE_KEY_PATH"
     }
@@ -204,7 +204,7 @@ $legacyAuth = if ($vars.ContainsKey("ORYNX_AUTH_JWT_LEGACY_HS256_ENABLED")) { $v
 $legacyVerify = if ($vars.ContainsKey("ORYNX_JWT_LEGACY_HS256_ENABLED")) { $vars["ORYNX_JWT_LEGACY_HS256_ENABLED"].Trim().ToLowerInvariant() } else { "false" }
 $jwt = if ($vars.ContainsKey("JWT_SECRET")) { $vars["JWT_SECRET"] } else { "" }
 if ($legacyAuth -eq "true" -or $legacyVerify -eq "true") {
-    Warn "Legacy HS256 migration mode is enabled — ensure a sunset plan is active"
+    Warn "Legacy HS256 migration mode is enabled - ensure a sunset plan is active"
     $jwtBytes = [System.Text.Encoding]::UTF8.GetByteCount($jwt)
     if ($jwtBytes -lt 32) {
         Fail "JWT_SECRET must be at least 32 UTF-8 bytes when legacy HS256 is enabled (current: $jwtBytes bytes)"
@@ -330,7 +330,7 @@ if ($vars.ContainsKey("POSTGRES_PASSWORD") -and $vars.ContainsKey("SPRING_DATASO
 
 $bootEnabled = if ($vars.ContainsKey("ORYNX_AUTH_BOOTSTRAP_ENABLED")) { $vars["ORYNX_AUTH_BOOTSTRAP_ENABLED"].Trim().ToLowerInvariant() } else { "false" }
 if (-not $Production -and $bootEnabled -eq "true") {
-    Warn "ORYNX_AUTH_BOOTSTRAP_ENABLED=true — disable after initial ADMIN provisioning"
+    Warn "ORYNX_AUTH_BOOTSTRAP_ENABLED=true - disable after initial ADMIN provisioning"
     $bootEmail = if ($vars.ContainsKey("ORYNX_AUTH_BOOTSTRAP_EMAIL")) { $vars["ORYNX_AUTH_BOOTSTRAP_EMAIL"].Trim() } else { "" }
     $bootPass = if ($vars.ContainsKey("ORYNX_AUTH_BOOTSTRAP_PASSWORD")) { $vars["ORYNX_AUTH_BOOTSTRAP_PASSWORD"] } else { "" }
     if ([string]::IsNullOrWhiteSpace($bootEmail) -or ($bootEmail -notmatch "^[^@\s]+@[^@\s]+\.[^@\s]+$")) {

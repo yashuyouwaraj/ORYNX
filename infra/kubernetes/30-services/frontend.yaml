@@ -45,6 +45,8 @@ spec:
         app.kubernetes.io/component: edge
     spec:
       automountServiceAccountToken: false
+      imagePullSecrets:
+        - name: orynx-registry-pull
       terminationGracePeriodSeconds: 20
       # Image already runs as non-root (USER nextjs); runAsNonRoot is omitted
       # until frontend/Dockerfile pins a numeric UID so kubelet does not reject non-numeric USER.

@@ -102,6 +102,7 @@ spec:
       spec:
         accessModes:
           - ReadWriteOnce
+        storageClassName: STAGING_STORAGE_CLASS_REQUIRED
         resources:
           requests:
             storage: 5Gi

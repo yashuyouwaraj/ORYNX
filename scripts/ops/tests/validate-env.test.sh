@@ -247,7 +247,29 @@ fi
 printf '[PASS] local development configuration remains valid\n'
 
 TEMPLATE_OUTPUT="${TMP_DIR}/template.out"
-TEMPLATE_PATH="${ROOT}/.env.staging.example"
+TEMPLATE_PATH="${TMP_DIR}/canonical-placeholder.env"
+cat > "$TEMPLATE_PATH" <<'EOF'
+POSTGRES_DB=replace_with_db
+POSTGRES_USER=replace_with_user
+POSTGRES_PASSWORD=replace_with_password
+SPRING_DATASOURCE_USERNAME=replace_with_user
+SPRING_DATASOURCE_PASSWORD=replace_with_password
+NVIDIA_API_KEY=replace_with_nvidia_key
+ORYNX_AUTH_JWT_ACTIVE_KEY_ID=replace_with_key_id
+ORYNX_AUTH_JWT_PRIVATE_KEY_PATH=replace_with_key_path
+ORYNX_AUTH_JWT_EPHEMERAL_DEV_KEY_ENABLED=false
+ORYNX_AUTH_JWT_LEGACY_HS256_ENABLED=false
+ORYNX_JWT_LEGACY_HS256_ENABLED=false
+ORYNX_INTERNAL_SERVICE_AUTH_TOKEN=replace_with_random_32_byte_or_longer_secret
+ORYNX_SECRETS_MASTER_KEY=replace_with_master_key
+ORYNX_CONNECTORS_OAUTH_STATE_SECRET=replace_with_oauth_state
+ORYNX_SECURITY_HSTS_ENABLED=true
+ORYNX_AUTH_BOOTSTRAP_ENABLED=false
+GOOGLE_OAUTH_CLIENT_ID=replace_with_client_id
+GOOGLE_OAUTH_CLIENT_SECRET=replace_with_client_secret
+GRAFANA_ADMIN_PASSWORD=replace_with_grafana_password
+POSTGRES_MONITOR_PASSWORD=replace_with_monitor_password
+EOF
 TEMPLATE_HASH="$(sha256sum "$TEMPLATE_PATH" | awk '{print $1}')"
 if ! bash "$VALIDATOR" --file "$TEMPLATE_PATH" --template --profile observability >"$TEMPLATE_OUTPUT" 2>&1 ||
   ! grep -Fq 'errors=0 warnings=0' "$TEMPLATE_OUTPUT"; then
