@@ -16,8 +16,6 @@ logs/
 .env
 .env.*
 *.env
-!.env.example
-!.env.staging.example
 
 # IDE
 .idea/

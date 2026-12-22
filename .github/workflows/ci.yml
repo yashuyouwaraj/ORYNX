@@ -18,16 +18,39 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Validate environment templates and placeholder rejection
+      - name: Validate environment schema and placeholder rejection
         run: |
-          bash scripts/ops/validate-env.sh --file .env.example --template --profile observability
-          if bash scripts/ops/validate-env.sh --file .env.example >/dev/null 2>&1; then
+          TMP_TPL="$(mktemp)"
+          trap 'rm -f "$TMP_TPL"' EXIT
+          cat > "$TMP_TPL" <<'EOF'
+          POSTGRES_DB=replace_with_db
+          POSTGRES_USER=replace_with_user
+          POSTGRES_PASSWORD=replace_with_password
+          SPRING_DATASOURCE_USERNAME=replace_with_user
+          SPRING_DATASOURCE_PASSWORD=replace_with_password
+          NVIDIA_API_KEY=replace_with_nvidia_key
+          ORYNX_AUTH_JWT_ACTIVE_KEY_ID=replace_with_key_id
+          ORYNX_AUTH_JWT_PRIVATE_KEY_PATH=replace_with_key_path
+          ORYNX_AUTH_JWT_EPHEMERAL_DEV_KEY_ENABLED=false
+          ORYNX_AUTH_JWT_LEGACY_HS256_ENABLED=false
+          ORYNX_JWT_LEGACY_HS256_ENABLED=false
+          ORYNX_INTERNAL_SERVICE_AUTH_TOKEN=replace_with_random_32_byte_or_longer_secret
+          ORYNX_SECRETS_MASTER_KEY=replace_with_master_key
+          ORYNX_CONNECTORS_OAUTH_STATE_SECRET=replace_with_oauth_state
+          ORYNX_SECURITY_HSTS_ENABLED=true
+          ORYNX_AUTH_BOOTSTRAP_ENABLED=false
+          GOOGLE_OAUTH_CLIENT_ID=replace_with_client_id
+          GOOGLE_OAUTH_CLIENT_SECRET=replace_with_client_secret
+          GRAFANA_ADMIN_PASSWORD=replace_with_grafana_password
+          POSTGRES_MONITOR_PASSWORD=replace_with_monitor_password
+          EOF
+          bash scripts/ops/validate-env.sh --file "$TMP_TPL" --template --profile observability
+          if bash scripts/ops/validate-env.sh --file "$TMP_TPL" >/dev/null 2>&1; then
             echo "ERROR: non-template mode must reject placeholders" >&2
             exit 1
           fi
-          bash scripts/ops/validate-env.sh --file .env.staging.example --template --profile observability
-          if bash scripts/ops/validate-env.sh --file .env.staging.example --production >/dev/null 2>&1; then
-            echo "ERROR: staging template must not pass production validation" >&2
+          if bash scripts/ops/validate-env.sh --file "$TMP_TPL" --production >/dev/null 2>&1; then
+            echo "ERROR: placeholder fixture must not pass production validation" >&2
             exit 1
           fi
       - name: Test production environment validation

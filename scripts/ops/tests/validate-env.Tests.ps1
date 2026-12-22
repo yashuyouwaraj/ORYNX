@@ -234,7 +234,29 @@ try {
     if ($result.ExitCode -ne 0) { throw "Local development config regressed: $($result.Output)" }
     Write-Output "[PASS] local development works without legacy JWT_SECRET"
 
-    $templatePath = (Resolve-Path (Join-Path $PSScriptRoot "..\..\..\.env.staging.example")).Path
+    $templatePath = Join-Path $tempRoot "canonical-placeholder.env"
+    Set-Content -LiteralPath $templatePath -Value @"
+POSTGRES_DB=replace_with_db
+POSTGRES_USER=replace_with_user
+POSTGRES_PASSWORD=replace_with_password
+SPRING_DATASOURCE_USERNAME=replace_with_user
+SPRING_DATASOURCE_PASSWORD=replace_with_password
+NVIDIA_API_KEY=replace_with_nvidia_key
+ORYNX_AUTH_JWT_ACTIVE_KEY_ID=replace_with_key_id
+ORYNX_AUTH_JWT_PRIVATE_KEY_PATH=replace_with_key_path
+ORYNX_AUTH_JWT_EPHEMERAL_DEV_KEY_ENABLED=false
+ORYNX_AUTH_JWT_LEGACY_HS256_ENABLED=false
+ORYNX_JWT_LEGACY_HS256_ENABLED=false
+ORYNX_INTERNAL_SERVICE_AUTH_TOKEN=replace_with_random_32_byte_or_longer_secret
+ORYNX_SECRETS_MASTER_KEY=replace_with_master_key
+ORYNX_CONNECTORS_OAUTH_STATE_SECRET=replace_with_oauth_state
+ORYNX_SECURITY_HSTS_ENABLED=true
+ORYNX_AUTH_BOOTSTRAP_ENABLED=false
+GOOGLE_OAUTH_CLIENT_ID=replace_with_client_id
+GOOGLE_OAUTH_CLIENT_SECRET=replace_with_client_secret
+GRAFANA_ADMIN_PASSWORD=replace_with_grafana_password
+POSTGRES_MONITOR_PASSWORD=replace_with_monitor_password
+"@
     $templateHashBefore = (Get-FileHash -LiteralPath $templatePath -Algorithm SHA256).Hash
     $templateArgs = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $validator, "-File", $templatePath, "-Template", "-ObservabilityProfile")
     $templateOutput = (& "$PSHOME\powershell.exe" @templateArgs 2>&1 | Out-String)

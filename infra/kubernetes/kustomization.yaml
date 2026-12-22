@@ -29,6 +29,101 @@ replacements:
   - source:
       kind: ConfigMap
       name: orynx-staging-parameters
+      fieldPath: data.STAGING_REGISTRY_PULL_SECRET
+    targets:
+      - select:
+          kind: Deployment
+          name: auth-service
+        fieldPaths:
+          - spec.template.spec.imagePullSecrets.0.name
+      - select:
+          kind: Deployment
+          name: execution-service
+        fieldPaths:
+          - spec.template.spec.imagePullSecrets.0.name
+      - select:
+          kind: Deployment
+          name: frontend
+        fieldPaths:
+          - spec.template.spec.imagePullSecrets.0.name
+      - select:
+          kind: Deployment
+          name: gateway-service
+        fieldPaths:
+          - spec.template.spec.imagePullSecrets.0.name
+      - select:
+          kind: Deployment
+          name: memory-service
+        fieldPaths:
+          - spec.template.spec.imagePullSecrets.0.name
+      - select:
+          kind: Deployment
+          name: orchestrator-service
+        fieldPaths:
+          - spec.template.spec.imagePullSecrets.0.name
+      - select:
+          kind: Deployment
+          name: planning-service
+        fieldPaths:
+          - spec.template.spec.imagePullSecrets.0.name
+      - select:
+          kind: Deployment
+          name: realtime-service
+        fieldPaths:
+          - spec.template.spec.imagePullSecrets.0.name
+  - source:
+      kind: ConfigMap
+      name: orynx-staging-parameters
+      fieldPath: data.STAGING_STORAGE_CLASS
+    targets:
+      - select:
+          kind: StatefulSet
+          name: postgres
+        fieldPaths:
+          - spec.volumeClaimTemplates.0.spec.storageClassName
+      - select:
+          kind: StatefulSet
+          name: redis
+        fieldPaths:
+          - spec.volumeClaimTemplates.0.spec.storageClassName
+      - select:
+          kind: StatefulSet
+          name: kafka
+        fieldPaths:
+          - spec.volumeClaimTemplates.0.spec.storageClassName
+  - source:
+      kind: ConfigMap
+      name: orynx-staging-parameters
+      fieldPath: data.STAGING_POSTGRES_STORAGE_GIB
+    targets:
+      - select:
+          kind: StatefulSet
+          name: postgres
+        fieldPaths:
+          - spec.volumeClaimTemplates.0.spec.resources.requests.storage
+  - source:
+      kind: ConfigMap
+      name: orynx-staging-parameters
+      fieldPath: data.STAGING_REDIS_STORAGE_GIB
+    targets:
+      - select:
+          kind: StatefulSet
+          name: redis
+        fieldPaths:
+          - spec.volumeClaimTemplates.0.spec.resources.requests.storage
+  - source:
+      kind: ConfigMap
+      name: orynx-staging-parameters
+      fieldPath: data.STAGING_KAFKA_STORAGE_GIB
+    targets:
+      - select:
+          kind: StatefulSet
+          name: kafka
+        fieldPaths:
+          - spec.volumeClaimTemplates.0.spec.resources.requests.storage
+  - source:
+      kind: ConfigMap
+      name: orynx-staging-parameters
       fieldPath: data.STAGING_HOST
     targets:
       - select:

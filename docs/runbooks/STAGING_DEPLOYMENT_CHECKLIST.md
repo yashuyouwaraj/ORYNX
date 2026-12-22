@@ -4,6 +4,93 @@ This checklist prepares an operator-authorized staging deployment. It does
 not authorize or perform deployment. Do not commit deployment secrets, change
 live provider settings, or target production while completing it.
 
+## Ordered operator provisioning procedure
+
+Follow this sequence. Stop after any failed validation or missing approval.
+
+1. Obtain the approved staging hostname and documented DNS owner.
+2. Configure DNS for the ingress load balancer address.
+   ```powershell
+   Resolve-DnsName -Name <approved-staging-hostname>
+   ```
+3. Provision the TLS chain and private key, then create/verify the Kubernetes
+   TLS Secret through the provisioning script.
+4. Copy `.env.staging.example` to `.env.staging` and supply only protected,
+   operator-approved values. Never commit or print this file.
+5. Copy `infra/kubernetes/staging/staging-values.example` to
+   `infra/kubernetes/staging/staging-values.env` and supply public endpoints and
+   immutable image references.
+6. Build or obtain the approved immutable image set. Do not tag, publish, or
+   overwrite a registry image during this procedure.
+7. Provision Secrets read-only-first, then explicitly:
+   ```powershell
+   .\scripts\ops\provision-staging-secrets.ps1 `
+     -Target staging `
+     -Context $env:STAGING_CONTEXT `
+     -ExpectedClusterServer $env:STAGING_API_SERVER `
+     -Namespace orynx `
+     -EnvironmentFile .\.env.staging `
+     -TLSCertFile <approved-certificate-chain.pem> `
+     -TLSKeyFile <approved-private-key.pem> `
+     -RegistryPullSecretName orynx-registry-pull `
+     -DryRun
+   ```
+   Apply only after operator review:
+   ```powershell
+   .\scripts\ops\provision-staging-secrets.ps1 `
+     -Target staging `
+     -Context $env:STAGING_CONTEXT `
+     -ExpectedClusterServer $env:STAGING_API_SERVER `
+     -Namespace orynx `
+     -EnvironmentFile .\.env.staging `
+     -TLSCertFile <approved-certificate-chain.pem> `
+     -TLSKeyFile <approved-private-key.pem> `
+     -RegistryPullSecretName orynx-registry-pull `
+     -ConfirmCreate
+   ```
+   Add `-ConfirmOverwrite` only when an existing Secret was reviewed and
+   approved for replacement.
+8. Verify registry access and immutable images:
+   ```powershell
+   .\scripts\ops\verify-staging-images.ps1 `
+     -StagingValues .\infra\kubernetes\staging\staging-values.env `
+     -VerifyArchitecture
+   ```
+9. Verify storage class, PVC sizes, backup configuration, restore procedure,
+   migration freeze window, RPO, RTO, and alerting.
+10. Verify the Kubernetes context and namespace:
+   ```powershell
+   kubectl config current-context
+   kubectl --context $env:STAGING_CONTEXT get namespace orynx `
+     -o jsonpath='{.metadata.labels.orynx\.io/environment}'
+   kubectl --context $env:STAGING_CONTEXT get storageclass
+   ```
+11. Run both production environment validators:
+   ```powershell
+   powershell -NoProfile -File .\scripts\ops\validate-env.ps1 `
+     -File .env.staging -Production
+   ```
+   ```bash
+   bash scripts/ops/validate-env.sh --file .env.staging --production
+   ```
+12. Run Kubernetes and Kustomize offline validation:
+   ```powershell
+   python .\infra\scripts\validate-kubernetes.py
+   python .\infra\scripts\validate-kubernetes.py `
+     --staging-values .\infra\kubernetes\staging\staging-values.env `
+     --application-env .env.staging
+   kubectl kustomize .\infra\kubernetes | Out-Null
+   .\scripts\ops\deploy-staging-k8s.ps1 -Target staging
+   ```
+13. Run read-only cluster preflight. Do not apply manifests.
+14. Request explicit deployment authorization. Deployment is a separate action:
+   ```powershell
+   .\scripts\ops\deploy-staging-k8s.ps1 `
+     -Target staging -Apply -ConfirmStaging `
+     -Context $env:STAGING_CONTEXT `
+     -ExpectedClusterServer $env:STAGING_API_SERVER -Confirm
+   ```
+
 ## 1. Operator-owned inputs
 
 - [ ] Use the tracked, secret-free `.env.staging.example` as the variable

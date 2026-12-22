@@ -56,6 +56,12 @@ STAGING_VALUE_KEYS = {
     "STAGING_WS_BASE_URL",
     "STAGING_GOOGLE_CALLBACK_URL",
     "STAGING_FRONTEND_REDIRECT_URL",
+    "STAGING_STORAGE_CLASS",
+    "STAGING_POSTGRES_STORAGE_GIB",
+    "STAGING_REDIS_STORAGE_GIB",
+    "STAGING_KAFKA_STORAGE_GIB",
+    "STAGING_RECOVERY_EVIDENCE_FILE",
+    "STAGING_REGISTRY_PULL_SECRET",
 } | STAGING_IMAGE_KEYS
 DEV_HOSTS = {"localhost", "127.0.0.1", "orynx.local"}
 
@@ -93,6 +99,68 @@ def validate_staging_values(values: dict[str, str]) -> list[str]:
         errors.append(f"staging values: missing required setting '{key}'")
     if missing:
         return errors
+
+    storage_class = values["STAGING_STORAGE_CLASS"]
+    if (
+        storage_class.startswith("replace_with_")
+        or not re.fullmatch(r"[a-z0-9](?:[-a-z0-9]*[a-z0-9])?", storage_class)
+        or len(storage_class) > 253
+    ):
+        errors.append("staging values: STAGING_STORAGE_CLASS must be an approved Kubernetes StorageClass name")
+
+    pull_secret = values["STAGING_REGISTRY_PULL_SECRET"]
+    if (
+        pull_secret.startswith("replace_with_")
+        or not re.fullmatch(r"[a-z0-9](?:[-a-z0-9]*[a-z0-9])?", pull_secret)
+        or len(pull_secret) > 253
+    ):
+        errors.append(
+            "staging values: STAGING_REGISTRY_PULL_SECRET must be an approved Kubernetes Secret name"
+        )
+
+    for key in (
+        "STAGING_POSTGRES_STORAGE_GIB",
+        "STAGING_REDIS_STORAGE_GIB",
+        "STAGING_KAFKA_STORAGE_GIB",
+    ):
+        match = re.fullmatch(r"([1-9][0-9]*)Gi", values[key])
+        if not match:
+            errors.append(f"staging values: {key} must be an integer Gi capacity such as 5Gi")
+
+    evidence = values["STAGING_RECOVERY_EVIDENCE_FILE"]
+    if evidence.startswith("replace_with_") or not pathlib.Path(evidence).is_absolute():
+        errors.append(
+            "staging values: STAGING_RECOVERY_EVIDENCE_FILE must be an absolute read-only recovery evidence JSON path"
+        )
+    else:
+        evidence_path = pathlib.Path(evidence)
+        if not evidence_path.is_file():
+            errors.append(
+                "staging values: STAGING_RECOVERY_EVIDENCE_FILE must identify an existing operator-provided evidence file"
+            )
+        else:
+            try:
+                import json
+                document = json.loads(evidence_path.read_text(encoding="utf-8"))
+                if not isinstance(document, dict):
+                    raise ValueError("expected object")
+                required = ("postgresBackupVerified", "redisRecoveryVerified", "kafkaRecoveryVerified",
+                            "restoreDrillVerified", "rpo", "rto")
+                missing_evidence = [key for key in required if key not in document]
+                if missing_evidence:
+                    errors.append(
+                        "staging values: recovery evidence missing: " + ", ".join(sorted(missing_evidence))
+                    )
+                if any(document.get(key) is not True for key in
+                       ("postgresBackupVerified", "redisRecoveryVerified", "kafkaRecoveryVerified",
+                        "restoreDrillVerified")):
+                    errors.append(
+                        "staging values: recovery evidence must verify PostgreSQL, Redis, Kafka, and restore drill"
+                    )
+            except (OSError, json.JSONDecodeError, ValueError):
+                errors.append(
+                    "staging values: recovery evidence file must contain valid operator-provided JSON"
+                )
 
     host = values["STAGING_HOST"]
     if (
@@ -196,7 +264,11 @@ def load_manifests(k8s_dir: pathlib.Path) -> tuple[list[tuple[pathlib.Path, dict
                     errors.append(f"{path.relative_to(ROOT)} doc#{idx}: expected mapping")
                     continue
                 relative_parts = path.relative_to(k8s_dir).parts
-                if path.name == "kustomization.yaml" or "optional-cert-manager" in relative_parts:
+                if (
+                    path.name == "kustomization.yaml"
+                    or "optional-cert-manager" in relative_parts
+                    or "overlays" in relative_parts
+                ):
                     continue
                 docs.append((path, doc))
         except yaml.YAMLError as exc:

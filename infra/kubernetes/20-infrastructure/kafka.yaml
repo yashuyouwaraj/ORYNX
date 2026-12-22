@@ -91,34 +91,25 @@ spec:
               cpu: "1000m"
               memory: "1Gi"
           startupProbe:
-            exec:
-              command:
-                - /bin/sh
-                - -c
-                - /opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1
+            tcpSocket:
+              port: kafka
             periodSeconds: 5
-            timeoutSeconds: 10
+            timeoutSeconds: 3
             failureThreshold: 36
           readinessProbe:
-            exec:
-              command:
-                - /bin/sh
-                - -c
-                - /opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1
-            initialDelaySeconds: 20
-            periodSeconds: 15
-            timeoutSeconds: 10
-            failureThreshold: 6
+            tcpSocket:
+              port: kafka
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
           livenessProbe:
-            exec:
-              command:
-                - /bin/sh
-                - -c
-                - /opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1
-            initialDelaySeconds: 35
+            tcpSocket:
+              port: kafka
+            initialDelaySeconds: 30
             periodSeconds: 20
-            timeoutSeconds: 10
-            failureThreshold: 6
+            timeoutSeconds: 3
+            failureThreshold: 5
           volumeMounts:
             - name: kafka-data
               mountPath: /var/lib/kafka/data
@@ -128,6 +119,7 @@ spec:
       spec:
         accessModes:
           - ReadWriteOnce
+        storageClassName: STAGING_STORAGE_CLASS_REQUIRED
         resources:
           requests:
             storage: 5Gi

@@ -137,6 +137,28 @@ Secrets, never in the public values file or `15-secrets.template.yaml`. See
 the [Kubernetes staging runbook](runbooks/DeploymentAndStartup.md#6-kubernetes-staging)
 for TLS, DNS, operator confirmation, rollout checks, and rollback commands.
 
+#### Single-node staging
+
+The Kubernetes overlay supports a cost-conscious, single-node staging target:
+
+- PostgreSQL, Redis, and Kafka remain one-replica StatefulSets.
+- Node-level high availability is not provided.
+- `STAGING_STORAGE_CLASS` must name an approved, existing StorageClass.
+- `STAGING_POSTGRES_STORAGE_GIB`, `STAGING_REDIS_STORAGE_GIB`, and
+  `STAGING_KAFKA_STORAGE_GIB` set PVC requests; minimum repository defaults are
+  5Gi, 2Gi, and 5Gi.
+- PVCs remain in place across normal upgrades and redeployments. The deployment
+  automation does not delete PVCs or persistent volumes.
+- `STAGING_RECOVERY_EVIDENCE_FILE` must point to operator-provided JSON evidence
+  for PostgreSQL backup verification and Redis/Kafka/restore recovery checks.
+- A verified backup and restore drill are staging prerequisites, not
+  consequences of manifest deployment.
+
+This is not a future HA design. PostgreSQL should later move to an approved HA
+operator or managed service, Redis to replicated/failover storage, Kafka to
+multiple brokers with suitable replication, and ingress/storage to topology-
+aware HA implementations.
+
 ## 4. Network Boundary & Actuator Hardening Defaults
 
 - **Container Interface Binding vs. Host Port Publishing**: Backend services (`8081`–`8084`) bind their default container interfaces (`0.0.0.0` inside containers) so container-to-container traffic over internal Docker networks (configured via `AUTH_SERVICE_URL`, `ORCHESTRATOR_SERVICE_URL`, and `PLANNING_SERVICE_URL`, e.g. `http://auth-service:8081`) functions reliably. Host access is controlled strictly at the port-publishing boundary: `docker-compose.yml` binds PostgreSQL, Redis, and Kafka host ports exclusively to `127.0.0.1`, and containerized backend services should use `expose` (or `127.0.0.1:<port>:<port>` only when host loopback debugging is needed). Only `gateway-service` (`8080`) should publish external ingress.

@@ -4,6 +4,7 @@ import importlib.util
 import pathlib
 import tempfile
 import unittest
+import json
 
 VALIDATOR_PATH = pathlib.Path(__file__).parents[1] / "validate-kubernetes.py"
 SPEC = importlib.util.spec_from_file_location("validate_kubernetes", VALIDATOR_PATH)
@@ -14,6 +15,17 @@ SPEC.loader.exec_module(validator)
 
 class StagingValuesValidationTests(unittest.TestCase):
     def setUp(self) -> None:
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp_dir.cleanup)
+        evidence = pathlib.Path(self.temp_dir.name) / "recovery-evidence.json"
+        evidence.write_text(json.dumps({
+            "postgresBackupVerified": True,
+            "redisRecoveryVerified": True,
+            "kafkaRecoveryVerified": True,
+            "restoreDrillVerified": True,
+            "rpo": "operator target",
+            "rto": "operator target",
+        }), encoding="utf-8")
         host = "staging.example.com"
         origin = f"https://{host}"
         self.values = {
@@ -25,6 +37,12 @@ class StagingValuesValidationTests(unittest.TestCase):
                 f"{origin}/api/v1/connectors/oauth/google/callback"
             ),
             "STAGING_FRONTEND_REDIRECT_URL": f"{origin}/integrations",
+            "STAGING_STORAGE_CLASS": "single-node-storage",
+            "STAGING_POSTGRES_STORAGE_GIB": "5Gi",
+            "STAGING_REDIS_STORAGE_GIB": "2Gi",
+            "STAGING_KAFKA_STORAGE_GIB": "5Gi",
+            "STAGING_RECOVERY_EVIDENCE_FILE": str(evidence),
+            "STAGING_REGISTRY_PULL_SECRET": "orynx-registry-pull",
         }
         self.values.update({
             key: f"registry.example.com/orynx/{service}@sha256:{'a' * 64}"
@@ -59,6 +77,24 @@ class StagingValuesValidationTests(unittest.TestCase):
 
     def test_rejects_mutable_image_tags(self) -> None:
         self.values["STAGING_IMAGE_FRONTEND"] = "registry.example.com/orynx/frontend:latest"
+        self.assertTrue(validator.validate_staging_values(self.values))
+
+    def test_rejects_missing_storage_class(self) -> None:
+        self.values["STAGING_STORAGE_CLASS"] = ""
+        self.assertTrue(validator.validate_staging_values(self.values))
+
+    def test_rejects_placeholder_storage_class(self) -> None:
+        self.values["STAGING_STORAGE_CLASS"] = "replace_with_storage_class"
+        self.assertTrue(validator.validate_staging_values(self.values))
+
+    def test_rejects_invalid_storage_capacity(self) -> None:
+        self.values["STAGING_POSTGRES_STORAGE_GIB"] = "5"
+        self.assertTrue(validator.validate_staging_values(self.values))
+
+    def test_rejects_missing_recovery_evidence(self) -> None:
+        self.values["STAGING_RECOVERY_EVIDENCE_FILE"] = str(
+            pathlib.Path(self.temp_dir.name) / "missing.json"
+        )
         self.assertTrue(validator.validate_staging_values(self.values))
 
     def test_rejects_image_assigned_to_wrong_service(self) -> None:
