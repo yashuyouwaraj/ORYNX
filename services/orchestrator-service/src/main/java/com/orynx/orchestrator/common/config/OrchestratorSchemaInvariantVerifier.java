@@ -146,13 +146,13 @@ public class OrchestratorSchemaInvariantVerifier implements ApplicationRunner {
         verifyCheckConstraintExists("workflow_chain_dispatches", "chk_wf_chain_dispatch_attempts", violations);
         verifyCheckConstraintExists("workflow_chain_dispatches", "chk_wf_chain_dispatch_depth", violations);
         verifyCheckConstraintTokens("connector_connections", "chk_connector_conn_provider",
-                List.of("GITHUB", "GMAIL", "GOOGLE_SHEETS", "GOOGLE_DRIVE", "SLACK"), violations);
+                List.of("GITHUB", "GMAIL", "GOOGLE_SHEETS", "GOOGLE_DRIVE", "SLACK", "MICROSOFT_ONEDRIVE"), violations);
         verifyCheckConstraintTokens("connector_connections", "chk_connector_conn_auth_type",
                 List.of("GITHUB_APP", "OAUTH2", "SIGNING_SECRET", "BOT_TOKEN"), violations);
         verifyCheckConstraintTokens("connector_connections", "chk_connector_conn_status",
                 List.of("ACTIVE", "EXPIRED", "REVOKED", "ERROR"), violations);
         verifyCheckConstraintTokens("connector_subscriptions", "chk_connector_sub_provider",
-                List.of("GITHUB", "GMAIL", "GOOGLE_SHEETS", "GOOGLE_DRIVE", "SLACK"), violations);
+                List.of("GITHUB", "GMAIL", "GOOGLE_SHEETS", "GOOGLE_DRIVE", "SLACK", "MICROSOFT_ONEDRIVE"), violations);
         verifyCheckConstraintTokens("connector_subscriptions", "chk_connector_sub_status",
                 List.of("ACTIVE", "PAUSED", "DISABLED", "ERROR"), violations);
         verifyCheckConstraintExists("connector_subscriptions", "chk_connector_sub_poll_interval", violations);

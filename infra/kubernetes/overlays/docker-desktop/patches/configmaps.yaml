@@ -35,6 +35,7 @@ data:
   ORYNX_CORS_ALLOWED_ORIGINS: "http://localhost:3000,http://127.0.0.1:3000,http://localhost:3001,http://127.0.0.1:3001"
   WEBSOCKET_ALLOWED_ORIGINS: "http://localhost:3000,http://127.0.0.1:3000,http://localhost:3001,http://127.0.0.1:3001"
   ORYNX_CONNECTORS_GOOGLE_REDIRECT_URI: "http://localhost:8081/api/v1/connectors/oauth/google/callback"
+  ORYNX_CONNECTORS_MICROSOFT_REDIRECT_URI: "http://localhost:8081/api/v1/connectors/oauth/microsoft/callback"
   ORYNX_CONNECTORS_FRONTEND_REDIRECT_URL: "http://localhost:3001/integrations"
 ---
 apiVersion: v1

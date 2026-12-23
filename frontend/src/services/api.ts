@@ -2294,3 +2294,32 @@ export const deleteHttpSyncTrigger = async (
     "Failed to delete HTTP sync trigger",
   );
 };
+
+// ── Phase 2: Dynamic Multi-Agent Organization Engine ─────────────────────────
+
+export const planMissionOrganization = async (
+  payload: import("@/types/missionOrg").PlanMissionRequest,
+  token?: string,
+): Promise<import("@/types/missionOrg").MissionOrganizationPlan> => {
+  return mutateWithCorrelation<import("@/types/missionOrg").MissionOrganizationPlan>(
+    `${API_BASE_URL}/api/v1/agents/missions/plan`,
+    "POST",
+    token,
+    payload,
+    "Failed to plan mission organization",
+  );
+};
+
+export const provisionMissionOrganization = async (
+  plan: import("@/types/missionOrg").MissionOrganizationPlan,
+  workflowId?: number,
+  token?: string,
+): Promise<import("@/types/missionOrg").ProvisionMissionOrgResponse> => {
+  return mutateWithCorrelation<import("@/types/missionOrg").ProvisionMissionOrgResponse>(
+    `${API_BASE_URL}/api/v1/agents/missions/provision`,
+    "POST",
+    token,
+    { plan, workflowId: workflowId ?? null },
+    "Failed to provision mission organization",
+  );
+};
