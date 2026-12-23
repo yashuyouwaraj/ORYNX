@@ -430,6 +430,7 @@ class DagExecutionCoordinatorTest {
         CountDownLatch releaseInitCrit = new CountDownLatch(1);
         CountDownLatch waitHighStarted = new CountDownLatch(1);
         CountDownLatch releaseInitHigh = new CountDownLatch(1);
+        CountDownLatch releaseWaitHigh = new CountDownLatch(1);
         CountDownLatch waitNormalStarted = new CountDownLatch(1);
         List<String> startOrder = Collections.synchronizedList(new ArrayList<>());
 
@@ -456,7 +457,7 @@ class DagExecutionCoordinatorTest {
                         }
                         case "wait-high" -> {
                             waitHighStarted.countDown();
-                            releaseInitHigh.await(5, TimeUnit.SECONDS);
+                            releaseWaitHigh.await(5, TimeUnit.SECONDS);
                         }
                         case "wait-normal" -> waitNormalStarted.countDown();
                         default -> {}
@@ -503,9 +504,12 @@ class DagExecutionCoordinatorTest {
             releaseInitCrit.countDown();
             assertThat(waitHighStarted.await(5, TimeUnit.SECONDS)).isTrue();
 
-            // Free remaining slots -> wait-normal must start before wait-low
+            // Free 1 slot -> wait-normal must take it while wait-high still holds the 2nd slot
             releaseInitHigh.countDown();
             assertThat(waitNormalStarted.await(5, TimeUnit.SECONDS)).isTrue();
+
+            // Free remaining slot -> wait-low runs last
+            releaseWaitHigh.countDown();
 
             runner.join(5_000);
             assertThat(runner.isAlive()).isFalse();
@@ -518,6 +522,7 @@ class DagExecutionCoordinatorTest {
         } finally {
             releaseInitCrit.countDown();
             releaseInitHigh.countDown();
+            releaseWaitHigh.countDown();
             boundedCoord.shutdownTimeoutScheduler();
         }
     }

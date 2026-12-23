@@ -125,7 +125,10 @@ public class AiPlannerService {
         }
     }
 
-    private AiWorkflowResponse parseWorkflowPlan(String content) throws Exception {
+    AiWorkflowResponse parseWorkflowPlan(String content) throws Exception {
+        if (content == null || content.isBlank()) {
+            throw new IllegalArgumentException("AI response content is empty");
+        }
         String json = content.trim()
                 .replaceFirst("(?is)^```(?:json)?\\s*", "")
                 .replaceFirst("(?is)\\s*```$", "");
@@ -144,10 +147,67 @@ public class AiPlannerService {
             throw new IllegalArgumentException("AI response must contain a workflow name and exactly five tasks");
         }
 
+        List<String> successCriteria = readStringList(plan.path("successCriteria"), 12);
+        List<String> departments = readStringList(plan.path("departments"), 8);
+        List<String> requiredConnectors = readStringList(plan.path("requiredConnectors"), 8);
+        List<AiWorkflowResponse.StructuredTask> structuredTasks = readStructuredTasks(plan.path("structuredTasks"));
+
         return AiWorkflowResponse.builder()
                 .workflowName(workflowName)
                 .tasks(tasks)
+                .objective(textOrNull(plan.path("objective")))
+                .expectedOutcome(textOrNull(plan.path("expectedOutcome")))
+                .successCriteria(successCriteria.isEmpty() ? null : successCriteria)
+                .complexity(textOrNull(plan.path("complexity")))
+                .riskLevel(textOrNull(plan.path("riskLevel")))
+                .departments(departments.isEmpty() ? null : departments)
+                .requiredConnectors(requiredConnectors.isEmpty() ? null : requiredConnectors)
+                .structuredTasks(structuredTasks.isEmpty() ? null : structuredTasks)
                 .build();
+    }
+
+    private String textOrNull(JsonNode node) {
+        if (node == null || node.isMissingNode() || node.isNull()) return null;
+        String t = node.asText().trim();
+        return t.isBlank() ? null : t;
+    }
+
+    private List<String> readStringList(JsonNode arrayNode, int limit) {
+        List<String> out = new ArrayList<>();
+        if (arrayNode == null || !arrayNode.isArray()) return out;
+        for (JsonNode item : arrayNode) {
+            if (out.size() >= limit) break;
+            String t = item.asText().trim();
+            if (!t.isBlank()) out.add(t);
+        }
+        return out;
+    }
+
+    private List<AiWorkflowResponse.StructuredTask> readStructuredTasks(JsonNode arrayNode) {
+        List<AiWorkflowResponse.StructuredTask> out = new ArrayList<>();
+        if (arrayNode == null || !arrayNode.isArray()) return out;
+        for (JsonNode node : arrayNode) {
+            if (out.size() >= 16) break;
+            String taskKey = textOrNull(node.path("taskKey"));
+            String name = textOrNull(node.path("name"));
+            if (taskKey == null || name == null) {
+                throw new IllegalArgumentException("Each structuredTask must include taskKey and name");
+            }
+            out.add(AiWorkflowResponse.StructuredTask.builder()
+                    .taskKey(taskKey)
+                    .name(name)
+                    .department(textOrNull(node.path("department")))
+                    .role(textOrNull(node.path("role")))
+                    .dependsOn(readStringList(node.path("dependsOn"), 16))
+                    .capabilities(readStringList(node.path("capabilities"), 8))
+                    .acceptanceCriteria(readStringList(node.path("acceptanceCriteria"), 12))
+                    .requiresApproval(node.has("requiresApproval") ? node.path("requiresApproval").asBoolean() : null)
+                    .approvalCategory(textOrNull(node.path("approvalCategory")))
+                    .maxRetries(node.has("maxRetries") && node.path("maxRetries").isInt() ? node.path("maxRetries").asInt() : null)
+                    .timeoutMs(node.has("timeoutMs") && node.path("timeoutMs").isNumber() ? node.path("timeoutMs").asLong() : null)
+                    .build());
+        }
+        return out;
     }
 
 }

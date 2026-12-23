@@ -41,7 +41,8 @@ public class DagValidator {
 
     public static final Set<String> ALLOWED_TASK_TYPES = Set.of(
             "NOOP", "ECHO", "TRANSFORM", "SIMULATED", "HTTP_CALL", "GOOGLE_CONNECTOR", "HUMAN_WAIT",
-            "IF_ELSE", "SWITCH", "MERGE", "LOOP", "WAIT", "CALL_WORKFLOW", "DATA_MAP", "CSV_PARSE", "HTML_EXTRACT"
+            "IF_ELSE", "SWITCH", "MERGE", "LOOP", "WAIT", "CALL_WORKFLOW", "DATA_MAP", "CSV_PARSE", "HTML_EXTRACT",
+            "AGENT_EXECUTION"
     );
     public static final String DEFAULT_PRIORITY = "NORMAL";
     public static final Set<String> ALLOWED_PRIORITIES = Set.of("LOW", "NORMAL", "HIGH", "CRITICAL");

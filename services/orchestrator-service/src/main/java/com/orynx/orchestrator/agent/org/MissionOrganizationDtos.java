@@ -49,8 +49,18 @@ public final class MissionOrganizationDtos {
             String goal,
             List<String> requiredConnectors,
             Boolean includeSecurityReview,
-            Integer maxRetries
+            Integer maxRetries,
+            Boolean useAiPlanner
     ) {
+        public PlanMissionRequest(
+                String missionId,
+                String goal,
+                List<String> requiredConnectors,
+                Boolean includeSecurityReview,
+                Integer maxRetries
+        ) {
+            this(missionId, goal, requiredConnectors, includeSecurityReview, maxRetries, false);
+        }
     }
 
     public record AgentDefinition(
@@ -158,6 +168,19 @@ public final class MissionOrganizationDtos {
             String reason,
             int hopCount,
             int maxHops
+    ) {
+    }
+
+    public record MaterializeMissionResponse(
+            String missionId,
+            Long workflowId,
+            String workflowName,
+            List<String> createdAgentKeys,
+            List<String> reusedAgentKeys,
+            String memoryScopeKey,
+            int taskCount,
+            int approvalCheckpointCount,
+            String plannerSource
     ) {
     }
 

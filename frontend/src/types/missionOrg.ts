@@ -32,6 +32,7 @@ export interface PlanMissionRequest {
   requiredConnectors?: string[];
   includeSecurityReview?: boolean;
   maxRetries?: number;
+  useAiPlanner?: boolean;
 }
 
 export interface AgentDefinition {
@@ -93,4 +94,16 @@ export interface ProvisionMissionOrgResponse {
   memoryScopeKey: string;
   taskCount: number;
   approvalCheckpointCount: number;
+}
+
+export interface MaterializeMissionResponse {
+  missionId: string;
+  workflowId: number;
+  workflowName: string;
+  createdAgentKeys: string[];
+  reusedAgentKeys: string[];
+  memoryScopeKey: string;
+  taskCount: number;
+  approvalCheckpointCount: number;
+  plannerSource: string;
 }

@@ -2323,3 +2323,16 @@ export const provisionMissionOrganization = async (
     "Failed to provision mission organization",
   );
 };
+
+export const materializeMissionWorkflow = async (
+  plan: import("@/types/missionOrg").MissionOrganizationPlan,
+  token?: string,
+): Promise<import("@/types/missionOrg").MaterializeMissionResponse> => {
+  return mutateWithCorrelation<import("@/types/missionOrg").MaterializeMissionResponse>(
+    `${API_BASE_URL}/api/v1/agents/missions/materialize`,
+    "POST",
+    token,
+    { plan, workflowId: null },
+    "Failed to create executable mission workflow",
+  );
+};

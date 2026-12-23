@@ -153,6 +153,7 @@ function WorkflowDesignerInner() {
   const [importError, setImportError] = useState<string | null>(null);
   const [importAsNew, setImportAsNew] = useState(true);
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
+  const [submitAttempted, setSubmitAttempted] = useState(false);
   const [conflictDetected, setConflictDetected] = useState(false);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [versions, setVersions] = useState<WorkflowVersionSummary[]>([]);
@@ -466,7 +467,12 @@ function WorkflowDesignerInner() {
 
   const handleSaveWorkflow = async () => {
     if (!validation.valid) {
+      setSubmitAttempted(true);
       const setup = summarizeWorkflowSetup(draft, validation);
+      const missing: string[] = [];
+      if (!setup.hasName) missing.push("workflow name");
+      if (!setup.hasGoal) missing.push("workflow goal");
+      if (!setup.hasTask) missing.push("first task node");
       if (typeof window !== "undefined") {
         if (window.innerWidth < 1024) {
           setInspectorDrawerOpen(true);
@@ -485,9 +491,14 @@ function WorkflowDesignerInner() {
           }
         }, 60);
       }
-      setFeedbackError(setup.summaryLabel);
+      setFeedbackError(
+        missing.length > 0
+          ? `Fill in these first to create your workflow: ${missing.join(", ")}.`
+          : setup.summaryLabel,
+      );
       return;
     }
+    setSubmitAttempted(false);
     const token = readToken();
 
     if (!token) {
@@ -718,11 +729,21 @@ function WorkflowDesignerInner() {
 
         <div className="flex flex-wrap items-center gap-1.5">
           <StatusBadge
-            status={validation.valid ? "HEALTHY" : "FAILED"}
+            status={
+              validation.valid
+                ? "HEALTHY"
+                : submitAttempted
+                  ? "FAILED"
+                  : "PENDING"
+            }
             label={
               validation.valid
                 ? `${draft.nodes.length} nodes · Valid`
-                : `${validation.errorCount} error${validation.errorCount === 1 ? "" : "s"}`
+                : submitAttempted
+                  ? `${validation.errorCount} error${validation.errorCount === 1 ? "" : "s"}`
+                  : draft.nodes.length > 0
+                    ? `${draft.nodes.length} node${draft.nodes.length === 1 ? "" : "s"} · Draft`
+                    : "Draft"
             }
           />
 

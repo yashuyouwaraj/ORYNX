@@ -1,5 +1,6 @@
 package com.orynx.orchestrator.agent.org;
 
+import com.orynx.orchestrator.ai.dto.AiWorkflowResponse;
 import com.orynx.orchestrator.agent.AgentConflictException;
 import com.orynx.orchestrator.agent.AgentRepository;
 import com.orynx.orchestrator.agent.AgentService;
@@ -8,12 +9,17 @@ import com.orynx.orchestrator.agent.dto.CreateAgentRequest;
 import com.orynx.orchestrator.agent.org.MissionOrganizationDtos.*;
 import com.orynx.orchestrator.common.exception.UnauthorizedException;
 import com.orynx.orchestrator.common.exception.WorkflowNotFoundException;
+import com.orynx.orchestrator.integration.planning.service.PlanningIntegrationService;
 import com.orynx.orchestrator.memory.MemoryScope;
 import com.orynx.orchestrator.memory.OrganizationalMemoryService;
 import com.orynx.orchestrator.memory.dto.UpsertMemoryRequest;
+import com.orynx.orchestrator.workflow.Workflow;
 import com.orynx.orchestrator.workflow.WorkflowRepository;
-import lombok.RequiredArgsConstructor;
+import com.orynx.orchestrator.workflow.WorkflowService;
+import com.orynx.orchestrator.workflow.dto.CreateWorkflowRequest;
+import com.orynx.orchestrator.workflow.dto.CreateWorkflowTaskRequest;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -26,7 +32,6 @@ import java.util.regex.Pattern;
  * loop-safe communication edges, quality gates, and HITL governance checkpoints.
  */
 @Service
-@RequiredArgsConstructor
 @Slf4j
 public class MissionOrganizationService {
 
@@ -34,11 +39,45 @@ public class MissionOrganizationService {
     public static final int MAX_ALLOWED_RETRIES = 5;
     public static final int DEFAULT_MAX_COMMUNICATION_HOPS = 6;
     private static final Pattern MISSION_ID_SAFE = Pattern.compile("[^a-zA-Z0-9._-]");
+    private static final Pattern SECRET_REDACT_PATTERN = Pattern.compile(
+            "(?i)(Bearer\\s+[A-Za-z0-9._\\-+/=]+|eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}|(?:api[_-]?key|password|secret|token)\\s*[:=]\\s*\\S+)"
+    );
+    private static final Pattern PEM_REDACT_PATTERN = Pattern.compile(
+            "(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----"
+    );
 
     private final AgentService agentService;
     private final AgentRepository agentRepository;
     private final OrganizationalMemoryService memoryService;
     private final WorkflowRepository workflowRepository;
+    private final PlanningIntegrationService planningIntegrationService;
+    private final WorkflowService workflowService;
+
+    public MissionOrganizationService(
+            AgentService agentService,
+            AgentRepository agentRepository,
+            OrganizationalMemoryService memoryService,
+            WorkflowRepository workflowRepository
+    ) {
+        this(agentService, agentRepository, memoryService, workflowRepository, null, null);
+    }
+
+    @Autowired
+    public MissionOrganizationService(
+            AgentService agentService,
+            AgentRepository agentRepository,
+            OrganizationalMemoryService memoryService,
+            WorkflowRepository workflowRepository,
+            @Autowired(required = false) PlanningIntegrationService planningIntegrationService,
+            @Autowired(required = false) WorkflowService workflowService
+    ) {
+        this.agentService = agentService;
+        this.agentRepository = agentRepository;
+        this.memoryService = memoryService;
+        this.workflowRepository = workflowRepository;
+        this.planningIntegrationService = planningIntegrationService;
+        this.workflowService = workflowService;
+    }
 
     public MissionOrganizationPlan planOrganization(PlanMissionRequest request) {
         if (request == null || request.goal() == null || request.goal().isBlank()) {
@@ -333,11 +372,247 @@ public class MissionOrganizationService {
         observability.put("approvalCheckpointCount", approvalCheckpoints.size());
         observability.put("tokenUsageTracked", true);
         observability.put("executionEngine", "EXISTING_DAG_ENGINE");
+        observability.put("plannerSource", "DETERMINISTIC");
 
-        return new MissionOrganizationPlan(
+        if (Boolean.TRUE.equals(request.useAiPlanner()) && planningIntegrationService != null) {
+            String redactedGoal = redactSecretsForModel(goal);
+            try {
+                AiWorkflowResponse aiPlan = planningIntegrationService.generateWorkflowPlan(redactedGoal);
+                if (isValidAiPlan(aiPlan)) {
+                    observability.put("plannerSource", "AI_PLANNER");
+                    observability.put("aiSuggestedWorkflowName", aiPlan.getWorkflowName().trim());
+                    observability.put("aiSuggestedTasks", aiPlan.getTasks().stream()
+                            .filter(Objects::nonNull)
+                            .map(String::trim)
+                            .filter(s -> !s.isBlank())
+                            .limit(8)
+                            .toList());
+                } else {
+                    observability.put("plannerSource", "DETERMINISTIC_FALLBACK");
+                    observability.put("aiFallbackReason", "AI planner returned empty, malformed, or emergency plan");
+                }
+            } catch (Exception ex) {
+                log.warn("AI mission planner unavailable, falling back safely: {}", ex.getMessage());
+                observability.put("plannerSource", "DETERMINISTIC_FALLBACK");
+                observability.put("aiFallbackReason", "AI planner invocation failed");
+            }
+        }
+
+        MissionOrganizationPlan plan = new MissionOrganizationPlan(
                 missionId, goal, complexity, departments, agents, tasks, edges,
                 approvalCheckpoints, completionCriteria, parallelWaves,
                 DEFAULT_MAX_COMMUNICATION_HOPS, observability
+        );
+        validatePlanDag(plan);
+        return plan;
+    }
+
+    public String redactSecretsForModel(String input) {
+        if (input == null) {
+            return "";
+        }
+        String scrubbed = PEM_REDACT_PATTERN.matcher(input).replaceAll("[REDACTED_PRIVATE_KEY]");
+        return SECRET_REDACT_PATTERN.matcher(scrubbed).replaceAll("[REDACTED]");
+    }
+
+    private boolean isValidAiPlan(AiWorkflowResponse aiPlan) {
+        if (aiPlan == null || aiPlan.getWorkflowName() == null || aiPlan.getWorkflowName().isBlank()) {
+            return false;
+        }
+        if ("Emergency Workflow Plan".equalsIgnoreCase(aiPlan.getWorkflowName().trim())) {
+            return false;
+        }
+        if (aiPlan.getTasks() == null || aiPlan.getTasks().isEmpty()) {
+            return false;
+        }
+        long validTasks = aiPlan.getTasks().stream()
+                .filter(Objects::nonNull)
+                .map(String::trim)
+                .filter(s -> !s.isBlank() && s.length() <= 200)
+                .count();
+        return validTasks >= 2;
+    }
+
+    /**
+     * Validates task uniqueness, dependency existence, self-dependency prohibition,
+     * and acyclicity using Kahn's topological sort.
+     */
+    public void validatePlanDag(MissionOrganizationPlan plan) {
+        if (plan == null || plan.tasks() == null || plan.tasks().isEmpty()) {
+            throw new AgentValidationException("Mission plan must contain at least one task");
+        }
+        Set<String> validAgentKeys = new HashSet<>();
+        if (plan.agents() != null) {
+            for (AgentDefinition a : plan.agents()) {
+                if (a.agentKey() != null && !a.agentKey().isBlank()) {
+                    validAgentKeys.add(a.agentKey());
+                }
+            }
+        }
+        Map<String, List<String>> depsByTask = new LinkedHashMap<>();
+        for (MissionTaskNode task : plan.tasks()) {
+            if (task.taskKey() == null || task.taskKey().isBlank()) {
+                throw new AgentValidationException("Task key is required");
+            }
+            if (depsByTask.containsKey(task.taskKey())) {
+                throw new AgentValidationException("Duplicate taskKey in mission plan: " + task.taskKey());
+            }
+            if (!validAgentKeys.isEmpty() && (task.assignedAgentKey() == null || !validAgentKeys.contains(task.assignedAgentKey()))) {
+                throw new AgentValidationException("Invalid assignedAgentKey '" + task.assignedAgentKey() + "' on task '" + task.taskKey() + "'");
+            }
+            if (task.maxRetries() < 0 || task.maxRetries() > MAX_ALLOWED_RETRIES) {
+                throw new AgentValidationException("Invalid maxRetries " + task.maxRetries() + " on task '" + task.taskKey() + "'");
+            }
+            if ((task.requiresApproval() || task.department() == DepartmentType.QUALITY_ASSURANCE)
+                    && (task.acceptanceCriteria() == null || task.acceptanceCriteria().isEmpty())) {
+                throw new AgentValidationException("Missing acceptanceCriteria on validated task '" + task.taskKey() + "'");
+            }
+            depsByTask.put(task.taskKey(), task.dependsOn() == null ? List.of() : task.dependsOn());
+        }
+
+        Map<String, Integer> inDegree = new LinkedHashMap<>();
+        Map<String, List<String>> dependents = new LinkedHashMap<>();
+        for (String key : depsByTask.keySet()) {
+            inDegree.put(key, 0);
+            dependents.put(key, new ArrayList<>());
+        }
+        for (Map.Entry<String, List<String>> e : depsByTask.entrySet()) {
+            String taskKey = e.getKey();
+            for (String dep : e.getValue()) {
+                if (taskKey.equals(dep)) {
+                    throw new AgentValidationException("Self-dependency detected on task: " + taskKey);
+                }
+                if (!depsByTask.containsKey(dep)) {
+                    throw new AgentValidationException("Missing dependency '" + dep + "' referenced by task '" + taskKey + "'");
+                }
+                inDegree.put(taskKey, inDegree.get(taskKey) + 1);
+                dependents.get(dep).add(taskKey);
+            }
+        }
+
+        Deque<String> queue = new ArrayDeque<>();
+        for (Map.Entry<String, Integer> e : inDegree.entrySet()) {
+            if (e.getValue() == 0) queue.add(e.getKey());
+        }
+        int visited = 0;
+        while (!queue.isEmpty()) {
+            String current = queue.poll();
+            visited++;
+            for (String next : dependents.get(current)) {
+                int updated = inDegree.get(next) - 1;
+                inDegree.put(next, updated);
+                if (updated == 0) queue.add(next);
+            }
+        }
+        if (visited != depsByTask.size()) {
+            throw new AgentValidationException("Mission plan DAG contains a cycle");
+        }
+    }
+
+    /**
+     * Bridges a validated mission plan into a real executable Workflow + WorkflowTasks
+     * in the existing DAG engine while provisioning required agents idempotently.
+     */
+    @Transactional
+    public MaterializeMissionResponse materializeWorkflow(Long userId, ProvisionMissionOrgRequest request) {
+        if (userId == null || userId <= 0) {
+            throw new UnauthorizedException("Valid userId is required to materialize a mission workflow");
+        }
+        if (request == null || request.plan() == null) {
+            throw new AgentValidationException("Mission organization plan is required");
+        }
+        if (workflowService == null) {
+            throw new IllegalStateException("WorkflowService is not configured");
+        }
+        MissionOrganizationPlan plan = request.plan();
+        validatePlanDag(plan);
+
+        // Provision agents first without workflowId so AgentRegistry entries exist before task binding
+        ProvisionMissionOrgResponse provisioned = provisionOrganization(userId, new ProvisionMissionOrgRequest(plan, null));
+
+        String suggestedName = plan.observability() != null && plan.observability().get("aiSuggestedWorkflowName") instanceof String s && !s.isBlank()
+                ? s.trim()
+                : "Mission: " + plan.missionId();
+        String plannerSource = plan.observability() != null && plan.observability().get("plannerSource") instanceof String s
+                ? s
+                : "DETERMINISTIC";
+
+        List<CreateWorkflowTaskRequest> wfTasks = new ArrayList<>();
+        int order = 1;
+        for (MissionTaskNode t : plan.tasks()) {
+            Map<String, Object> config = new LinkedHashMap<>();
+            String taskType;
+            if (t.requiresApproval()) {
+                // Strictly use DagValidator.ALLOWED_HUMAN_WAIT_CONFIG_KEYS so real HITL wait pauses execution
+                taskType = "HUMAN_WAIT";
+                config.put("waitType", "APPROVAL");
+                config.put("prompt", "Approve " + t.name()
+                        + (t.approvalCategory() != null ? " (" + t.approvalCategory().name() + ")" : ""));
+                config.put("timeoutSeconds", 300);
+            } else {
+                // Routes autonomous mission tasks to real AgentExecutionTaskHandler in execution-service.
+                taskType = "AGENT_EXECUTION";
+                config.put("missionId", plan.missionId());
+                config.put("department", t.department().name());
+                config.put("requiresApproval", false);
+                config.put("acceptanceCriteria", t.acceptanceCriteria());
+                config.put("executionMode", "AUTONOMOUS_AGENT_MODEL");
+                config.put("prompt", t.name() + " for mission: " + plan.goal());
+                if (plan.agents() != null) {
+                    plan.agents().stream()
+                            .filter(a -> a.agentKey().equals(t.assignedAgentKey()))
+                            .findFirst()
+                            .ifPresent(a -> config.put("requiredCapabilities", a.capabilityRequirements()));
+                }
+            }
+
+            wfTasks.add(CreateWorkflowTaskRequest.builder()
+                    .taskKey(t.taskKey())
+                    .name(t.name())
+                    .taskType(taskType)
+                    .dependsOn(t.dependsOn())
+                    .agentKey(t.assignedAgentKey())
+                    .maxRetries(t.maxRetries())
+                    .timeoutMs(120_000L)
+                    .executionOrder(order++)
+                    .priority(t.requiresApproval() ? "HIGH" : "NORMAL")
+                    .config(config)
+                    .build());
+        }
+
+        CreateWorkflowRequest createReq = new CreateWorkflowRequest();
+        createReq.setName(suggestedName.length() > 120 ? suggestedName.substring(0, 120) : suggestedName);
+        createReq.setGoal(plan.goal());
+        createReq.setTasks(wfTasks);
+
+        Workflow createdWorkflow = workflowService.createWorkflow(createReq, userId);
+
+        // Link mission context directly into the workflow-scoped memory
+        memoryService.upsertForUser(userId, UpsertMemoryRequest.builder()
+                .scope(MemoryScope.WORKFLOW)
+                .scopeKey(String.valueOf(createdWorkflow.getId()))
+                .memoryKey("mission-org-" + sanitizeMissionId(plan.missionId()))
+                .value(Map.of(
+                        "missionId", plan.missionId(),
+                        "workflowId", createdWorkflow.getId(),
+                        "plannerSource", plannerSource,
+                        "approvalCheckpoints", plan.approvalCheckpoints(),
+                        "completionCriteria", plan.completionCriteria()
+                ))
+                .tags(List.of("mission-org", "materialized"))
+                .ttlSeconds(86_400L * 30L)
+                .build());
+
+        return new MaterializeMissionResponse(
+                plan.missionId(),
+                createdWorkflow.getId(),
+                createdWorkflow.getName(),
+                provisioned.createdAgentKeys(),
+                provisioned.reusedAgentKeys(),
+                String.valueOf(createdWorkflow.getId()),
+                wfTasks.size(),
+                plan.approvalCheckpoints().size(),
+                plannerSource
         );
     }
 
