@@ -138,6 +138,50 @@ public class ConnectorService {
     }
 
     @Transactional
+    public ConnectorDtos.ConnectionResponse completeMicrosoftOAuthCallback(String code, String state) {
+        if (microsoftOAuthService == null) {
+            throw new IllegalStateException("MicrosoftOAuthService unavailable");
+        }
+        MicrosoftOAuthService.OAuthStatePayload statePayload = microsoftOAuthService.verifyAndConsumeState(state);
+        MicrosoftOAuthService.OAuthTokenResult tokens = microsoftOAuthService.exchangeAuthorizationCode(code);
+
+        String accountId = statePayload.tenantId() + ":" + statePayload.userId();
+        ConnectorConnection conn = connectionRepository
+                .findByUserIdAndProviderAndExternalAccountId(
+                        statePayload.userId(), ConnectorProviderType.MICROSOFT_ONEDRIVE, accountId)
+                .orElseGet(() -> ConnectorConnection.builder()
+                        .userId(statePayload.userId())
+                        .provider(ConnectorProviderType.MICROSOFT_ONEDRIVE)
+                        .externalAccountId(accountId)
+                        .authType(ConnectorAuthType.OAUTH2)
+                        .build());
+
+        Map<String, Object> creds = new LinkedHashMap<>();
+        creds.put("accessToken", tokens.accessToken());
+        if (tokens.refreshToken() != null && !tokens.refreshToken().isBlank()) {
+            creds.put("refreshToken", tokens.refreshToken());
+        } else if (conn.getId() != null) {
+            Map<String, Object> existing = credentialService.decryptCredentials(conn);
+            Object existingRefresh = existing.get("refreshToken");
+            if (existingRefresh != null && !existingRefresh.toString().isBlank()) {
+                creds.put("refreshToken", existingRefresh);
+            }
+        }
+        SecretCipher.EncryptedPayload encrypted = credentialService.encryptCredentials(creds);
+        conn.setDisplayName("Microsoft 365 (" + statePayload.tenantId() + ")");
+        conn.setScopes(writeJson(tokens.scopes()));
+        conn.setCredentialsCiphertext(encrypted.ciphertextBase64());
+        conn.setCredentialsIv(encrypted.ivBase64());
+        conn.setCredentialsKeyVersion(encrypted.keyVersion());
+        conn.setMetadataJson(writeJson(Map.of("tenantId", statePayload.tenantId())));
+        conn.setStatus(ConnectorConnectionStatus.ACTIVE);
+        conn.setTokenExpiresAt(tokens.expiresAt());
+        conn.setLastRefreshedAt(Instant.now());
+        conn.setLastError(null);
+        return toConnectionResponse(connectionRepository.save(conn));
+    }
+
+    @Transactional
     public ConnectorDtos.ConnectionResponse completeGoogleOAuthCallback(String code, String state) {
         GoogleOAuthService.OAuthStatePayload statePayload = googleOAuthService.verifyState(state);
         GoogleOAuthService.OAuthTokenResult tokens = googleOAuthService.exchangeAuthorizationCode(code, statePayload.provider());

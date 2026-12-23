@@ -88,6 +88,15 @@ class MicrosoftGraphConnectorTest {
         assertThat(parsed.tenantId()).isEqualTo("tenant-1");
         assertThatThrownBy(() -> oauth.verifyState(state + "tamper"))
                 .isInstanceOf(ConnectorUnauthorizedException.class);
+        // Single-use nonce replay protection
+        assertThat(oauth.verifyAndConsumeState(state).userId()).isEqualTo(7L);
+        assertThatThrownBy(() -> oauth.verifyAndConsumeState(state))
+                .isInstanceOf(ConnectorUnauthorizedException.class)
+                .hasMessageContaining("already been used");
+        String expired = oauth.signState(7L, "tenant-1", (System.currentTimeMillis() / 1000) - 10);
+        assertThatThrownBy(() -> oauth.verifyAndConsumeState(expired))
+                .isInstanceOf(ConnectorUnauthorizedException.class)
+                .hasMessageContaining("expired");
     }
 
     @Test

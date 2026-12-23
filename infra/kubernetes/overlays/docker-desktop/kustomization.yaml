@@ -28,10 +28,10 @@ images:
     digest: sha256:16980c56abd95024a1e390953b5d17be3038d8a40c0d74a2ffd34e50a5ae4765
   - name: orynx/execution-service
     newName: orynx-execution-service
-    digest: sha256:47d029cea432b109b3570242ddcede97da1bee5d5be30e6d0633f9bcf6d9011f
+    digest: sha256:1e48944112472575bb8344363ae7f9ceb7f4efbf59172874ebebb6535f42fb4f
   - name: orynx/frontend
     newName: orynx-frontend
-    digest: sha256:25776a665b5f5fc961a9ac07c9ab3327d08be0d0abcca3ed90be9e19d30c6137
+    digest: sha256:59147f7945e401b7d946ca0316f9c1519bf5d12fe80a9253a634a974b265ca13
   - name: orynx/gateway-service
     newName: orynx-gateway-service
     digest: sha256:2126bb5b68e0bc1ffa1144356cd877d82d34d7d2ae4df831b568ac7327de7dd1
@@ -40,7 +40,7 @@ images:
     digest: sha256:bd02d02172871d534857a4f2ab0ed697b026cff6ee58bbdac5cc64a87f58e36f
   - name: orynx/orchestrator-service
     newName: orynx-orchestrator-service
-    digest: sha256:447542dbd4bf6d7e85636b0ae06ca1c340034341c24b6e0472868a288029549a
+    digest: sha256:6df7b71f00d198a6e2ad7fb4ff660b7a80cec3f26e39e7278abe8a527d436146
   - name: orynx/planning-service
     newName: orynx-planning-service
     digest: sha256:b4c3de58243fd1f0ddf6ed7f96f542496781eb670d404039986cc9c0f1a5560f

@@ -25,6 +25,7 @@ public class ConnectorController {
 
     private final ConnectorService connectorService;
     private final GoogleOAuthService googleOAuthService;
+    private final MicrosoftOAuthService microsoftOAuthService;
 
     @GetMapping("/providers")
     public ResponseEntity<List<ConnectorDtos.ProviderDescriptorResponse>> listProviders() {
@@ -57,11 +58,18 @@ public class ConnectorController {
         return ResponseEntity.ok(googleOAuthService.getOAuthConfigurationStatus());
     }
 
+    @GetMapping("/oauth/microsoft/status")
+    public ResponseEntity<MicrosoftOAuthService.OAuthConfigStatus> microsoftOAuthStatus() {
+        return ResponseEntity.ok(microsoftOAuthService.getOAuthConfigurationStatus());
+    }
+
     @GetMapping("/oauth/{provider}/authorize")
     public ResponseEntity<ConnectorDtos.OAuthAuthorizeResponse> authorizeOAuth(
             @PathVariable("provider") ConnectorProviderType provider
     ) {
-        String url = googleOAuthService.buildAuthorizationUrl(UserContext.getUserId(), provider);
+        String url = provider == ConnectorProviderType.MICROSOFT_ONEDRIVE
+                ? microsoftOAuthService.buildAuthorizationUrl(UserContext.getUserId())
+                : googleOAuthService.buildAuthorizationUrl(UserContext.getUserId(), provider);
         return ResponseEntity.ok(new ConnectorDtos.OAuthAuthorizeResponse(provider, url));
     }
 
@@ -72,12 +80,18 @@ public class ConnectorController {
             @RequestParam(value = "state", required = false) String state,
             @RequestParam(value = "error", required = false) String error
     ) {
-        String redirectBase = googleOAuthService.getFrontendRedirectBase();
+        boolean isMicrosoft = "microsoft".equalsIgnoreCase(provider)
+                || "MICROSOFT_ONEDRIVE".equalsIgnoreCase(provider);
+        String redirectBase = isMicrosoft
+                ? microsoftOAuthService.getFrontendRedirectBase()
+                : googleOAuthService.getFrontendRedirectBase();
         if (error != null && !error.isBlank()) {
             URI errUri = URI.create(redirectBase + "?oauthError=" + URLEncoder.encode(error, StandardCharsets.UTF_8));
             return ResponseEntity.status(HttpStatus.FOUND).header(HttpHeaders.LOCATION, errUri.toString()).build();
         }
-        ConnectorDtos.ConnectionResponse conn = connectorService.completeGoogleOAuthCallback(code, state);
+        ConnectorDtos.ConnectionResponse conn = isMicrosoft
+                ? connectorService.completeMicrosoftOAuthCallback(code, state)
+                : connectorService.completeGoogleOAuthCallback(code, state);
         URI okUri = URI.create(redirectBase + "?connected=" + URLEncoder.encode(conn.provider().name(), StandardCharsets.UTF_8));
         return ResponseEntity.status(HttpStatus.FOUND).header(HttpHeaders.LOCATION, okUri.toString()).build();
     }

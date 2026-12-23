@@ -18,6 +18,7 @@ import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 
 
 import { PageHeader } from "@/components/ui/PageHeader";
 import { EmptyState } from "@/components/ui/StateViews";
+import MissionOrganizationPanel from "@/components/agents/MissionOrganizationPanel";
 import {
   validateCreateAgentForm,
   validateUpdateAgentForm,
@@ -340,6 +341,11 @@ export default function AgentRegistryView() {
             </Button>
           </div>
         }
+      />
+
+      <MissionOrganizationPanel
+        authToken={authToken}
+        onProvisioned={refreshAgents}
       />
 
       {actionSuccess && (

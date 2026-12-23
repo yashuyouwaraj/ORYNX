@@ -40,6 +40,14 @@ public class MicrosoftOAuthService {
             String tenantId
     ) {}
 
+    public record OAuthConfigStatus(
+            boolean configured,
+            List<String> missingVariables,
+            String tenantId,
+            String redirectUri,
+            String frontendRedirectUrl
+    ) {}
+
     public interface HttpExecutor {
         HttpResponse<String> send(HttpRequest request) throws Exception;
     }
@@ -58,10 +66,24 @@ public class MicrosoftOAuthService {
     private final String clientSecret;
     private final String tenantId;
     private final String redirectUri;
+    private final String frontendRedirectBase;
     private final String stateSecret;
     private final ConnectorCredentialService credentialService;
     private final ConnectorConnectionRepository connectionRepository;
+    private final java.util.concurrent.ConcurrentHashMap<String, Long> consumedNonces = new java.util.concurrent.ConcurrentHashMap<>();
     private HttpExecutor httpExecutor;
+
+    public MicrosoftOAuthService(
+            String clientId,
+            String clientSecret,
+            String tenantId,
+            String redirectUri,
+            String stateSecret,
+            ConnectorCredentialService credentialService,
+            ConnectorConnectionRepository connectionRepository
+    ) {
+        this(clientId, clientSecret, tenantId, redirectUri, "http://localhost:3000/integrations", stateSecret, credentialService, connectionRepository);
+    }
 
     @Autowired
     public MicrosoftOAuthService(
@@ -69,6 +91,7 @@ public class MicrosoftOAuthService {
             @Value("${orynx.connectors.microsoft.client-secret:}") String clientSecret,
             @Value("${orynx.connectors.microsoft.tenant-id:common}") String tenantId,
             @Value("${orynx.connectors.microsoft.redirect-uri:http://localhost:8080/api/v1/connectors/oauth/microsoft/callback}") String redirectUri,
+            @Value("${orynx.connectors.frontend-redirect-url:http://localhost:3000/integrations}") String frontendRedirectBase,
             @Value("${orynx.connectors.oauth-state-secret:orynx-dev-oauth-state-secret-change-in-prod}") String stateSecret,
             ConnectorCredentialService credentialService,
             ConnectorConnectionRepository connectionRepository
@@ -77,6 +100,7 @@ public class MicrosoftOAuthService {
         this.clientSecret = clientSecret != null ? clientSecret.trim() : "";
         this.tenantId = (tenantId != null && !tenantId.isBlank()) ? tenantId.trim() : "common";
         this.redirectUri = redirectUri != null ? redirectUri.trim() : "";
+        this.frontendRedirectBase = frontendRedirectBase != null ? frontendRedirectBase.trim() : "";
         this.stateSecret = stateSecret != null ? stateSecret.trim() : "";
         this.credentialService = credentialService;
         this.connectionRepository = connectionRepository;
@@ -90,6 +114,18 @@ public class MicrosoftOAuthService {
 
     public boolean isConfigured() {
         return !clientId.isBlank() && !clientSecret.isBlank() && !redirectUri.isBlank();
+    }
+
+    public String getFrontendRedirectBase() {
+        return frontendRedirectBase;
+    }
+
+    public OAuthConfigStatus getOAuthConfigurationStatus() {
+        List<String> missing = new ArrayList<>();
+        if (clientId.isBlank()) missing.add("ORYNX_MICROSOFT_CLIENT_ID");
+        if (clientSecret.isBlank()) missing.add("ORYNX_MICROSOFT_CLIENT_SECRET");
+        if (redirectUri.isBlank()) missing.add("ORYNX_MICROSOFT_REDIRECT_URI");
+        return new OAuthConfigStatus(missing.isEmpty(), missing, tenantId, redirectUri, frontendRedirectBase);
     }
 
     public String buildAuthorizationUrl(Long userId) {
@@ -134,6 +170,22 @@ public class MicrosoftOAuthService {
             throw new ConnectorUnauthorizedException("Microsoft OAuth state has expired");
         }
         return new OAuthStatePayload(Long.parseLong(fields[0]), fields[1], exp, fields[3]);
+    }
+
+    /**
+     * Verifies signature, expiry, and consumes the nonce so a callback state cannot be replayed.
+     */
+    public OAuthStatePayload verifyAndConsumeState(String state) {
+        OAuthStatePayload payload = verifyState(state);
+        long now = Instant.now().getEpochSecond();
+        consumedNonces.entrySet().removeIf(e -> e.getValue() < now);
+        if (consumedNonces.size() > 10_000) {
+            throw new ConnectorUnauthorizedException("Microsoft OAuth state replay cache saturated");
+        }
+        if (consumedNonces.putIfAbsent(payload.nonce(), payload.expiresAtEpochSec()) != null) {
+            throw new ConnectorUnauthorizedException("Microsoft OAuth state has already been used");
+        }
+        return payload;
     }
 
     public OAuthTokenResult exchangeAuthorizationCode(String code) {
