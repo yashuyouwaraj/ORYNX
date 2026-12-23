@@ -35,6 +35,14 @@ public class MissionOrganizationController {
         return ResponseEntity.ok(missionOrganizationService.provisionOrganization(userId, request));
     }
 
+    @PostMapping("/materialize")
+    public ResponseEntity<MaterializeMissionResponse> materializeMissionWorkflow(
+            @RequestBody ProvisionMissionOrgRequest request
+    ) {
+        Long userId = requireUserId();
+        return ResponseEntity.ok(missionOrganizationService.materializeWorkflow(userId, request));
+    }
+
     @PostMapping("/validate-output")
     public ResponseEntity<ValidateAgentOutputResponse> validateAgentOutput(
             @RequestBody ValidateAgentOutputRequest request
