@@ -294,8 +294,33 @@ final class GatewayJwtSupport {
         if (rawPath == null) {
             return false;
         }
-        String lower = rawPath.toLowerCase(Locale.ROOT);
-        return rawPath.contains("..") || rawPath.contains(";") || lower.contains("%2e") || lower.contains("%3b");
+        String candidate = rawPath;
+        for (int pass = 0; pass < 3; pass++) {
+            String lower = candidate.toLowerCase(Locale.ROOT);
+            if (candidate.contains("..")
+                    || candidate.contains(";")
+                    || candidate.contains("\\")
+                    || lower.contains("%2e")
+                    || lower.contains("%3b")
+                    || lower.contains("%2f")
+                    || lower.contains("%5c")) {
+                return true;
+            }
+            if (candidate.indexOf('%') < 0) {
+                return false;
+            }
+            try {
+                String decoded = java.net.URLDecoder.decode(candidate, java.nio.charset.StandardCharsets.UTF_8);
+                if (decoded.equals(candidate)) {
+                    return true;
+                }
+                candidate = decoded;
+            } catch (IllegalArgumentException ex) {
+                return true;
+            }
+        }
+        // Fail closed if percent-encoding remains after 3 decoding passes.
+        return candidate.indexOf('%') >= 0 || candidate.contains("..") || candidate.contains(";") || candidate.contains("\\");
     }
 
     static boolean hasAdminRole(Claims claims) {

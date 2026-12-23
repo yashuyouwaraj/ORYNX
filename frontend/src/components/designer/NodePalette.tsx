@@ -34,6 +34,8 @@ function PaletteIcon({ type }: { type: DesignerTaskType }) {
   switch (type) {
     case "HTTP_CALL":
       return <Globe className={`${cls} text-cyan-400`} aria-hidden="true" />;
+    case "GOOGLE_CONNECTOR":
+      return <Layers className={`${cls} text-cyan-300`} aria-hidden="true" />;
     case "HUMAN_WAIT":
       return <UserCheck className={`${cls} text-amber-300`} aria-hidden="true" />;
     case "TRANSFORM":

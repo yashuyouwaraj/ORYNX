@@ -6,10 +6,17 @@ import org.springframework.stereotype.Component;
 
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
+import java.net.URI;
+import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.*;
+import java.util.regex.Pattern;
 
 @Component
 public class GitHubConnectorHandler implements ConnectorProviderHandler {
@@ -24,8 +31,27 @@ public class GitHubConnectorHandler implements ConnectorProviderHandler {
     );
 
     private static final String SIGNATURE_PREFIX = "sha256=";
+    private static final String GITHUB_API_BASE = "https://api.github.com";
+    private static final Pattern SEGMENT_PATTERN = Pattern.compile("^[A-Za-z0-9._-]{1,100}$");
+    private static final Set<String> VALID_REVIEW_EVENTS = Set.of("APPROVE", "REQUEST_CHANGES", "COMMENT");
     private static final ObjectMapper JSON_MAPPER = new ObjectMapper();
     private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {};
+    private static final TypeReference<List<Map<String, Object>>> LIST_MAP_TYPE = new TypeReference<>() {};
+
+    public interface HttpExecutor {
+        HttpResponse<String> send(HttpRequest request) throws Exception;
+    }
+
+    private HttpExecutor httpExecutor;
+
+    public GitHubConnectorHandler() {
+        HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
+        this.httpExecutor = req -> client.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+    }
+
+    void setHttpExecutor(HttpExecutor httpExecutor) {
+        this.httpExecutor = httpExecutor;
+    }
 
     @Override
     public ConnectorProviderType providerType() {
@@ -275,6 +301,239 @@ public class GitHubConnectorHandler implements ConnectorProviderHandler {
             base.putAll(sampleOverrides);
         }
         return base;
+    }
+
+    public Map<String, Object> createIssue(String token, Map<String, Object> params) {
+        String owner = requireValidSegment(params.get("owner"), "owner");
+        String repo = requireValidSegment(params.get("repo"), "repo");
+        String title = requireNonBlank(params.get("title"), "title", 256);
+
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("title", title);
+        String body = stringVal(params.get("body"));
+        if (body != null && !body.isBlank()) payload.put("body", body);
+        List<String> labels = parseStringList(params.get("labels"));
+        if (!labels.isEmpty()) payload.put("labels", labels);
+        List<String> assignees = parseStringList(params.get("assignees"));
+        if (!assignees.isEmpty()) payload.put("assignees", assignees);
+
+        String url = GITHUB_API_BASE + "/repos/" + encode(owner) + "/" + encode(repo) + "/issues";
+        Map<String, Object> resp = postGitHubObject(url, payload, token);
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("provider", "GITHUB");
+        out.put("operation", "GITHUB_CREATE_ISSUE");
+        out.put("repository", owner + "/" + repo);
+        out.put("issueNumber", resp.get("number"));
+        out.put("issueId", resp.get("id"));
+        out.put("htmlUrl", resp.get("html_url"));
+        out.put("state", resp.get("state"));
+        out.put("createdAt", Instant.now().toString());
+        return out;
+    }
+
+    public Map<String, Object> commentIssue(String token, Map<String, Object> params) {
+        String owner = requireValidSegment(params.get("owner"), "owner");
+        String repo = requireValidSegment(params.get("repo"), "repo");
+        long issueNumber = requirePositiveNumber(params.get("issueNumber"), "issueNumber");
+        String body = requireNonBlank(params.get("body"), "body", 65_536);
+
+        String url = GITHUB_API_BASE + "/repos/" + encode(owner) + "/" + encode(repo)
+                + "/issues/" + issueNumber + "/comments";
+        Map<String, Object> resp = postGitHubObject(url, Map.of("body", body), token);
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("provider", "GITHUB");
+        out.put("operation", "GITHUB_COMMENT_ISSUE");
+        out.put("repository", owner + "/" + repo);
+        out.put("issueNumber", issueNumber);
+        out.put("commentId", resp.get("id"));
+        out.put("htmlUrl", resp.get("html_url"));
+        out.put("createdAt", Instant.now().toString());
+        return out;
+    }
+
+    public Map<String, Object> addLabels(String token, Map<String, Object> params) {
+        String owner = requireValidSegment(params.get("owner"), "owner");
+        String repo = requireValidSegment(params.get("repo"), "repo");
+        long issueNumber = requirePositiveNumber(params.get("issueNumber"), "issueNumber");
+        List<String> labels = parseStringList(params.get("labels"));
+        if (labels.isEmpty()) {
+            throw new ConnectorValidationException("At least one label is required");
+        }
+
+        String url = GITHUB_API_BASE + "/repos/" + encode(owner) + "/" + encode(repo)
+                + "/issues/" + issueNumber + "/labels";
+        HttpResponse<String> response = sendGitHubPost(url, Map.of("labels", labels), token);
+        List<String> updatedLabels = new ArrayList<>();
+        try {
+            List<Map<String, Object>> parsed = JSON_MAPPER.readValue(response.body(), LIST_MAP_TYPE);
+            for (Map<String, Object> item : parsed) {
+                Object name = item.get("name");
+                if (name != null) updatedLabels.add(String.valueOf(name));
+            }
+        } catch (Exception e) {
+            throw new RuntimeException("Failed to parse GitHub labels response: " + e.getMessage(), e);
+        }
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("provider", "GITHUB");
+        out.put("operation", "GITHUB_ADD_LABELS");
+        out.put("repository", owner + "/" + repo);
+        out.put("issueNumber", issueNumber);
+        out.put("labels", updatedLabels);
+        out.put("updatedAt", Instant.now().toString());
+        return out;
+    }
+
+    public Map<String, Object> createPullRequestReview(String token, Map<String, Object> params) {
+        String owner = requireValidSegment(params.get("owner"), "owner");
+        String repo = requireValidSegment(params.get("repo"), "repo");
+        long pullNumber = requirePositiveNumber(params.get("pullNumber"), "pullNumber");
+        String event = requireNonBlank(params.get("event"), "event", 32).toUpperCase(Locale.ROOT);
+        if (!VALID_REVIEW_EVENTS.contains(event)) {
+            throw new ConnectorValidationException("Invalid PR review event: " + event + " (expected APPROVE, REQUEST_CHANGES, or COMMENT)");
+        }
+        String body = stringVal(params.get("body"));
+        if (("REQUEST_CHANGES".equals(event) || "COMMENT".equals(event)) && (body == null || body.isBlank())) {
+            throw new ConnectorValidationException("body is required for PR review event " + event);
+        }
+
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("event", event);
+        if (body != null && !body.isBlank()) payload.put("body", body);
+
+        String url = GITHUB_API_BASE + "/repos/" + encode(owner) + "/" + encode(repo)
+                + "/pulls/" + pullNumber + "/reviews";
+        Map<String, Object> resp = postGitHubObject(url, payload, token);
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("provider", "GITHUB");
+        out.put("operation", "GITHUB_CREATE_PULL_REQUEST_REVIEW");
+        out.put("repository", owner + "/" + repo);
+        out.put("pullNumber", pullNumber);
+        out.put("reviewId", resp.get("id"));
+        out.put("state", resp.get("state"));
+        out.put("htmlUrl", resp.get("html_url"));
+        out.put("submittedAt", Instant.now().toString());
+        return out;
+    }
+
+    private Map<String, Object> postGitHubObject(String url, Map<String, Object> body, String token) {
+        HttpResponse<String> response = sendGitHubPost(url, body, token);
+        try {
+            return JSON_MAPPER.readValue(response.body(), MAP_TYPE);
+        } catch (Exception e) {
+            throw new RuntimeException("Failed to parse GitHub API response: " + e.getMessage(), e);
+        }
+    }
+
+    private HttpResponse<String> sendGitHubPost(String url, Map<String, Object> body, String token) {
+        if (token == null || token.isBlank()) {
+            throw new ConnectorUnauthorizedException("GitHub access token is missing");
+        }
+        try {
+            String json = JSON_MAPPER.writeValueAsString(body);
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(url))
+                    .timeout(Duration.ofSeconds(15))
+                    .header("Authorization", "Bearer " + token)
+                    .header("Accept", "application/vnd.github+json")
+                    .header("X-GitHub-Api-Version", "2022-11-28")
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(json, StandardCharsets.UTF_8))
+                    .build();
+            HttpResponse<String> response = httpExecutor.send(request);
+            int status = response.statusCode();
+            if (status == 401) {
+                throw new ConnectorUnauthorizedException("GitHub API returned 401 Unauthorized (invalid/expired/revoked token)");
+            }
+            if (status == 403) {
+                String remaining = response.headers().firstValue("X-RateLimit-Remaining").orElse("");
+                String retryAfter = response.headers().firstValue("Retry-After").orElse("");
+                String respBody = response.body() != null ? response.body().toLowerCase(Locale.ROOT) : "";
+                if ("0".equals(remaining) || !retryAfter.isBlank() || respBody.contains("rate limit")) {
+                    throw new RuntimeException("GitHub API rate limited (403), Retry-After="
+                            + (retryAfter.isBlank() ? "unknown" : retryAfter));
+                }
+                throw new ConnectorUnauthorizedException("GitHub API returned 403 Forbidden (insufficient token permissions)");
+            }
+            if (status == 429) {
+                String retryAfter = response.headers().firstValue("Retry-After").orElse("unknown");
+                throw new RuntimeException("GitHub API rate limited (429), Retry-After=" + retryAfter);
+            }
+            if (status == 404) {
+                throw new ConnectorNotFoundException("GitHub repository or resource not found (404)");
+            }
+            if (status == 400 || status == 422) {
+                throw new ConnectorValidationException("GitHub API rejected request (HTTP " + status + ")");
+            }
+            if (status < 200 || status >= 300) {
+                throw new RuntimeException("GitHub API transient error HTTP " + status);
+            }
+            return response;
+        } catch (ConnectorUnauthorizedException | ConnectorValidationException | ConnectorNotFoundException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new RuntimeException("GitHub API request failed: " + e.getMessage(), e);
+        }
+    }
+
+    private static String requireValidSegment(Object raw, String field) {
+        String val = stringVal(raw);
+        if (val == null || val.isBlank()) {
+            throw new ConnectorValidationException(field + " is required");
+        }
+        String trimmed = val.trim();
+        if (".".equals(trimmed) || "..".equals(trimmed) || !SEGMENT_PATTERN.matcher(trimmed).matches()) {
+            throw new ConnectorValidationException("Invalid GitHub " + field + " format: " + trimmed);
+        }
+        return trimmed;
+    }
+
+    private static String requireNonBlank(Object raw, String field, int maxLen) {
+        String val = stringVal(raw);
+        if (val == null || val.isBlank()) {
+            throw new ConnectorValidationException(field + " is required");
+        }
+        String trimmed = val.trim();
+        if (trimmed.length() > maxLen) {
+            throw new ConnectorValidationException(field + " must not exceed " + maxLen + " characters");
+        }
+        return trimmed;
+    }
+
+    private static long requirePositiveNumber(Object raw, String field) {
+        if (raw instanceof Number n && n.longValue() > 0) {
+            return n.longValue();
+        }
+        if (raw instanceof String s && !s.isBlank()) {
+            try {
+                long parsed = Long.parseLong(s.trim());
+                if (parsed > 0) return parsed;
+            } catch (NumberFormatException ignored) {}
+        }
+        throw new ConnectorValidationException(field + " must be a positive integer");
+    }
+
+    private static List<String> parseStringList(Object raw) {
+        List<String> out = new ArrayList<>();
+        if (raw instanceof List<?> list) {
+            for (Object item : list) {
+                if (item != null && !String.valueOf(item).isBlank()) {
+                    out.add(String.valueOf(item).trim());
+                }
+            }
+        } else if (raw instanceof String s && !s.isBlank()) {
+            for (String part : s.split(",")) {
+                if (!part.isBlank()) out.add(part.trim());
+            }
+        }
+        return out;
+    }
+
+    private static String encode(String value) {
+        return URLEncoder.encode(value, StandardCharsets.UTF_8);
     }
 
     private static String extractRepositoryFullName(Map<String, Object> payload) {

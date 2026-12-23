@@ -34,6 +34,27 @@ public class ConnectorService {
     private final ConnectorDeliveryDispatcher deliveryDispatcher;
     private final Map<ConnectorProviderType, ConnectorProviderHandler> handlers;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.orynx.orchestrator.hitl.HumanWaitRepository humanWaitRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.orynx.orchestrator.workflow.event.WorkflowEventRecorder workflowEventRecorder;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private MicrosoftOAuthService microsoftOAuthService;
+
+    void setHumanWaitRepository(com.orynx.orchestrator.hitl.HumanWaitRepository humanWaitRepository) {
+        this.humanWaitRepository = humanWaitRepository;
+    }
+
+    void setWorkflowEventRecorder(com.orynx.orchestrator.workflow.event.WorkflowEventRecorder workflowEventRecorder) {
+        this.workflowEventRecorder = workflowEventRecorder;
+    }
+
+    void setMicrosoftOAuthService(MicrosoftOAuthService microsoftOAuthService) {
+        this.microsoftOAuthService = microsoftOAuthService;
+    }
+
     public ConnectorService(
             ConnectorConnectionRepository connectionRepository,
             ConnectorSubscriptionRepository subscriptionRepository,
@@ -74,16 +95,6 @@ public class ConnectorService {
                 ));
             }
         }
-        // Architecture compatibility slot for Microsoft Excel / OneDrive (explicitly not advertised as live)
-        list.add(new ConnectorDtos.ProviderDescriptorResponse(
-                "MICROSOFT_ONEDRIVE",
-                "Microsoft Excel / OneDrive",
-                "COMPATIBLE_NOT_IMPLEMENTED",
-                "POLLING",
-                List.of("OAUTH2"),
-                List.of(),
-                "Shared connector architecture ready; deferred until initial 5 connectors are verified"
-        ));
         return list;
     }
 
@@ -174,65 +185,372 @@ public class ConnectorService {
             String operation,
             Map<String, Object> parameters
     ) {
+        return executeGoogleOperation(userId, connectionId, operation, parameters, null);
+    }
+
+    public Map<String, Object> executeGoogleOperation(
+            Long userId,
+            Long connectionId,
+            String operation,
+            Map<String, Object> parameters,
+            Long executionId
+    ) {
         ConnectorConnection connection = connectionRepository.findByIdAndUserId(connectionId, userId)
                 .orElseThrow(() -> new ConnectorNotFoundException("Connector connection not found"));
+
+        if (operation != null && operation.startsWith("SLACK_")) {
+            return executeSlackOperation(userId, connection, operation, parameters, executionId);
+        }
+
+        if (operation != null && operation.startsWith("GITHUB_")) {
+            return executeGitHubOperation(userId, connection, operation, parameters, executionId);
+        }
+
+        if (operation != null && (operation.startsWith("ONEDRIVE_") || operation.startsWith("EXCEL_"))) {
+            return executeMicrosoftOperation(userId, connection, operation, parameters, executionId);
+        }
+
+        if ("GMAIL_SEND_MESSAGE".equals(operation) || "GMAIL_REPLY_MESSAGE".equals(operation)) {
+            if (connection.getProvider() != ConnectorProviderType.GMAIL) {
+                throw new ConnectorValidationException("Connection " + connectionId + " is not a GMAIL connection");
+            }
+            verifyGmailSendScope(connection);
+            verifyHumanApprovalForOutboundAction(userId, executionId, operation, connectionId, parameters);
+        }
+
         String accessToken = googleOAuthService.getValidAccessToken(connection);
         Map<String, Object> params = parameters != null ? parameters : Map.of();
+        long startMs = System.currentTimeMillis();
+        boolean auditGmail = "GMAIL_SEND_MESSAGE".equals(operation) || "GMAIL_REPLY_MESSAGE".equals(operation);
+        try {
+            Map<String, Object> result = switch (operation) {
+                case "GMAIL_LIST_MESSAGES" -> {
+                    String query = Objects.toString(params.get("query"), "");
+                    GmailConnectorHandler handler = (GmailConnectorHandler) handlers.get(ConnectorProviderType.GMAIL);
+                    yield handler.listMessages(accessToken, query);
+                }
+                case "GMAIL_SEND_MESSAGE" -> {
+                    GmailConnectorHandler handler = (GmailConnectorHandler) handlers.get(ConnectorProviderType.GMAIL);
+                    yield handler.sendMessage(accessToken, params);
+                }
+                case "GMAIL_REPLY_MESSAGE" -> {
+                    GmailConnectorHandler handler = (GmailConnectorHandler) handlers.get(ConnectorProviderType.GMAIL);
+                    yield handler.replyToMessage(accessToken, params);
+                }
+                case "GOOGLE_SHEETS_CREATE_SPREADSHEET" -> {
+                    String title = Objects.toString(params.get("title"), "").trim();
+                    if (title.isBlank()) throw new ConnectorValidationException("title is required");
+                    GoogleSheetsConnectorHandler handler = (GoogleSheetsConnectorHandler) handlers.get(ConnectorProviderType.GOOGLE_SHEETS);
+                    yield handler.createSpreadsheet(title, accessToken);
+                }
+                case "GOOGLE_SHEETS_UPDATE_VALUES" -> {
+                    String spreadsheetId = Objects.toString(params.get("spreadsheetId"), "").trim();
+                    String range = Objects.toString(params.get("range"), "").trim();
+                    if (spreadsheetId.isBlank() || range.isBlank()) throw new ConnectorValidationException("spreadsheetId and range are required");
+                    List<List<Object>> values = params.get("values") instanceof List<?> rows
+                            ? rows.stream()
+                                    .map(row -> row instanceof List<?> r
+                                            ? r.stream().map(Object::toString).map(value -> (Object) value).toList()
+                                            : List.<Object>of())
+                                    .toList()
+                            : List.of();
+                    GoogleSheetsConnectorHandler handler = (GoogleSheetsConnectorHandler) handlers.get(ConnectorProviderType.GOOGLE_SHEETS);
+                    yield handler.updateValues(spreadsheetId, range, values, accessToken);
+                }
+                case "GOOGLE_SHEETS_READ_VALUES" -> {
+                    String spreadsheetId = Objects.toString(params.get("spreadsheetId"), "").trim();
+                    String range = Objects.toString(params.get("range"), "").trim();
+                    if (spreadsheetId.isBlank() || range.isBlank()) throw new ConnectorValidationException("spreadsheetId and range are required");
+                    GoogleSheetsConnectorHandler handler = (GoogleSheetsConnectorHandler) handlers.get(ConnectorProviderType.GOOGLE_SHEETS);
+                    yield handler.readValues(spreadsheetId, range, accessToken);
+                }
+                case "GOOGLE_DRIVE_CREATE_TEXT_FILE" -> {
+                    String name = Objects.toString(params.get("name"), "").trim();
+                    String content = Objects.toString(params.get("content"), "");
+                    if (name.isBlank()) throw new ConnectorValidationException("name is required");
+                    GoogleDriveConnectorHandler handler = (GoogleDriveConnectorHandler) handlers.get(ConnectorProviderType.GOOGLE_DRIVE);
+                    yield handler.createTextFile(name, content, accessToken);
+                }
+                case "GOOGLE_DRIVE_GET_METADATA" -> {
+                    String fileId = Objects.toString(params.get("fileId"), "").trim();
+                    if (fileId.isBlank()) throw new ConnectorValidationException("fileId is required");
+                    GoogleDriveConnectorHandler handler = (GoogleDriveConnectorHandler) handlers.get(ConnectorProviderType.GOOGLE_DRIVE);
+                    yield handler.getFileMetadata(fileId, accessToken);
+                }
+                case "GOOGLE_DRIVE_GET_CONTENT" -> {
+                    String fileId = Objects.toString(params.get("fileId"), "").trim();
+                    if (fileId.isBlank()) throw new ConnectorValidationException("fileId is required");
+                    GoogleDriveConnectorHandler handler = (GoogleDriveConnectorHandler) handlers.get(ConnectorProviderType.GOOGLE_DRIVE);
+                    yield handler.getFileContent(fileId, accessToken);
+                }
+                default -> throw new ConnectorValidationException("Unsupported Google connector operation: " + operation);
+            };
+            if (auditGmail) {
+                recordConnectorAudit(executionId, "GMAIL", operation, connectionId, params, "SUCCESS", System.currentTimeMillis() - startMs, null);
+            }
+            return result;
+        } catch (RuntimeException ex) {
+            if (auditGmail) {
+                recordConnectorAudit(executionId, "GMAIL", operation, connectionId, params, "FAILURE", System.currentTimeMillis() - startMs, ex.getMessage());
+            }
+            throw ex;
+        }
+    }
 
-        return switch (operation) {
-            case "GMAIL_LIST_MESSAGES" -> {
-                String query = Objects.toString(params.get("query"), "");
-                GmailConnectorHandler handler = (GmailConnectorHandler) handlers.get(ConnectorProviderType.GMAIL);
-                yield handler.listMessages(accessToken, query);
-            }
-            case "GOOGLE_SHEETS_CREATE_SPREADSHEET" -> {
-                String title = Objects.toString(params.get("title"), "").trim();
-                if (title.isBlank()) throw new ConnectorValidationException("title is required");
-                GoogleSheetsConnectorHandler handler = (GoogleSheetsConnectorHandler) handlers.get(ConnectorProviderType.GOOGLE_SHEETS);
-                yield handler.createSpreadsheet(title, accessToken);
-            }
-            case "GOOGLE_SHEETS_UPDATE_VALUES" -> {
-                String spreadsheetId = Objects.toString(params.get("spreadsheetId"), "").trim();
-                String range = Objects.toString(params.get("range"), "").trim();
-                if (spreadsheetId.isBlank() || range.isBlank()) throw new ConnectorValidationException("spreadsheetId and range are required");
-                List<List<Object>> values = params.get("values") instanceof List<?> rows
-                        ? rows.stream()
-                                .map(row -> row instanceof List<?> r
-                                        ? r.stream().map(Object::toString).map(value -> (Object) value).toList()
-                                        : List.<Object>of())
-                                .toList()
-                        : List.of();
-                GoogleSheetsConnectorHandler handler = (GoogleSheetsConnectorHandler) handlers.get(ConnectorProviderType.GOOGLE_SHEETS);
-                yield handler.updateValues(spreadsheetId, range, values, accessToken);
-            }
-            case "GOOGLE_SHEETS_READ_VALUES" -> {
-                String spreadsheetId = Objects.toString(params.get("spreadsheetId"), "").trim();
-                String range = Objects.toString(params.get("range"), "").trim();
-                if (spreadsheetId.isBlank() || range.isBlank()) throw new ConnectorValidationException("spreadsheetId and range are required");
-                GoogleSheetsConnectorHandler handler = (GoogleSheetsConnectorHandler) handlers.get(ConnectorProviderType.GOOGLE_SHEETS);
-                yield handler.readValues(spreadsheetId, range, accessToken);
-            }
-            case "GOOGLE_DRIVE_CREATE_TEXT_FILE" -> {
-                String name = Objects.toString(params.get("name"), "").trim();
-                String content = Objects.toString(params.get("content"), "");
-                if (name.isBlank()) throw new ConnectorValidationException("name is required");
-                GoogleDriveConnectorHandler handler = (GoogleDriveConnectorHandler) handlers.get(ConnectorProviderType.GOOGLE_DRIVE);
-                yield handler.createTextFile(name, content, accessToken);
-            }
-            case "GOOGLE_DRIVE_GET_METADATA" -> {
-                String fileId = Objects.toString(params.get("fileId"), "").trim();
-                if (fileId.isBlank()) throw new ConnectorValidationException("fileId is required");
-                GoogleDriveConnectorHandler handler = (GoogleDriveConnectorHandler) handlers.get(ConnectorProviderType.GOOGLE_DRIVE);
-                yield handler.getFileMetadata(fileId, accessToken);
-            }
-            case "GOOGLE_DRIVE_GET_CONTENT" -> {
-                String fileId = Objects.toString(params.get("fileId"), "").trim();
-                if (fileId.isBlank()) throw new ConnectorValidationException("fileId is required");
-                GoogleDriveConnectorHandler handler = (GoogleDriveConnectorHandler) handlers.get(ConnectorProviderType.GOOGLE_DRIVE);
-                yield handler.getFileContent(fileId, accessToken);
-            }
-            default -> throw new ConnectorValidationException("Unsupported Google connector operation: " + operation);
+    private Map<String, Object> executeSlackOperation(
+            Long userId,
+            ConnectorConnection connection,
+            String operation,
+            Map<String, Object> parameters,
+            Long executionId
+    ) {
+        if (connection.getProvider() != ConnectorProviderType.SLACK) {
+            throw new ConnectorValidationException("Connection " + connection.getId() + " is not a SLACK connection");
+        }
+        if (connection.getStatus() != ConnectorConnectionStatus.ACTIVE) {
+            throw new ConnectorUnauthorizedException("Slack connection is not active (" + connection.getStatus() + ")");
+        }
+        String requiredScope = "SLACK_ADD_REACTION".equals(operation) ? "reactions:write" : "chat:write";
+        List<String> scopes = parseList(connection.getScopes());
+        if (!scopes.contains(requiredScope)) {
+            throw new ConnectorUnauthorizedException(
+                    "SLACK connection lacks required '" + requiredScope + "' OAuth scope");
+        }
+        verifyHumanApprovalForOutboundAction(userId, executionId, operation, connection.getId(), parameters);
+
+        Map<String, Object> creds = credentialService.decryptCredentials(connection);
+        String botToken = Objects.toString(creds.get("botToken"), Objects.toString(creds.get("accessToken"), "")).trim();
+        if (botToken.isBlank()) {
+            throw new ConnectorUnauthorizedException("Slack connection is missing bot/access token");
+        }
+        SlackConnectorHandler handler = (SlackConnectorHandler) handlers.get(ConnectorProviderType.SLACK);
+        Map<String, Object> params = parameters != null ? parameters : Map.of();
+        long startMs = System.currentTimeMillis();
+        try {
+            Map<String, Object> result = switch (operation) {
+                case "SLACK_POST_MESSAGE" -> handler.postMessage(botToken, params);
+                case "SLACK_REPLY_MESSAGE" -> handler.replyMessage(botToken, params);
+                case "SLACK_UPDATE_MESSAGE" -> handler.updateMessage(botToken, params);
+                case "SLACK_ADD_REACTION" -> handler.addReaction(botToken, params);
+                default -> throw new ConnectorValidationException("Unsupported Slack connector operation: " + operation);
+            };
+            recordConnectorAudit(executionId, "SLACK", operation, connection.getId(), params, "SUCCESS", System.currentTimeMillis() - startMs, null);
+            return result;
+        } catch (RuntimeException ex) {
+            recordConnectorAudit(executionId, "SLACK", operation, connection.getId(), params, "FAILURE", System.currentTimeMillis() - startMs, ex.getMessage());
+            throw ex;
+        }
+    }
+
+    private Map<String, Object> executeGitHubOperation(
+            Long userId,
+            ConnectorConnection connection,
+            String operation,
+            Map<String, Object> parameters,
+            Long executionId
+    ) {
+        if (connection.getProvider() != ConnectorProviderType.GITHUB) {
+            throw new ConnectorValidationException("Connection " + connection.getId() + " is not a GITHUB connection");
+        }
+        if (connection.getStatus() != ConnectorConnectionStatus.ACTIVE) {
+            throw new ConnectorUnauthorizedException("GitHub connection is not active (" + connection.getStatus() + ")");
+        }
+        verifyHumanApprovalForOutboundAction(userId, executionId, operation, connection.getId(), parameters);
+
+        Map<String, Object> creds = credentialService.decryptCredentials(connection);
+        String token = Objects.toString(creds.get("accessToken"), Objects.toString(creds.get("token"), "")).trim();
+        if (token.isBlank()) {
+            throw new ConnectorUnauthorizedException("GitHub connection is missing access token");
+        }
+        GitHubConnectorHandler handler = (GitHubConnectorHandler) handlers.get(ConnectorProviderType.GITHUB);
+        Map<String, Object> params = parameters != null ? parameters : Map.of();
+        long startMs = System.currentTimeMillis();
+        try {
+            Map<String, Object> result = switch (operation) {
+                case "GITHUB_CREATE_ISSUE" -> handler.createIssue(token, params);
+                case "GITHUB_COMMENT_ISSUE" -> handler.commentIssue(token, params);
+                case "GITHUB_ADD_LABELS" -> handler.addLabels(token, params);
+                case "GITHUB_CREATE_PULL_REQUEST_REVIEW" -> handler.createPullRequestReview(token, params);
+                default -> throw new ConnectorValidationException("Unsupported GitHub connector operation: " + operation);
+            };
+            recordConnectorAudit(executionId, "GITHUB", operation, connection.getId(), params, "SUCCESS", System.currentTimeMillis() - startMs, null);
+            return result;
+        } catch (RuntimeException ex) {
+            recordConnectorAudit(executionId, "GITHUB", operation, connection.getId(), params, "FAILURE", System.currentTimeMillis() - startMs, ex.getMessage());
+            throw ex;
+        }
+    }
+
+    private Map<String, Object> executeMicrosoftOperation(
+            Long userId,
+            ConnectorConnection connection,
+            String operation,
+            Map<String, Object> parameters,
+            Long executionId
+    ) {
+        if (connection.getProvider() != ConnectorProviderType.MICROSOFT_ONEDRIVE) {
+            throw new ConnectorValidationException("Connection " + connection.getId() + " is not a MICROSOFT_ONEDRIVE connection");
+        }
+        if (connection.getStatus() != ConnectorConnectionStatus.ACTIVE) {
+            throw new ConnectorUnauthorizedException("Microsoft connection is not active (" + connection.getStatus() + ")");
+        }
+        boolean mutating = switch (operation) {
+            case "ONEDRIVE_UPLOAD_FILE", "ONEDRIVE_CREATE_FOLDER",
+                    "EXCEL_WRITE_RANGE", "EXCEL_APPEND_ROWS", "EXCEL_CREATE_WORKBOOK" -> true;
+            default -> false;
         };
+        List<String> scopes = parseList(connection.getScopes());
+        boolean hasScope = mutating
+                ? scopes.contains("Files.ReadWrite") || scopes.contains("Files.ReadWrite.All")
+                : scopes.contains("Files.Read") || scopes.contains("Files.ReadWrite")
+                        || scopes.contains("Files.Read.All") || scopes.contains("Files.ReadWrite.All");
+        if (!hasScope) {
+            throw new ConnectorUnauthorizedException(
+                    "Microsoft connection lacks required " + (mutating ? "'Files.ReadWrite'" : "'Files.Read'") + " OAuth scope");
+        }
+        if (mutating) {
+            verifyHumanApprovalForOutboundAction(userId, executionId, operation, connection.getId(), parameters);
+        }
+        if (microsoftOAuthService == null) {
+            throw new IllegalStateException("MicrosoftOAuthService unavailable");
+        }
+        String accessToken = microsoftOAuthService.getValidAccessToken(connection);
+        MicrosoftGraphConnectorHandler handler =
+                (MicrosoftGraphConnectorHandler) handlers.get(ConnectorProviderType.MICROSOFT_ONEDRIVE);
+        Map<String, Object> params = parameters != null ? parameters : Map.of();
+        long startMs = System.currentTimeMillis();
+        try {
+            Map<String, Object> result = switch (operation) {
+                case "ONEDRIVE_LIST_FILES" -> handler.listFiles(accessToken, params);
+                case "ONEDRIVE_GET_FILE" -> handler.getFile(accessToken, params);
+                case "ONEDRIVE_UPLOAD_FILE" -> handler.uploadFile(accessToken, params);
+                case "ONEDRIVE_CREATE_FOLDER" -> handler.createFolder(accessToken, params);
+                case "ONEDRIVE_SEARCH_FILES" -> handler.searchFiles(accessToken, params);
+                case "EXCEL_LIST_WORKSHEETS" -> handler.listWorksheets(accessToken, params);
+                case "EXCEL_READ_RANGE" -> handler.readRange(accessToken, params);
+                case "EXCEL_WRITE_RANGE" -> handler.writeRange(accessToken, params);
+                case "EXCEL_APPEND_ROWS" -> handler.appendRows(accessToken, params);
+                case "EXCEL_CREATE_WORKBOOK" -> handler.createWorkbook(accessToken, params);
+                default -> throw new ConnectorValidationException("Unsupported Microsoft connector operation: " + operation);
+            };
+            if (mutating) {
+                recordConnectorAudit(executionId, "MICROSOFT_ONEDRIVE", operation, connection.getId(), params, "SUCCESS", System.currentTimeMillis() - startMs, null);
+            }
+            return result;
+        } catch (RuntimeException ex) {
+            if (mutating) {
+                recordConnectorAudit(executionId, "MICROSOFT_ONEDRIVE", operation, connection.getId(), params, "FAILURE", System.currentTimeMillis() - startMs, ex.getMessage());
+            }
+            throw ex;
+        }
+    }
+
+    private void verifyGmailSendScope(ConnectorConnection connection) {
+        List<String> scopes = parseList(connection.getScopes());
+        boolean allowed = scopes.stream().anyMatch(s ->
+                "https://www.googleapis.com/auth/gmail.send".equals(s)
+                        || "https://www.googleapis.com/auth/gmail.compose".equals(s)
+                        || "https://mail.google.com/".equals(s));
+        if (!allowed) {
+            throw new ConnectorUnauthorizedException(
+                    "GMAIL connection lacks required 'https://www.googleapis.com/auth/gmail.send' OAuth scope");
+        }
+    }
+
+    public static String computeActionHash(String operation, Long connectionId, Map<String, Object> parameters) {
+        try {
+            TreeMap<String, Object> canonical = new TreeMap<>();
+            if (parameters != null) {
+                canonical.putAll(parameters);
+            }
+            String raw = operation + "|" + connectionId + "|" + JSON_MAPPER.writeValueAsString(canonical);
+            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+            return java.util.HexFormat.of().formatHex(md.digest(raw.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        } catch (Exception e) {
+            throw new IllegalStateException("Failed to compute connector action hash", e);
+        }
+    }
+
+    private void verifyHumanApprovalForOutboundAction(
+            Long userId,
+            Long executionId,
+            String operation,
+            Long connectionId,
+            Map<String, Object> parameters
+    ) {
+        if (executionId == null) {
+            throw new ConnectorConflictException(
+                    operation + " requires executionId with an APPROVED human-in-the-loop approval");
+        }
+        if (humanWaitRepository == null) {
+            throw new ConnectorConflictException(
+                    "Human-in-the-loop approval repository unavailable; refusing " + operation);
+        }
+        String expectedHash = computeActionHash(operation, connectionId, parameters);
+        List<com.orynx.orchestrator.hitl.HumanWait> approvals = humanWaitRepository
+                .findByExecutionIdAndStatus(executionId, com.orynx.orchestrator.hitl.HumanWaitStatus.APPROVED)
+                .stream()
+                .filter(w -> w.getWaitType() == com.orynx.orchestrator.hitl.HumanWaitType.APPROVAL
+                        && Objects.equals(w.getUserId(), userId))
+                .toList();
+        if (approvals.isEmpty()) {
+            throw new ConnectorConflictException(
+                    operation + " requires an APPROVED human-in-the-loop approval for execution " + executionId);
+        }
+        for (com.orynx.orchestrator.hitl.HumanWait wait : approvals) {
+            Map<String, Object> decision = parseMap(wait.getDecisionPayloadJson());
+            Object approvedOp = decision.get("approvedOperation");
+            Object approvedHash = decision.get("approvedActionHash");
+            if (approvedOp != null && !operation.equals(String.valueOf(approvedOp))) {
+                continue;
+            }
+            if (approvedHash != null && !expectedHash.equals(String.valueOf(approvedHash))) {
+                continue;
+            }
+            return;
+        }
+        throw new ConnectorConflictException(
+                "Approval does not match requested operation/parameters for " + operation + " (execution " + executionId + ")");
+    }
+
+    private void recordConnectorAudit(
+            Long executionId,
+            String provider,
+            String operation,
+            Long connectionId,
+            Map<String, Object> parameters,
+            String outcome,
+            long durationMs,
+            String errorMessage
+    ) {
+        if (workflowEventRecorder == null || executionId == null) {
+            return;
+        }
+        try {
+            Map<String, Object> metadata = new LinkedHashMap<>();
+            metadata.put("provider", provider);
+            metadata.put("operation", operation);
+            metadata.put("connectionId", connectionId);
+            metadata.put("actionHash", computeActionHash(operation, connectionId, parameters));
+            metadata.put("durationMs", durationMs);
+            if (errorMessage != null && !errorMessage.isBlank()) {
+                metadata.put("error", errorMessage.length() > 300 ? errorMessage.substring(0, 300) : errorMessage);
+            }
+            workflowEventRecorder.record(
+                    com.orynx.orchestrator.workflow.event.WorkflowEventRecorder.RecordRequest.builder()
+                            .executionId(executionId)
+                            .eventType("CONNECTOR_ACTION_" + outcome)
+                            .eventCategory("CONNECTOR")
+                            .sourceService("orchestrator-service")
+                            .actorType("CONNECTOR")
+                            .outcome(outcome)
+                            .message(provider + " " + operation + " -> " + outcome + " (" + durationMs + "ms)")
+                            .metadata(metadata)
+                            .build()
+            );
+        } catch (Exception ex) {
+            log.warn("Failed to record connector audit event for {} {}: {}", provider, operation, ex.getMessage());
+        }
     }
 
     @Transactional

@@ -89,6 +89,9 @@ public class ExecutionEventConsumer {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.orynx.orchestrator.chain.WorkflowChainDispatcher workflowChainDispatcher;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.orynx.orchestrator.httptrigger.HttpTriggerExecutionWaiter httpTriggerExecutionWaiter;
+
     @org.springframework.beans.factory.annotation.Value("${orynx.chain.after-commit-wakeup:true}")
     private boolean chainAfterCommitWakeup = true;
 
@@ -650,6 +653,23 @@ public class ExecutionEventConsumer {
 
         if (workflowAdmissionController != null && remainingRunning == 0) {
             workflowAdmissionController.release(workflow.getId(), workflow.getUserId());
+        }
+
+        if (execution != null && execution.getId() != null && httpTriggerExecutionWaiter != null) {
+            final Long completedExecId = execution.getId();
+            final WorkflowStatus completedStatus = targetStatus;
+            if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
+                org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                        new org.springframework.transaction.support.TransactionSynchronization() {
+                            @Override
+                            public void afterCommit() {
+                                httpTriggerExecutionWaiter.notifyCompleted(completedExecId, completedStatus);
+                            }
+                        }
+                );
+            } else {
+                httpTriggerExecutionWaiter.notifyCompleted(completedExecId, completedStatus);
+            }
         }
 
         if (targetStatus == WorkflowStatus.COMPLETED

@@ -188,7 +188,7 @@ class ConnectorPlatformPostgreSqlTest {
                 .andExpect(jsonPath("$[?(@.provider=='GOOGLE_SHEETS' && @.status=='SUPPORTED')]").exists())
                 .andExpect(jsonPath("$[?(@.provider=='GOOGLE_DRIVE' && @.status=='SUPPORTED')]").exists())
                 .andExpect(jsonPath("$[?(@.provider=='SLACK' && @.status=='SUPPORTED')]").exists())
-                .andExpect(jsonPath("$[?(@.provider=='MICROSOFT_ONEDRIVE' && @.status=='COMPATIBLE_NOT_IMPLEMENTED')]").exists());
+                .andExpect(jsonPath("$[?(@.provider=='MICROSOFT_ONEDRIVE' && @.status=='SUPPORTED')]").exists());
 
         // 3. Create GitHub connection — credentials encrypted at rest, never returned in response
         MvcResult connRes = mockMvc.perform(post("/api/v1/connectors/connections")

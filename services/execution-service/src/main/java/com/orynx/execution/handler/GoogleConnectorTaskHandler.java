@@ -74,6 +74,12 @@ public class GoogleConnectorTaskHandler implements TaskHandler {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("operation", operation);
         body.put("parameters", parameters);
+        if (context.getRunExecutionId() != null) {
+            body.put("executionId", context.getRunExecutionId());
+        }
+        if (context.getTaskKey() != null && !context.getTaskKey().isBlank()) {
+            body.put("taskKey", context.getTaskKey());
+        }
 
         try {
             HttpRequest.Builder builder = HttpRequest.newBuilder()

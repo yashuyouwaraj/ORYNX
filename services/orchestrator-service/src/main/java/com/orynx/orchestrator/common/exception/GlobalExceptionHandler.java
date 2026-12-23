@@ -25,6 +25,7 @@ import com.orynx.orchestrator.webhook.WebhookTriggerConflictException;
 import com.orynx.orchestrator.webhook.WebhookTriggerNotFoundException;
 import com.orynx.orchestrator.webhook.WebhookUnauthorizedException;
 import com.orynx.orchestrator.webhook.WebhookValidationException;
+import com.orynx.orchestrator.httptrigger.HttpTriggerException;
 import com.orynx.orchestrator.coordination.admission.WorkflowAdmissionException;
 import com.orynx.orchestrator.outbox.OutboxAdminForbiddenException;
 import com.orynx.orchestrator.outbox.OutboxEventNotFoundException;
@@ -52,6 +53,19 @@ import java.time.Instant;
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
+
+    @ExceptionHandler(HttpTriggerException.class)
+    public ResponseEntity<ApiErrorResponse> handleHttpTriggerException(HttpTriggerException ex, HttpServletRequest request) {
+        return ResponseEntity.status(ex.getStatus()).body(
+                ApiErrorResponse.builder()
+                        .timestamp(Instant.now().toString())
+                        .status(ex.getStatus().value())
+                        .error(ex.getMessage())
+                        .path(request.getRequestURI())
+                        .requestId(request.getHeader("X-Request-ID"))
+                        .build()
+        );
+    }
 
     @ExceptionHandler(WorkflowAdmissionException.class)
     public ResponseEntity<ApiErrorResponse> handleWorkflowAdmission(WorkflowAdmissionException ex, HttpServletRequest request) {

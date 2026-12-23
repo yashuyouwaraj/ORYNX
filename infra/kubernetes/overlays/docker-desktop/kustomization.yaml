@@ -31,22 +31,22 @@ images:
     digest: sha256:47d029cea432b109b3570242ddcede97da1bee5d5be30e6d0633f9bcf6d9011f
   - name: orynx/frontend
     newName: orynx-frontend
-    digest: sha256:455feddf0cc89fe7bec6e973ae676d2a2f3502f16e50ec465727b830406d7876
+    digest: sha256:25776a665b5f5fc961a9ac07c9ab3327d08be0d0abcca3ed90be9e19d30c6137
   - name: orynx/gateway-service
     newName: orynx-gateway-service
-    digest: sha256:0c4739616a912eeb4c09ca7b11027fab2cb9f386373aa91f14a5c8726f15a77e
+    digest: sha256:2126bb5b68e0bc1ffa1144356cd877d82d34d7d2ae4df831b568ac7327de7dd1
   - name: orynx/memory-service
     newName: orynx-memory-service
     digest: sha256:bd02d02172871d534857a4f2ab0ed697b026cff6ee58bbdac5cc64a87f58e36f
   - name: orynx/orchestrator-service
     newName: orynx-orchestrator-service
-    digest: sha256:932b3fc9852934313bef4bf43b1e54442b69569a5bf68b501a4993894a94e927
+    digest: sha256:447542dbd4bf6d7e85636b0ae06ca1c340034341c24b6e0472868a288029549a
   - name: orynx/planning-service
     newName: orynx-planning-service
     digest: sha256:b4c3de58243fd1f0ddf6ed7f96f542496781eb670d404039986cc9c0f1a5560f
   - name: orynx/realtime-service
     newName: orynx-realtime-service
-    digest: sha256:72a6c079135de540c8814d7fb4c2a75a1c53ea68795f61c495ee1830b6334c74
+    digest: sha256:35b5d2311f65c71b34f06e0bebca529f3a158d5c6b9ba82209eb6782485c103a
 
 patches:
   - path: patches/namespace.yaml

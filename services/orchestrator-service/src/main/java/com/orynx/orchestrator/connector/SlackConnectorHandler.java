@@ -6,11 +6,17 @@ import org.springframework.stereotype.Component;
 
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
+import java.net.URI;
 import java.net.URLDecoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.*;
+import java.util.regex.Pattern;
 
 /**
  * Slack Events API & Slash Command connector handler.
@@ -22,9 +28,29 @@ public class SlackConnectorHandler implements ConnectorProviderHandler {
 
     public static final String EVENT_MESSAGE_RECEIVED = "slack.message.received";
     public static final String EVENT_COMMAND_RECEIVED = "slack.command.received";
+    private static final String SLACK_API_BASE = "https://slack.com/api";
+    private static final Pattern CHANNEL_PATTERN = Pattern.compile("^[CDG][A-Z0-9]{6,20}$");
+    private static final Pattern TS_PATTERN = Pattern.compile("^\\d{9,12}\\.\\d{4,8}$");
+    private static final Pattern EMOJI_PATTERN = Pattern.compile("^[a-z0-9_+.-]{1,64}$");
+    private static final int MAX_TEXT_LENGTH = 40_000;
     private static final long REPLAY_WINDOW_SECONDS = 300L;
     private static final ObjectMapper JSON_MAPPER = new ObjectMapper();
     private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {};
+
+    public interface HttpExecutor {
+        HttpResponse<String> send(HttpRequest request) throws Exception;
+    }
+
+    private HttpExecutor httpExecutor;
+
+    public SlackConnectorHandler() {
+        HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
+        this.httpExecutor = req -> client.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+    }
+
+    void setHttpExecutor(HttpExecutor httpExecutor) {
+        this.httpExecutor = httpExecutor;
+    }
 
     @Override
     public ConnectorProviderType providerType() {
@@ -234,6 +260,210 @@ public class SlackConnectorHandler implements ConnectorProviderHandler {
         out.put("receivedAt", Instant.now().toString());
         if (sampleOverrides != null) out.putAll(sampleOverrides);
         return out;
+    }
+
+    public Map<String, Object> postMessage(String botToken, Map<String, Object> params) {
+        String channel = requireValidChannel(params.get("channel"));
+        String text = requireValidText(params.get("text"));
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("channel", channel);
+        payload.put("text", text);
+        if (params.get("blocks") instanceof List<?> blocks && !blocks.isEmpty()) {
+            payload.put("blocks", blocks);
+        }
+        String threadTs = stringVal(params.get("threadTs"));
+        if (threadTs != null && !threadTs.isBlank()) {
+            payload.put("thread_ts", requireValidTs(threadTs, "threadTs"));
+        }
+        if (Boolean.TRUE.equals(params.get("replyBroadcast"))) {
+            payload.put("reply_broadcast", true);
+        }
+        Map<String, Object> resp = postSlackJson(SLACK_API_BASE + "/chat.postMessage", payload, botToken, false);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("provider", "SLACK");
+        out.put("operation", "SLACK_POST_MESSAGE");
+        out.put("channel", Objects.toString(resp.get("channel"), channel));
+        out.put("ts", resp.get("ts"));
+        out.put("threadTs", payload.get("thread_ts"));
+        out.put("sentAt", Instant.now().toString());
+        return out;
+    }
+
+    public Map<String, Object> replyMessage(String botToken, Map<String, Object> params) {
+        String channel = requireValidChannel(params.get("channel"));
+        String threadTs = requireValidTs(stringVal(params.get("threadTs")), "threadTs");
+        String text = requireValidText(params.get("text"));
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("channel", channel);
+        payload.put("thread_ts", threadTs);
+        payload.put("text", text);
+        if (params.get("blocks") instanceof List<?> blocks && !blocks.isEmpty()) {
+            payload.put("blocks", blocks);
+        }
+        if (Boolean.TRUE.equals(params.get("replyBroadcast"))) {
+            payload.put("reply_broadcast", true);
+        }
+        Map<String, Object> resp = postSlackJson(SLACK_API_BASE + "/chat.postMessage", payload, botToken, false);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("provider", "SLACK");
+        out.put("operation", "SLACK_REPLY_MESSAGE");
+        out.put("channel", Objects.toString(resp.get("channel"), channel));
+        out.put("ts", resp.get("ts"));
+        out.put("threadTs", threadTs);
+        out.put("sentAt", Instant.now().toString());
+        return out;
+    }
+
+    public Map<String, Object> updateMessage(String botToken, Map<String, Object> params) {
+        String channel = requireValidChannel(params.get("channel"));
+        String ts = requireValidTs(stringVal(params.get("ts")), "ts");
+        String text = requireValidText(params.get("text"));
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("channel", channel);
+        payload.put("ts", ts);
+        payload.put("text", text);
+        if (params.get("blocks") instanceof List<?> blocks && !blocks.isEmpty()) {
+            payload.put("blocks", blocks);
+        }
+        Map<String, Object> resp = postSlackJson(SLACK_API_BASE + "/chat.update", payload, botToken, false);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("provider", "SLACK");
+        out.put("operation", "SLACK_UPDATE_MESSAGE");
+        out.put("channel", Objects.toString(resp.get("channel"), channel));
+        out.put("ts", Objects.toString(resp.get("ts"), ts));
+        out.put("updatedAt", Instant.now().toString());
+        return out;
+    }
+
+    public Map<String, Object> addReaction(String botToken, Map<String, Object> params) {
+        String channel = requireValidChannel(params.get("channel"));
+        String ts = requireValidTs(stringVal(params.get("ts")), "ts");
+        String rawEmoji = stringVal(params.get("emoji"));
+        if (rawEmoji == null || rawEmoji.isBlank()) {
+            rawEmoji = stringVal(params.get("name"));
+        }
+        String emoji = normalizeAndValidateEmoji(rawEmoji);
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("channel", channel);
+        payload.put("timestamp", ts);
+        payload.put("name", emoji);
+        Map<String, Object> resp = postSlackJson(SLACK_API_BASE + "/reactions.add", payload, botToken, true);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("provider", "SLACK");
+        out.put("operation", "SLACK_ADD_REACTION");
+        out.put("channel", channel);
+        out.put("ts", ts);
+        out.put("emoji", emoji);
+        out.put("alreadyReacted", Boolean.TRUE.equals(resp.get("_alreadyReacted")));
+        out.put("reactedAt", Instant.now().toString());
+        return out;
+    }
+
+    private Map<String, Object> postSlackJson(String url, Map<String, Object> body, String botToken, boolean allowAlreadyReacted) {
+        if (botToken == null || botToken.isBlank()) {
+            throw new ConnectorUnauthorizedException("Slack bot/access token is missing");
+        }
+        try {
+            String json = JSON_MAPPER.writeValueAsString(body);
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(url))
+                    .timeout(Duration.ofSeconds(15))
+                    .header("Authorization", "Bearer " + botToken)
+                    .header("Content-Type", "application/json; charset=utf-8")
+                    .POST(HttpRequest.BodyPublishers.ofString(json, StandardCharsets.UTF_8))
+                    .build();
+            HttpResponse<String> response = httpExecutor.send(request);
+            int status = response.statusCode();
+            if (status == 401 || status == 403) {
+                throw new ConnectorUnauthorizedException("Slack API returned HTTP " + status);
+            }
+            if (status == 429) {
+                String retryAfter = response.headers().firstValue("Retry-After").orElse("unknown");
+                throw new RuntimeException("Slack API rate limited (429), Retry-After=" + retryAfter);
+            }
+            if (status < 200 || status >= 300) {
+                throw new RuntimeException("Slack API transient error HTTP " + status);
+            }
+            Map<String, Object> parsed = JSON_MAPPER.readValue(response.body(), MAP_TYPE);
+            if (!Boolean.TRUE.equals(parsed.get("ok"))) {
+                String err = Objects.toString(parsed.get("error"), "unknown_error");
+                if (allowAlreadyReacted && "already_reacted".equals(err)) {
+                    Map<String, Object> idem = new LinkedHashMap<>(parsed);
+                    idem.put("_alreadyReacted", true);
+                    return idem;
+                }
+                classifySlackError(err);
+            }
+            return parsed;
+        } catch (ConnectorUnauthorizedException | ConnectorValidationException | ConnectorNotFoundException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new RuntimeException("Slack API request failed: " + e.getMessage(), e);
+        }
+    }
+
+    private static void classifySlackError(String error) {
+        switch (error) {
+            case "invalid_auth", "token_revoked", "account_inactive", "not_authed", "missing_scope", "token_expired" ->
+                    throw new ConnectorUnauthorizedException("Slack API auth/scope error: " + error);
+            case "channel_not_found", "message_not_found", "thread_not_found", "not_in_channel" ->
+                    throw new ConnectorNotFoundException("Slack resource error: " + error);
+            case "ratelimited" ->
+                    throw new RuntimeException("Slack API rate limited (ratelimited)");
+            case "internal_error", "service_unavailable", "fatal_error" ->
+                    throw new RuntimeException("Slack API transient error: " + error);
+            default ->
+                    throw new ConnectorValidationException("Slack API rejected request: " + error);
+        }
+    }
+
+    private static String requireValidChannel(Object raw) {
+        String ch = stringVal(raw);
+        if (ch == null || ch.isBlank()) {
+            throw new ConnectorValidationException("channel is required");
+        }
+        String trimmed = ch.trim();
+        if (!CHANNEL_PATTERN.matcher(trimmed).matches()) {
+            throw new ConnectorValidationException("Invalid Slack channel ID format: " + trimmed);
+        }
+        return trimmed;
+    }
+
+    private static String requireValidTs(String raw, String field) {
+        if (raw == null || raw.isBlank()) {
+            throw new ConnectorValidationException(field + " is required");
+        }
+        String trimmed = raw.trim();
+        if (!TS_PATTERN.matcher(trimmed).matches()) {
+            throw new ConnectorValidationException("Invalid Slack timestamp in '" + field + "'");
+        }
+        return trimmed;
+    }
+
+    private static String requireValidText(Object raw) {
+        String text = stringVal(raw);
+        if (text == null || text.isBlank()) {
+            throw new ConnectorValidationException("text is required");
+        }
+        if (text.length() > MAX_TEXT_LENGTH) {
+            throw new ConnectorValidationException("text must not exceed " + MAX_TEXT_LENGTH + " characters");
+        }
+        return text;
+    }
+
+    private static String normalizeAndValidateEmoji(String raw) {
+        if (raw == null || raw.isBlank()) {
+            throw new ConnectorValidationException("emoji is required");
+        }
+        String cleaned = raw.trim();
+        if (cleaned.startsWith(":") && cleaned.endsWith(":") && cleaned.length() > 2) {
+            cleaned = cleaned.substring(1, cleaned.length() - 1);
+        }
+        cleaned = cleaned.toLowerCase(Locale.ROOT);
+        if (!EMOJI_PATTERN.matcher(cleaned).matches()) {
+            throw new ConnectorValidationException("Invalid Slack emoji name: " + raw);
+        }
+        return cleaned;
     }
 
     private static Map<String, String> parseForm(String raw) {
