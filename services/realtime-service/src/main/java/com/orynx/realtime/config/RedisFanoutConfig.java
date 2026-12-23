@@ -2,7 +2,6 @@ package com.orynx.realtime.config;
 
 import com.orynx.realtime.messaging.RealtimeFanoutService;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -17,7 +16,6 @@ import org.springframework.data.redis.listener.adapter.MessageListenerAdapter;
  */
 @Configuration
 @ConditionalOnProperty(name = "orynx.realtime.redis-fanout.enabled", havingValue = "true", matchIfMissing = true)
-@ConditionalOnBean(RedisConnectionFactory.class)
 public class RedisFanoutConfig {
 
     @Bean

@@ -31,7 +31,8 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
             "/api/v1/webhooks/ingest/",
             "/api/v1/forms/public/",
             "/api/v1/forms/submit/",
-            "/api/v1/connectors/ingress/"
+            "/api/v1/connectors/ingress/",
+            "/api/v1/http-triggers/invoke/"
     );
 
     private static final List<String> EXACT_PUBLIC_PATHS = List.of(

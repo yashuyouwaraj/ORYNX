@@ -39,6 +39,7 @@ public class UserContextFilter extends OncePerRequestFilter {
             "/api/v1/forms/public/",
             "/api/v1/forms/submit/",
             "/api/v1/connectors/ingress/",
+            "/api/v1/http-triggers/invoke/",
             "/ws"
     );
 

@@ -380,3 +380,145 @@ All management endpoints under `/api/v1/connectors` require Bearer JWT authentic
 - **Task Types (`DagValidator` + `TaskHandlerRegistry`)**: `IF_ELSE`, `SWITCH`, `MERGE`, `LOOP`, `WAIT`, `CALL_WORKFLOW`, `DATA_MAP`, `CSV_PARSE`, `HTML_EXTRACT`.
 - **Internal Call-Workflow Endpoint** (`POST /api/v1/internal/ownership/workflows/{targetWorkflowId}/call-workflow`): Protected by `X-Service-Auth` + `X-User-Id`; enforces owner isolation, cycle protection (self-invocation rejected), max chain depth `5`, and idempotent execution creation via `WorkflowService.startTriggeredExecution(..., "WORKFLOW_CHAIN")`.
 - **Durable Wait Resume**: `WAIT` nodes pause via `WorkflowExecutionPausedEvent` with `expectedSignalName = "timer_wait_<taskKey>"` and auto-resume via `HumanWaitTimeoutScanner` -> `HumanWaitService.expireTimedOutWaits` -> `WorkflowService.resumeExecution` without sleeping worker threads.
+
+
+### Synchronous HTTP Request/Response Triggers
+
+Kept strictly separate from asynchronous webhooks (`/api/v1/webhooks/ingest/{triggerKey}`).
+
+#### Management (JWT-authenticated, tenant-isolated)
+
+```text
+POST   http://localhost:8080/api/v1/http-triggers
+GET    http://localhost:8080/api/v1/http-triggers?workflowId={id}&page=0&size=20
+GET    http://localhost:8080/api/v1/http-triggers/{triggerId}
+PUT    http://localhost:8080/api/v1/http-triggers/{triggerId}
+POST   http://localhost:8080/api/v1/http-triggers/{triggerId}/enable
+POST   http://localhost:8080/api/v1/http-triggers/{triggerId}/disable
+POST   http://localhost:8080/api/v1/http-triggers/{triggerId}/rotate-key
+DELETE http://localhost:8080/api/v1/http-triggers/{triggerId}
+```
+
+#### Invocation (synchronous request/response)
+
+```text
+GET|POST|PUT|PATCH http://localhost:8080/api/v1/http-triggers/invoke/{triggerKey}
+```
+
+- **Auth modes:**
+  - `JWT`: `Authorization: Bearer <token>` (must match trigger owner; cross-tenant returns `403`).
+  - `API_KEY`: `X-Trigger-Key: <key>` (constant-time check; never placed in URL; returned once on create/rotate).
+- **Optional headers:** `Idempotency-Key` (deduplicates executions scoped to trigger), `X-Correlation-Id`.
+- **Responses:**
+  - `200..299` (configured `responseStatus`): workflow `COMPLETED`; headers `X-OrynX-Execution-Id`, `X-OrynX-Correlation-Id`; body `{ status, executionId, correlationId, workflowId, output }`.
+  - `502 Bad Gateway`: workflow `FAILED`/`CANCELLED` (history preserved).
+  - `504 Gateway Timeout`: exceeded `responseTimeoutMs` (1000–60000ms); execution continues in background and `executionId` is returned.
+  - `400/401/403/404/405`: invalid body/fields, auth failure, cross-tenant, missing trigger, wrong HTTP method.
+  - `429/503`: per-trigger `maxConcurrent` (1–50) exceeded, disabled trigger, or global waiter capacity reached.
+
+Create request example:
+
+```json
+{
+  "workflowId": 12,
+  "triggerKey": "order-calc",
+  "name": "Order Calc Sync",
+  "httpMethod": "POST",
+  "authMode": "API_KEY",
+  "responseStatus": 200,
+  "responseTimeoutMs": 15000,
+  "maxConcurrent": 10,
+  "responseFieldPath": "step1.total",
+  "requiredFields": ["orderId"]
+}
+```
+
+
+### Outbound Gmail Connector Actions (`GOOGLE_CONNECTOR` task type)
+
+Executed through the existing `GOOGLE_CONNECTOR` task handler → `POST /api/v1/internal/ownership/connectors/connections/{connectionId}/execute` (`X-Service-Auth` + `X-User-Id`).
+
+- **Supported operations:**
+  - `GMAIL_LIST_MESSAGES` — read-only message search (`query`).
+  - `GMAIL_SEND_MESSAGE` — RFC 2822 MIME send supporting `to`, `cc`, `bcc`, `subject`, `bodyText`/`body`, `bodyHtml` (multipart/alternative when both supplied).
+  - `GMAIL_REPLY_MESSAGE` — fetches original message metadata (`messageId`), sets `threadId`, `In-Reply-To`, `References`, and `Re:` subject. Fails explicitly if original message or `threadId` is missing (never silently starts a new thread).
+- **Required OAuth scopes (`GoogleOAuthService`):**
+  - `https://www.googleapis.com/auth/gmail.readonly`
+  - `https://www.googleapis.com/auth/gmail.send`
+  - `https://www.googleapis.com/auth/userinfo.email`
+- **Mandatory HITL Approval Guard:**
+  - Both `GMAIL_SEND_MESSAGE` and `GMAIL_REPLY_MESSAGE` **require** a persisted `HumanWait` record with `waitType = APPROVAL`, `status = APPROVED`, and matching `userId` for the task's `executionId`.
+  - Unapproved, pending, rejected, wrong-owner, or missing-`executionId` requests fail with `409 Conflict` (non-retryable) so retries/replays cannot bypass human approval.
+- **Error classification:**
+  - `400` validation / CRLF header injection / invalid email → non-retryable.
+  - `401` expired/invalid OAuth token → non-retryable.
+  - `403` insufficient OAuth scope or permission → non-retryable.
+  - `404` missing original message → non-retryable.
+  - `409` missing/unapproved HITL approval → non-retryable.
+  - `429` / `5xx` Gmail API transient error → retryable by execution worker backoff.
+- **Known limitations:**
+  - Gmail API does not support a server-side `Idempotency-Key` header on `/messages/send`; duplicate sends across ambiguous network timeouts remain a provider-level limitation.
+  - Attachments are not yet implemented in `buildMimeMessage`.
+  - Live Gmail send/reply requires an authorized Google OAuth test connector account.
+
+
+### Outbound Slack Connector Actions (`GOOGLE_CONNECTOR` / connector execute route)
+
+Executed through `POST /api/v1/internal/ownership/connectors/connections/{connectionId}/execute` (`X-Service-Auth` + `X-User-Id`).
+
+- **Supported operations:**
+  - `SLACK_POST_MESSAGE` — `POST /chat.postMessage` (`channel`, `text`, optional `blocks`, `threadTs`, `replyBroadcast`).
+  - `SLACK_REPLY_MESSAGE` — `POST /chat.postMessage` (requires `channel`, `threadTs`, `text`).
+  - `SLACK_UPDATE_MESSAGE` — `POST /chat.update` (requires `channel`, `ts`, `text`, optional `blocks`).
+  - `SLACK_ADD_REACTION` — `POST /reactions.add` (requires `channel`, `ts`, `emoji`/`name`; treats `already_reacted` idempotently).
+- **Required OAuth scopes:**
+  - `chat:write` for post, reply, and update.
+  - `reactions:write` for reactions.
+- **Mandatory HITL Approval Guard:**
+  - All 4 outbound Slack actions require a persisted `HumanWait` with `waitType = APPROVAL`, `status = APPROVED`, and matching `userId` for the task's `executionId`.
+  - Unapproved, pending, rejected, wrong-owner, or missing-`executionId` requests fail with `409 Conflict` (non-retryable).
+- **Error classification:**
+  - `401`/`403`, `invalid_auth`, `token_revoked`, `token_expired`, `account_inactive`, `not_authed`, `missing_scope` → `ConnectorUnauthorizedException` (non-retryable).
+  - `channel_not_found`, `message_not_found`, `thread_not_found`, `not_in_channel` → `ConnectorNotFoundException` (non-retryable).
+  - `429`/`ratelimited` (includes `Retry-After`), `5xx`, `internal_error`, `service_unavailable` → transient `RuntimeException` (retryable).
+- **Known limitations:**
+  - Slack Web API does not support a server-side idempotency key on `chat.postMessage` (at-least-once delivery on ambiguous network timeouts).
+  - Live Slack acceptance requires an authorized Slack test workspace bot token.
+
+
+### Outbound GitHub Connector Actions (`GOOGLE_CONNECTOR` / connector execute route)
+
+Executed through `POST /api/v1/internal/ownership/connectors/connections/{connectionId}/execute` (`X-Service-Auth` + `X-User-Id`).
+
+- **Supported operations:**
+  - `GITHUB_CREATE_ISSUE` — `POST /repos/{owner}/{repo}/issues` (`owner`, `repo`, `title`, optional `body`, `labels`, `assignees`).
+  - `GITHUB_COMMENT_ISSUE` — `POST /repos/{owner}/{repo}/issues/{issueNumber}/comments` (`owner`, `repo`, `issueNumber`, `body`).
+  - `GITHUB_ADD_LABELS` — `POST /repos/{owner}/{repo}/issues/{issueNumber}/labels` (`owner`, `repo`, `issueNumber`, `labels`).
+  - `GITHUB_CREATE_PULL_REQUEST_REVIEW` — `POST /repos/{owner}/{repo}/pulls/{pullNumber}/reviews` (`owner`, `repo`, `pullNumber`, `event` in `APPROVE`/`REQUEST_CHANGES`/`COMMENT`, `body` required for `REQUEST_CHANGES` and `COMMENT`).
+- **Mandatory HITL Approval Guard:**
+  - All 4 outbound GitHub actions require a persisted `HumanWait` with `waitType = APPROVAL`, `status = APPROVED`, and matching `userId` for the task's `executionId`.
+  - Pending, rejected, wrong-owner, or missing-`executionId` requests fail with `409 Conflict` (non-retryable).
+- **Error classification:**
+  - `401` or non-rate-limit `403` → `ConnectorUnauthorizedException` (non-retryable).
+  - `404` → `ConnectorNotFoundException` (non-retryable).
+  - `400`/`422` → `ConnectorValidationException` (non-retryable).
+  - Primary/secondary rate limits (`403` with `X-RateLimit-Remaining: 0`, `Retry-After`, or `"rate limit"` body, and `429`) and `5xx` → transient `RuntimeException` (retryable; includes `Retry-After`).
+- **Known limitations:**
+  - Approval binding currently verifies `(executionId, userId, status=APPROVED, waitType=APPROVAL)` and does not yet cryptographically hash action parameters inside `HumanWait`.
+  - GitHub REST API does not offer a server-side idempotency key on issue/comment creation (at-least-once on ambiguous network timeout).
+  - Live GitHub acceptance requires an authorized disposable test repository and token.
+
+
+### Microsoft 365 Connector Actions (OneDrive & Excel via Microsoft Graph)
+
+Executed through `POST /api/v1/internal/ownership/connectors/connections/{connectionId}/execute` (`X-Service-Auth` + `X-User-Id`).
+
+- **OAuth 2.0 (`MicrosoftOAuthService`):**
+  - Entra ID authorization code flow with HMAC-signed CSRF state, tenant ID support, encrypted token storage (`ConnectorCredentialService`), and automatic refresh.
+  - Least-privilege delegated scopes: `Files.ReadWrite`, `User.Read`, `offline_access`.
+- **OneDrive actions:** `ONEDRIVE_LIST_FILES` (supports `nextLink` pagination), `ONEDRIVE_GET_FILE`, `ONEDRIVE_UPLOAD_FILE` (HITL), `ONEDRIVE_CREATE_FOLDER` (HITL), `ONEDRIVE_SEARCH_FILES`.
+- **Excel actions:** `EXCEL_LIST_WORKSHEETS`, `EXCEL_READ_RANGE`, `EXCEL_WRITE_RANGE` (HITL), `EXCEL_APPEND_ROWS` (HITL), `EXCEL_CREATE_WORKBOOK` (HITL).
+- **Security & HITL:**
+  - Read ops require `Files.Read` or `Files.ReadWrite`; mutating ops require `Files.ReadWrite` AND cryptographically bound `APPROVED` `HumanWait` (`approvedOperation`/`approvedActionHash` checked when present) + emit sanitized `CONNECTOR_ACTION_*` audit events.
+- **Error classification:** `401`/`403` → non-retryable auth/scope, `404` → non-retryable not found, `400` → non-retryable validation, `429` (`Retry-After` preserved) / `5xx` → retryable transient.
+- **Known limitations:** Live Microsoft Graph acceptance requires an authorized Entra ID app registration & test account.

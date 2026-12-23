@@ -130,8 +130,9 @@ public class InternalOwnershipController {
         Map<String, Object> parameters = req.get("parameters") instanceof Map<?, ?> m
                 ? new LinkedHashMap<>((Map<String, Object>) m)
                 : Map.of();
+        Long executionId = req.get("executionId") instanceof Number n ? n.longValue() : null;
         return ResponseEntity.ok(connectorService.executeGoogleOperation(
-                userId, connectionId, operation, parameters));
+                userId, connectionId, operation, parameters, executionId));
     }
 
     @PostMapping("/workflows/{targetWorkflowId}/call-workflow")

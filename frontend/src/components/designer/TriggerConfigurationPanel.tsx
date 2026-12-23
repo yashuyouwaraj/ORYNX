@@ -25,6 +25,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 
 import { StatusBadge } from "@/components/ui/StatusBadge";
+import HttpSyncTriggerPanel from "@/components/designer/HttpSyncTriggerPanel";
 import { getActiveAuthToken, getStoredAuthToken } from "@/lib/auth/session";
 import type { WorkflowTriggerMode } from "@/lib/designer/types";
 import {
@@ -1506,6 +1507,11 @@ export default function TriggerConfigurationPanel({
                   )}
                 </section>
               </>
+            )}
+            {workflowId && (
+              <div className="mt-4">
+                <HttpSyncTriggerPanel workflowId={workflowId} />
+              </div>
             )}
           </div>
         </div>

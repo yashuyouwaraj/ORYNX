@@ -5,5 +5,6 @@ public enum ConnectorProviderType {
     GMAIL,
     GOOGLE_SHEETS,
     GOOGLE_DRIVE,
-    SLACK
+    SLACK,
+    MICROSOFT_ONEDRIVE
 }

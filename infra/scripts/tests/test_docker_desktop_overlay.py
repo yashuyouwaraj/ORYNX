@@ -78,23 +78,24 @@ class DockerDesktopOverlayTests(unittest.TestCase):
 
     def test_local_configmaps_compatible_with_port_forward(self) -> None:
         fe = self._by_kind_name("ConfigMap", "frontend-config")["data"]
-        self.assertEqual("http://localhost:8080", fe["NEXT_PUBLIC_API_BASE_URL"])
-        self.assertEqual("http://localhost:8080", fe["NEXT_PUBLIC_WS_BASE_URL"])
+        self.assertEqual("http://localhost:8081", fe["NEXT_PUBLIC_API_BASE_URL"])
+        self.assertEqual("http://localhost:8081", fe["NEXT_PUBLIC_WS_BASE_URL"])
 
         gw = self._by_kind_name("ConfigMap", "gateway-service-config")["data"]
         self.assertEqual("false", gw["ORYNX_SECURITY_HSTS_ENABLED"])
 
         orch = self._by_kind_name("ConfigMap", "orchestrator-service-config")["data"]
-        self.assertEqual("http://localhost:3000,http://127.0.0.1:3000", orch["ORYNX_CORS_ALLOWED_ORIGINS"])
-        self.assertEqual("http://localhost:3000,http://127.0.0.1:3000", orch["WEBSOCKET_ALLOWED_ORIGINS"])
+        expected_origins = "http://localhost:3000,http://127.0.0.1:3000,http://localhost:3001,http://127.0.0.1:3001"
+        self.assertEqual(expected_origins, orch["ORYNX_CORS_ALLOWED_ORIGINS"])
+        self.assertEqual(expected_origins, orch["WEBSOCKET_ALLOWED_ORIGINS"])
         self.assertEqual(
-            "http://localhost:8080/api/v1/connectors/oauth/google/callback",
+            "http://localhost:8081/api/v1/connectors/oauth/google/callback",
             orch["ORYNX_CONNECTORS_GOOGLE_REDIRECT_URI"],
         )
-        self.assertEqual("http://localhost:3000/integrations", orch["ORYNX_CONNECTORS_FRONTEND_REDIRECT_URL"])
+        self.assertEqual("http://localhost:3001/integrations", orch["ORYNX_CONNECTORS_FRONTEND_REDIRECT_URL"])
 
         rt = self._by_kind_name("ConfigMap", "realtime-service-config")["data"]
-        self.assertEqual("http://localhost:3000,http://127.0.0.1:3000", rt["ORYNX_WEBSOCKET_ALLOWED_ORIGINS"])
+        self.assertEqual(expected_origins, rt["ORYNX_WEBSOCKET_ALLOWED_ORIGINS"])
 
         common = self._by_kind_name("ConfigMap", "orynx-common-config")["data"]
         self.assertEqual("false", common["OTEL_JAVAAGENT_ENABLED"])

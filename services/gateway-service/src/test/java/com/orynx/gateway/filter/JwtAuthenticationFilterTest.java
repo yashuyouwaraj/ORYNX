@@ -324,4 +324,49 @@ class JwtAuthenticationFilterTest {
         assertThat(ingressEx.getResponse().getStatusCode()).isNull();
         assertThat(ingressDownstream.get()).isNotNull();
     }
+
+    @Test
+    @DisplayName("Should allow only /api/v1/http-triggers/invoke/ without JWT while protecting admin endpoints and blocking traversal")
+    void shouldEnforceHttpSyncTriggerPublicVsAdminBoundary() {
+        AtomicReference<ServerWebExchange> invokeDownstream = new AtomicReference<>();
+        MockServerWebExchange invokeEx = MockServerWebExchange.from(
+                MockServerHttpRequest.post("/api/v1/http-triggers/invoke/order-calc").build()
+        );
+        filter.filter(invokeEx, ex -> {
+            invokeDownstream.set(ex);
+            return Mono.empty();
+        }).block();
+        assertThat(invokeEx.getResponse().getStatusCode()).isNull();
+        assertThat(invokeDownstream.get()).isNotNull();
+
+        for (String protectedPath : new String[]{
+                "/api/v1/http-triggers",
+                "/api/v1/http-triggers/12",
+                "/api/v1/http-triggers/12/enable",
+                "/api/v1/http-triggers/12/disable",
+                "/api/v1/http-triggers/12/rotate-key",
+                "/api/v1/http-triggers/invoke/../12",
+                "/api/v1/http-triggers/invoke/%2e%2e/12",
+                "/api/v1/http-triggers/invoke/%252e%252e/12",
+                "/api/v1/http-triggers/invoke/%25252e%25252e/12",
+                "/api/v1/http-triggers/invoke/%2E%2e/12",
+                "/api/v1/http-triggers/invoke/foo%2fbar",
+                "/api/v1/http-triggers/invoke/foo%5cbar",
+                "/api/v1/http-triggers/invoke/foo\\bar",
+                "/api/v1/http-triggers/invoke;x=1/order-calc"
+        }) {
+            MockServerWebExchange ex = MockServerWebExchange.from(
+                    MockServerHttpRequest.post(protectedPath.replace("\\", "%5C")).build()
+            );
+            filter.filter(ex, e -> Mono.empty()).block();
+            assertThat(ex.getResponse().getStatusCode())
+                    .as("path %s must require JWT", protectedPath)
+                    .isEqualTo(HttpStatus.UNAUTHORIZED);
+        }
+
+        // Malformed / excessive percent encoding fails closed directly in GatewayJwtSupport
+        assertThat(GatewayJwtSupport.hasPathTraversalOrMatrixSegment("/api/v1/http-triggers/invoke/%zz/12")).isTrue();
+        assertThat(GatewayJwtSupport.hasPathTraversalOrMatrixSegment("/api/v1/http-triggers/invoke/%2525252e%2525252e/12")).isTrue();
+        assertThat(GatewayJwtSupport.hasPathTraversalOrMatrixSegment("/api/v1/http-triggers/invoke/order-calc")).isFalse();
+    }
 }

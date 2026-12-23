@@ -2212,3 +2212,85 @@ export const getGoogleOAuthStatus = async (
   );
   return (await response.json()) as GoogleOAuthStatus;
 };
+
+
+export const getHttpSyncTriggers = async (
+  workflowId?: number,
+  token?: string,
+): Promise<import("@/types/httpTrigger").HttpSyncTrigger[]> => {
+  const qs = workflowId ? `?workflowId=${encodeURIComponent(String(workflowId))}&page=0&size=50` : "?page=0&size=50";
+  const response = await fetchWithCorrelation(
+    `${API_BASE_URL}/api/v1/http-triggers${qs}`,
+    token,
+    "Failed to fetch HTTP sync triggers",
+  );
+  const json = await response.json();
+  return (Array.isArray(json) ? json : json.content ?? json.data ?? []) as import("@/types/httpTrigger").HttpSyncTrigger[];
+};
+
+export const createHttpSyncTrigger = async (
+  payload: import("@/types/httpTrigger").CreateHttpSyncTriggerPayload,
+  token?: string,
+): Promise<import("@/types/httpTrigger").HttpSyncTrigger> => {
+  return mutateWithCorrelation<import("@/types/httpTrigger").HttpSyncTrigger>(
+    `${API_BASE_URL}/api/v1/http-triggers`,
+    "POST",
+    token,
+    payload,
+    "Failed to create HTTP sync trigger",
+  );
+};
+
+export const updateHttpSyncTrigger = async (
+  triggerId: number,
+  payload: import("@/types/httpTrigger").UpdateHttpSyncTriggerPayload,
+  token?: string,
+): Promise<import("@/types/httpTrigger").HttpSyncTrigger> => {
+  return mutateWithCorrelation<import("@/types/httpTrigger").HttpSyncTrigger>(
+    `${API_BASE_URL}/api/v1/http-triggers/${triggerId}`,
+    "PUT",
+    token,
+    payload,
+    "Failed to update HTTP sync trigger",
+  );
+};
+
+export const setHttpSyncTriggerEnabled = async (
+  triggerId: number,
+  enabled: boolean,
+  token?: string,
+): Promise<import("@/types/httpTrigger").HttpSyncTrigger> => {
+  return mutateWithCorrelation<import("@/types/httpTrigger").HttpSyncTrigger>(
+    `${API_BASE_URL}/api/v1/http-triggers/${triggerId}/${enabled ? "enable" : "disable"}`,
+    "POST",
+    token,
+    {},
+    `Failed to ${enabled ? "enable" : "disable"} HTTP sync trigger`,
+  );
+};
+
+export const rotateHttpSyncTriggerKey = async (
+  triggerId: number,
+  token?: string,
+): Promise<import("@/types/httpTrigger").HttpSyncTrigger> => {
+  return mutateWithCorrelation<import("@/types/httpTrigger").HttpSyncTrigger>(
+    `${API_BASE_URL}/api/v1/http-triggers/${triggerId}/rotate-key`,
+    "POST",
+    token,
+    {},
+    "Failed to rotate HTTP trigger API key",
+  );
+};
+
+export const deleteHttpSyncTrigger = async (
+  triggerId: number,
+  token?: string,
+): Promise<void> => {
+  await mutateWithCorrelation<void>(
+    `${API_BASE_URL}/api/v1/http-triggers/${triggerId}`,
+    "DELETE",
+    token,
+    undefined,
+    "Failed to delete HTTP sync trigger",
+  );
+};
