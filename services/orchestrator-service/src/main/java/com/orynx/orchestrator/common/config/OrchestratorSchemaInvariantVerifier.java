@@ -50,7 +50,8 @@ public class OrchestratorSchemaInvariantVerifier implements ApplicationRunner {
                 "capabilities", "webhook_triggers", "webhook_deliveries", "human_waits",
                 "agents", "agent_messages", "organizational_memory_entries",
                 "form_triggers", "form_submissions", "workflow_chain_dispatches",
-                "connector_connections", "connector_subscriptions", "connector_deliveries")) {
+                "connector_connections", "connector_subscriptions", "connector_deliveries",
+                "missions", "mission_plan_versions", "mission_approvals", "mission_audit_events")) {
             verifyIdentityOrDefault(table, "id", violations);
         }
 
@@ -92,6 +93,14 @@ public class OrchestratorSchemaInvariantVerifier implements ApplicationRunner {
                 List.of("subscription_key"), violations);
         verifyUniqueConstraint("connector_deliveries", "uk_connector_delivery_idemp",
                 List.of("subscription_id", "external_event_id"), violations);
+        verifyUniqueConstraint("missions", "uk_missions_mission_id",
+                List.of("mission_id"), violations);
+        verifyUniqueConstraint("mission_plan_versions", "uk_mission_plan_ver_num",
+                List.of("mission_ref_id", "version_number"), violations);
+        verifyUniqueConstraint("mission_approvals", "uk_mission_approvals_aid",
+                List.of("approval_id"), violations);
+        verifyUniqueConstraint("mission_audit_events", "uk_mission_audit_event_id",
+                List.of("event_id"), violations);
 
         // 3. Check constraints (token-normalized via pg_get_constraintdef)
         verifyCheckConstraintExists("workflows", "chk_workflows_max_conc", violations);
@@ -165,6 +174,9 @@ public class OrchestratorSchemaInvariantVerifier implements ApplicationRunner {
                 List.of("HANDOFF"), violations);
         verifyCheckConstraintTokens("organizational_memory_entries", "chk_org_memory_scope",
                 List.of("ORG", "WORKFLOW", "AGENT", "EXECUTION"), violations);
+        verifyCheckConstraintTokens("missions", "chk_missions_state",
+                List.of("DRAFT", "PLANNED", "AWAITING_APPROVAL", "APPROVED", "PROVISIONING",
+                        "READY", "RUNNING", "PAUSED", "BLOCKED", "COMPLETED", "FAILED", "CANCELLED", "EXPIRED"), violations);
 
         // 4. Foreign keys
         verifyForeignKey("workflows", "depends_on_workflow_id", "workflows", violations);
