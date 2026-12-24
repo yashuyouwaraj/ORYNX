@@ -5,22 +5,22 @@ import com.orynx.orchestrator.agent.AgentValidationException;
 import com.orynx.orchestrator.agent.org.MissionLifecycleDtos.*;
 import com.orynx.orchestrator.agent.org.MissionOrganizationDtos.MissionOrganizationPlan;
 import com.orynx.orchestrator.agent.org.MissionOrganizationDtos.MissionTaskNode;
+import com.orynx.orchestrator.agent.org.persistence.*;
 import com.orynx.orchestrator.common.exception.UnauthorizedException;
 import com.orynx.orchestrator.workflow.event.WorkflowEventRecorder;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.*;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Phase 4: Mission Governance, Versioning & Lifecycle Control.
- * Manages strict state transitions, immutable plan versions, change impact analysis,
- * action-hash-bound approval validation/invalidation, generation-fenced recovery,
- * and traceable audit history (forwarding to WorkflowEventRecorder when linked to a workflow).
+ * Phase 4B: Durable, transaction-safe Mission Governance, Versioning & Lifecycle Control.
+ * PostgreSQL (via Flyway V22 + Spring Data JPA + @Version optimistic locking) is the sole
+ * authoritative source of mission state, immutable plan versions, approvals, and audit history.
  */
 @Service
 @Slf4j
@@ -45,253 +45,291 @@ public class MissionLifecycleService {
             Map.entry(MissionLifecycleState.EXPIRED, EnumSet.noneOf(MissionLifecycleState.class))
     );
 
-    private static final class MissionRecord {
-        final String missionId;
-        final Long ownerUserId;
-        Long workflowId;
-        MissionLifecycleState state = MissionLifecycleState.DRAFT;
-        int currentVersion = 0;
-        Integer executingVersion;
-        long generation = 1L;
-        String lastReason = "Mission initialized";
-        long updatedAt = System.currentTimeMillis();
-        final List<PlanVersionSnapshot> versions = new ArrayList<>();
-        final List<MissionApprovalRecord> approvals = new ArrayList<>();
-        final List<MissionAuditEntry> audit = new ArrayList<>();
-
-        MissionRecord(String missionId, Long ownerUserId) {
-            this.missionId = missionId;
-            this.ownerUserId = ownerUserId;
-        }
-    }
-
-    private final Map<String, MissionRecord> missions = new ConcurrentHashMap<>();
+    private final MissionEntityRepository missionRepo;
+    private final MissionPlanVersionRepository versionRepo;
+    private final MissionApprovalRepository approvalRepo;
+    private final MissionAuditEventRepository auditRepo;
     private final WorkflowEventRecorder workflowEventRecorder;
 
-    public MissionLifecycleService() {
-        this(null);
-    }
-
     @Autowired
-    public MissionLifecycleService(@Autowired(required = false) WorkflowEventRecorder workflowEventRecorder) {
+    public MissionLifecycleService(
+            MissionEntityRepository missionRepo,
+            MissionPlanVersionRepository versionRepo,
+            MissionApprovalRepository approvalRepo,
+            MissionAuditEventRepository auditRepo,
+            @Autowired(required = false) WorkflowEventRecorder workflowEventRecorder
+    ) {
+        this.missionRepo = missionRepo;
+        this.versionRepo = versionRepo;
+        this.approvalRepo = approvalRepo;
+        this.auditRepo = auditRepo;
         this.workflowEventRecorder = workflowEventRecorder;
     }
 
+    @Transactional
     public MissionStateResponse registerPlannedMission(Long userId, MissionOrganizationPlan plan, Long workflowId, String correlationId) {
         requireUserId(userId);
         if (plan == null || plan.missionId() == null || plan.missionId().isBlank()) {
             throw new AgentValidationException("Mission plan with missionId is required");
         }
-        MissionRecord record = missions.computeIfAbsent(plan.missionId(), id -> new MissionRecord(id, userId));
-        synchronized (record) {
-            requireOwner(record, userId);
+        long now = System.currentTimeMillis();
+        Optional<MissionEntity> existingOpt = missionRepo.findByMissionId(plan.missionId());
+        MissionEntity mission;
+        if (existingOpt.isPresent()) {
+            mission = existingOpt.get();
+            requireOwner(mission, userId);
             if (workflowId != null) {
-                record.workflowId = workflowId;
+                mission.setWorkflowId(workflowId);
+                mission.setUpdatedAt(now);
+                mission = missionRepo.save(mission);
             }
-            if (record.versions.isEmpty()) {
-                int v = 1;
-                long now = System.currentTimeMillis();
-                String hash = computePlanHash(plan);
-                record.versions.add(new PlanVersionSnapshot(
-                        v, record.missionId, record.workflowId, plan, hash,
-                        "Initial mission plan", userId, now, false, null, null, false, null
-                ));
-                record.currentVersion = v;
-                MissionLifecycleState from = record.state;
-                MissionLifecycleState target = (plan.approvalCheckpoints() != null && !plan.approvalCheckpoints().isEmpty())
-                        ? MissionLifecycleState.AWAITING_APPROVAL
-                        : MissionLifecycleState.PLANNED;
-                if (from == MissionLifecycleState.DRAFT) {
-                    record.state = MissionLifecycleState.PLANNED;
-                    appendAudit(record, userId, "MISSION_PLANNED", from, MissionLifecycleState.PLANNED, "Initial plan v1 created", correlationId);
-                    if (target == MissionLifecycleState.AWAITING_APPROVAL) {
-                        record.state = MissionLifecycleState.AWAITING_APPROVAL;
-                        appendAudit(record, userId, "APPROVAL_REQUESTED", MissionLifecycleState.PLANNED, target,
-                                "Plan requires human approval checkpoints", correlationId);
-                    }
+        } else {
+            mission = missionRepo.save(MissionEntity.builder()
+                    .missionId(plan.missionId())
+                    .userId(userId)
+                    .workflowId(workflowId)
+                    .state(MissionLifecycleState.DRAFT)
+                    .currentPlanVersion(0)
+                    .generation(1L)
+                    .lastReason("Mission initialized")
+                    .createdAt(now)
+                    .updatedAt(now)
+                    .build());
+        }
+
+        if (versionRepo.findByMissionRefIdOrderByVersionNumberAsc(mission.getId()).isEmpty()) {
+            int v = 1;
+            String hash = computePlanHash(plan);
+            versionRepo.save(MissionPlanVersionEntity.builder()
+                    .missionRefId(mission.getId())
+                    .missionId(mission.getMissionId())
+                    .workflowId(mission.getWorkflowId())
+                    .versionNumber(v)
+                    .planJson(serializePlan(plan))
+                    .planHash(hash)
+                    .reason("Initial mission plan")
+                    .createdByUserId(userId)
+                    .createdAt(now)
+                    .approved(false)
+                    .rolledBack(false)
+                    .build());
+            mission.setCurrentPlanVersion(v);
+            boolean needsApproval = plan.approvalCheckpoints() != null && !plan.approvalCheckpoints().isEmpty();
+            MissionLifecycleState from = mission.getState();
+            if (from == MissionLifecycleState.DRAFT) {
+                mission.setState(MissionLifecycleState.PLANNED);
+                appendAudit(mission, userId, "MISSION_PLANNED", from, MissionLifecycleState.PLANNED, "Initial plan v1 created", correlationId);
+                if (needsApproval) {
+                    mission.setState(MissionLifecycleState.AWAITING_APPROVAL);
+                    appendAudit(mission, userId, "APPROVAL_REQUESTED", MissionLifecycleState.PLANNED, MissionLifecycleState.AWAITING_APPROVAL,
+                            "Plan requires human approval checkpoints", correlationId);
                 }
-                record.lastReason = "Initial plan v1 created";
-                record.updatedAt = now;
             }
-            return toResponse(record);
+            mission.setLastReason("Initial plan v1 created");
+            mission.setUpdatedAt(now);
+            mission = missionRepo.save(mission);
         }
+        return toResponse(mission);
     }
 
+    @Transactional(readOnly = true)
     public MissionStateResponse getState(Long userId, String missionId) {
-        MissionRecord record = requireMission(userId, missionId);
-        synchronized (record) {
-            return toResponse(record);
-        }
+        return toResponse(requireMission(userId, missionId));
     }
 
+    @Transactional(readOnly = true)
     public List<PlanVersionSnapshot> listVersions(Long userId, String missionId) {
-        MissionRecord record = requireMission(userId, missionId);
-        synchronized (record) {
-            return List.copyOf(record.versions);
-        }
+        MissionEntity mission = requireMission(userId, missionId);
+        return versionRepo.findByMissionRefIdOrderByVersionNumberAsc(mission.getId()).stream()
+                .map(this::toSnapshot)
+                .toList();
     }
 
+    @Transactional(readOnly = true)
     public List<MissionAuditEntry> listAudit(Long userId, String missionId) {
-        MissionRecord record = requireMission(userId, missionId);
-        synchronized (record) {
-            return List.copyOf(record.audit);
-        }
+        MissionEntity mission = requireMission(userId, missionId);
+        return auditRepo.findByMissionRefIdOrderByCreatedAtAscIdAsc(mission.getId()).stream()
+                .map(this::toAuditEntry)
+                .toList();
     }
 
+    @Transactional
     public MissionStateResponse transition(Long userId, String missionId, MissionLifecycleState target, String eventType, String reason, String correlationId) {
-        MissionRecord record = requireMission(userId, missionId);
-        synchronized (record) {
-            MissionLifecycleState from = record.state;
-            if (from == target && (target == MissionLifecycleState.PAUSED || target == MissionLifecycleState.CANCELLED)) {
-                return toResponse(record);
-            }
-            if (from.isTerminal()) {
-                throw new IllegalStateException("Cannot transition terminal mission from " + from + " to " + target);
-            }
-            Set<MissionLifecycleState> allowed = ALLOWED_TRANSITIONS.getOrDefault(from, Set.of());
-            if (!allowed.contains(target)) {
-                throw new IllegalStateException("Invalid mission transition: " + from + " -> " + target);
-            }
-            record.state = target;
-            record.lastReason = (reason != null && !reason.isBlank()) ? reason.trim() : eventType;
-            record.updatedAt = System.currentTimeMillis();
-            if (target == MissionLifecycleState.RUNNING && record.executingVersion == null) {
-                record.executingVersion = record.currentVersion;
-            }
-            appendAudit(record, userId, eventType, from, target, record.lastReason, correlationId);
-            return toResponse(record);
+        MissionEntity mission = requireMission(userId, missionId);
+        MissionLifecycleState from = mission.getState();
+        if (from == target && (target == MissionLifecycleState.PAUSED || target == MissionLifecycleState.CANCELLED)) {
+            return toResponse(mission);
         }
+        if (from.isTerminal()) {
+            throw new IllegalStateException("Cannot transition terminal mission from " + from + " to " + target);
+        }
+        Set<MissionLifecycleState> allowed = ALLOWED_TRANSITIONS.getOrDefault(from, Set.of());
+        if (!allowed.contains(target)) {
+            throw new IllegalStateException("Invalid mission transition: " + from + " -> " + target);
+        }
+        mission.setState(target);
+        mission.setLastReason((reason != null && !reason.isBlank()) ? reason.trim() : eventType);
+        mission.setUpdatedAt(System.currentTimeMillis());
+        if (target == MissionLifecycleState.RUNNING && mission.getExecutingPlanVersion() == null) {
+            mission.setExecutingPlanVersion(mission.getCurrentPlanVersion());
+        }
+        mission = missionRepo.save(mission);
+        appendAudit(mission, userId, eventType, from, target, mission.getLastReason(), correlationId);
+        return toResponse(mission);
     }
 
+    @Transactional
     public PlanVersionSnapshot revisePlan(Long userId, String missionId, RevisePlanRequest request) {
         if (request == null || request.newPlan() == null) {
             throw new AgentValidationException("newPlan is required");
         }
-        MissionRecord record = requireMission(userId, missionId);
-        synchronized (record) {
-            if (record.state.isTerminal()) {
-                throw new IllegalStateException("Cannot revise terminal mission in state " + record.state);
-            }
-            PlanVersionSnapshot prev = latestVersion(record);
-            PlanDiffResult diff = computeDiff(
-                    prev.version(), prev.version() + 1,
-                    prev.plan(), request.newPlan(),
-                    request.completedTaskKeys(), request.runningTaskKeys()
-            );
-
-            // Invalidate approvals for any task whose operation/parameters changed
-            if (!diff.invalidatedApprovalTaskKeys().isEmpty()) {
-                Set<String> invalidated = new HashSet<>(diff.invalidatedApprovalTaskKeys());
-                for (int i = 0; i < record.approvals.size(); i++) {
-                    MissionApprovalRecord a = record.approvals.get(i);
-                    if (!a.revoked() && invalidated.contains(a.taskKey())) {
-                        record.approvals.set(i, new MissionApprovalRecord(
-                                a.approvalId(), a.tenantId(), a.missionId(), a.workflowId(),
-                                a.planVersion(), a.taskKey(), a.operation(), a.actionHash(),
-                                a.approvedByUserId(), a.approvedAt(), a.expiresAt(), true
-                        ));
-                    }
-                }
-            }
-
-            int nextVer = prev.version() + 1;
-            long now = System.currentTimeMillis();
-            String hash = computePlanHash(request.newPlan());
-            PlanVersionSnapshot snap = new PlanVersionSnapshot(
-                    nextVer, record.missionId, record.workflowId, request.newPlan(), hash,
-                    request.reason() != null ? request.reason() : "Plan revised",
-                    userId, now, false, null, null, false, prev.version()
-            );
-            record.versions.add(snap);
-            record.currentVersion = nextVer;
-            record.updatedAt = now;
-            record.lastReason = snap.reason();
-
-            MissionLifecycleState from = record.state;
-            if (diff.requiresReapproval() && !record.state.isTerminal() && record.state != MissionLifecycleState.RUNNING) {
-                record.state = MissionLifecycleState.AWAITING_APPROVAL;
-            }
-            appendAudit(record, userId, "PLAN_VERSION_CREATED", from, record.state,
-                    "v" + nextVer + " created (requiresReapproval=" + diff.requiresReapproval() + ")", request.correlationId());
-            return snap;
+        MissionEntity mission = requireMission(userId, missionId);
+        if (mission.getState().isTerminal()) {
+            throw new IllegalStateException("Cannot revise terminal mission in state " + mission.getState());
         }
+        MissionPlanVersionEntity prev = latestVersionEntity(mission);
+        MissionOrganizationPlan prevPlan = deserializePlan(prev.getPlanJson());
+        int nextVer = prev.getVersionNumber() + 1;
+
+        PlanDiffResult diff = computeDiff(
+                prev.getVersionNumber(), nextVer, prevPlan, request.newPlan(),
+                request.completedTaskKeys(), request.runningTaskKeys()
+        );
+
+        // Revoke any persisted approvals for tasks whose operation or parameters changed
+        if (!diff.invalidatedApprovalTaskKeys().isEmpty()) {
+            List<MissionApprovalEntity> toRevoke = approvalRepo
+                    .findByMissionRefIdAndTaskKeyInAndRevokedFalse(mission.getId(), diff.invalidatedApprovalTaskKeys());
+            for (MissionApprovalEntity a : toRevoke) {
+                a.setRevoked(true);
+            }
+            approvalRepo.saveAll(toRevoke);
+        }
+
+        long now = System.currentTimeMillis();
+        String hash = computePlanHash(request.newPlan());
+        MissionPlanVersionEntity saved = versionRepo.save(MissionPlanVersionEntity.builder()
+                .missionRefId(mission.getId())
+                .missionId(mission.getMissionId())
+                .workflowId(mission.getWorkflowId())
+                .versionNumber(nextVer)
+                .planJson(serializePlan(request.newPlan()))
+                .planHash(hash)
+                .reason(request.reason() != null ? request.reason() : "Plan revised")
+                .createdByUserId(userId)
+                .createdAt(now)
+                .approved(false)
+                .rolledBack(false)
+                .sourceVersion(prev.getVersionNumber())
+                .build());
+
+        MissionLifecycleState from = mission.getState();
+        mission.setCurrentPlanVersion(nextVer);
+        mission.setUpdatedAt(now);
+        mission.setLastReason(saved.getReason());
+        if (diff.requiresReapproval() && !mission.getState().isTerminal() && mission.getState() != MissionLifecycleState.RUNNING) {
+            mission.setState(MissionLifecycleState.AWAITING_APPROVAL);
+        }
+        mission = missionRepo.save(mission);
+        appendAudit(mission, userId, "PLAN_VERSION_CREATED", from, mission.getState(),
+                "v" + nextVer + " created (requiresReapproval=" + diff.requiresReapproval() + ")", request.correlationId());
+        return toSnapshot(saved);
     }
 
+    @Transactional
     public PlanVersionSnapshot rollbackPlan(Long userId, String missionId, RollbackPlanRequest request) {
         if (request == null || request.targetVersion() <= 0) {
             throw new AgentValidationException("Valid targetVersion is required");
         }
-        MissionRecord record = requireMission(userId, missionId);
-        synchronized (record) {
-            if (record.state.isTerminal()) {
-                throw new IllegalStateException("Cannot rollback terminal mission in state " + record.state);
-            }
-            PlanVersionSnapshot source = record.versions.stream()
-                    .filter(v -> v.version() == request.targetVersion())
-                    .findFirst()
-                    .orElseThrow(() -> new AgentValidationException("Plan version not found: v" + request.targetVersion()));
-
-            int nextVer = record.currentVersion + 1;
-            long now = System.currentTimeMillis();
-            PlanVersionSnapshot rolled = new PlanVersionSnapshot(
-                    nextVer, record.missionId, record.workflowId, source.plan(), computePlanHash(source.plan()),
-                    request.reason() != null ? request.reason() : "Rolled back from v" + source.version(),
-                    userId, now, false, null, null, true, source.version()
-            );
-            record.versions.add(rolled);
-            record.currentVersion = nextVer;
-            record.updatedAt = now;
-            record.lastReason = rolled.reason();
-            appendAudit(record, userId, "PLAN_ROLLED_BACK", record.state, record.state,
-                    "Created v" + nextVer + " from immutable snapshot v" + source.version(), request.correlationId());
-            return rolled;
+        MissionEntity mission = requireMission(userId, missionId);
+        if (mission.getState().isTerminal()) {
+            throw new IllegalStateException("Cannot rollback terminal mission in state " + mission.getState());
         }
+        MissionPlanVersionEntity source = versionRepo
+                .findByMissionRefIdAndVersionNumber(mission.getId(), request.targetVersion())
+                .orElseThrow(() -> new AgentValidationException("Plan version not found: v" + request.targetVersion()));
+
+        int nextVer = mission.getCurrentPlanVersion() + 1;
+        long now = System.currentTimeMillis();
+        MissionPlanVersionEntity rolled = versionRepo.save(MissionPlanVersionEntity.builder()
+                .missionRefId(mission.getId())
+                .missionId(mission.getMissionId())
+                .workflowId(mission.getWorkflowId())
+                .versionNumber(nextVer)
+                .planJson(source.getPlanJson())
+                .planHash(source.getPlanHash())
+                .reason(request.reason() != null ? request.reason() : "Rolled back from v" + source.getVersionNumber())
+                .createdByUserId(userId)
+                .createdAt(now)
+                .approved(false)
+                .rolledBack(true)
+                .sourceVersion(source.getVersionNumber())
+                .build());
+
+        mission.setCurrentPlanVersion(nextVer);
+        mission.setUpdatedAt(now);
+        mission.setLastReason(rolled.getReason());
+        mission = missionRepo.save(mission);
+        appendAudit(mission, userId, "PLAN_ROLLED_BACK", mission.getState(), mission.getState(),
+                "Created v" + nextVer + " from immutable snapshot v" + source.getVersionNumber(), request.correlationId());
+        return toSnapshot(rolled);
     }
 
+    @Transactional(readOnly = true)
     public PlanDiffResult compareVersions(Long userId, String missionId, int fromVersion, int toVersion) {
-        MissionRecord record = requireMission(userId, missionId);
-        synchronized (record) {
-            PlanVersionSnapshot from = findVersion(record, fromVersion);
-            PlanVersionSnapshot to = findVersion(record, toVersion);
-            return computeDiff(fromVersion, toVersion, from.plan(), to.plan(), Set.of(), Set.of());
-        }
+        MissionEntity mission = requireMission(userId, missionId);
+        MissionPlanVersionEntity from = versionRepo.findByMissionRefIdAndVersionNumber(mission.getId(), fromVersion)
+                .orElseThrow(() -> new AgentValidationException("Plan version not found: v" + fromVersion));
+        MissionPlanVersionEntity to = versionRepo.findByMissionRefIdAndVersionNumber(mission.getId(), toVersion)
+                .orElseThrow(() -> new AgentValidationException("Plan version not found: v" + toVersion));
+        return computeDiff(fromVersion, toVersion, deserializePlan(from.getPlanJson()), deserializePlan(to.getPlanJson()), Set.of(), Set.of());
     }
 
+    @Transactional
     public PlanVersionSnapshot approvePlan(Long userId, String missionId, ApprovePlanRequest request) {
         if (request == null) {
             throw new AgentValidationException("ApprovePlanRequest is required");
         }
-        MissionRecord record = requireMission(userId, missionId);
-        synchronized (record) {
-            PlanVersionSnapshot current = latestVersion(record);
-            if (request.planVersion() != current.version()) {
-                throw new IllegalStateException("Stale approval rejected: expected v" + current.version() + " got v" + request.planVersion());
-            }
-            if (request.expectedPlanHash() != null && !request.expectedPlanHash().equals(current.planHash())) {
-                throw new IllegalStateException("Approval action-hash mismatch for plan v" + current.version());
-            }
-            long now = System.currentTimeMillis();
-            long ttlSec = (request.ttlSeconds() != null && request.ttlSeconds() > 0) ? request.ttlSeconds() : DEFAULT_APPROVAL_TTL_SECONDS;
-            PlanVersionSnapshot approvedSnap = new PlanVersionSnapshot(
-                    current.version(), current.missionId(), current.workflowId(), current.plan(),
-                    current.planHash(), current.reason(), current.createdByUserId(), current.createdAt(),
-                    true, userId, now, current.rolledBack(), current.sourceVersion()
-            );
-            record.versions.set(record.versions.size() - 1, approvedSnap);
-            record.approvals.add(new MissionApprovalRecord(
-                    UUID.randomUUID().toString(), userId, missionId, record.workflowId,
-                    current.version(), "MISSION_PLAN", "APPROVE_PLAN", current.planHash(),
-                    userId, now, now + (ttlSec * 1000L), false
-            ));
-            MissionLifecycleState from = record.state;
-            if (from == MissionLifecycleState.AWAITING_APPROVAL || from == MissionLifecycleState.PLANNED || from == MissionLifecycleState.BLOCKED) {
-                record.state = MissionLifecycleState.APPROVED;
-            }
-            record.lastReason = request.reason() != null ? request.reason() : "Plan v" + current.version() + " approved";
-            record.updatedAt = now;
-            appendAudit(record, userId, "PLAN_APPROVED", from, record.state, record.lastReason, request.correlationId());
-            return approvedSnap;
+        MissionEntity mission = requireMission(userId, missionId);
+        MissionPlanVersionEntity current = latestVersionEntity(mission);
+        if (request.planVersion() != current.getVersionNumber()) {
+            throw new IllegalStateException("Stale approval rejected: expected v" + current.getVersionNumber() + " got v" + request.planVersion());
         }
+        if (request.expectedPlanHash() != null && !request.expectedPlanHash().equals(current.getPlanHash())) {
+            throw new IllegalStateException("Approval action-hash mismatch for plan v" + current.getVersionNumber());
+        }
+        long now = System.currentTimeMillis();
+        long ttlSec = (request.ttlSeconds() != null && request.ttlSeconds() > 0) ? request.ttlSeconds() : DEFAULT_APPROVAL_TTL_SECONDS;
+        current.setApproved(true);
+        current.setApprovedByUserId(userId);
+        current.setApprovedAt(now);
+        current = versionRepo.save(current);
+
+        approvalRepo.save(MissionApprovalEntity.builder()
+                .approvalId(UUID.randomUUID().toString())
+                .missionRefId(mission.getId())
+                .tenantId(userId)
+                .missionId(missionId)
+                .workflowId(mission.getWorkflowId())
+                .planVersion(current.getVersionNumber())
+                .taskKey("MISSION_PLAN")
+                .operation("APPROVE_PLAN")
+                .actionHash(current.getPlanHash())
+                .approvedByUserId(userId)
+                .approvedAt(now)
+                .expiresAt(now + (ttlSec * 1000L))
+                .revoked(false)
+                .build());
+
+        MissionLifecycleState from = mission.getState();
+        if (from == MissionLifecycleState.AWAITING_APPROVAL || from == MissionLifecycleState.PLANNED || from == MissionLifecycleState.BLOCKED) {
+            mission.setState(MissionLifecycleState.APPROVED);
+        }
+        mission.setLastReason(request.reason() != null ? request.reason() : "Plan v" + current.getVersionNumber() + " approved");
+        mission.setUpdatedAt(now);
+        mission = missionRepo.save(mission);
+        appendAudit(mission, userId, "PLAN_APPROVED", from, mission.getState(), mission.getLastReason(), request.correlationId());
+        return toSnapshot(current);
     }
 
     public boolean isApprovalValid(
@@ -314,6 +352,7 @@ public class MissionLifecycleService {
         return approval.expiresAt() > nowEpochMs;
     }
 
+    @Transactional
     public RecoveryResult reconcileRecovery(
             Long userId,
             String missionId,
@@ -321,31 +360,33 @@ public class MissionLifecycleService {
             Map<String, String> taskStatuses,
             String correlationId
     ) {
-        MissionRecord record = requireMission(userId, missionId);
-        synchronized (record) {
-            if (incomingGeneration < record.generation) {
-                appendAudit(record, userId, "RECOVERY_REJECTED_STALE_GEN", record.state, record.state,
-                        "Rejected stale worker generation " + incomingGeneration + " < " + record.generation, correlationId);
-                return new RecoveryResult(false, missionId, record.generation, record.state,
-                        List.of(), List.of(), "Stale worker generation rejected");
-            }
-            record.generation = incomingGeneration + 1;
-            List<String> preserved = new ArrayList<>();
-            List<String> eligible = new ArrayList<>();
-            Map<String, String> statuses = taskStatuses != null ? taskStatuses : Map.of();
-            for (MissionTaskNode t : latestVersion(record).plan().tasks()) {
-                String st = statuses.getOrDefault(t.taskKey(), "PENDING").toUpperCase(Locale.ROOT);
-                if ("COMPLETED".equals(st)) {
-                    preserved.add(t.taskKey());
-                } else {
-                    eligible.add(t.taskKey());
-                }
-            }
-            appendAudit(record, userId, "MISSION_RECOVERY_RECONCILED", record.state, record.state,
-                    "Preserved " + preserved.size() + " completed task(s); " + eligible.size() + " eligible for recovery", correlationId);
-            return new RecoveryResult(true, missionId, record.generation, record.state,
-                    preserved, eligible, "Recovery reconciled cleanly");
+        MissionEntity mission = requireMission(userId, missionId);
+        if (incomingGeneration < mission.getGeneration()) {
+            appendAudit(mission, userId, "RECOVERY_REJECTED_STALE_GEN", mission.getState(), mission.getState(),
+                    "Rejected stale worker generation " + incomingGeneration + " < " + mission.getGeneration(), correlationId);
+            return new RecoveryResult(false, missionId, mission.getGeneration(), mission.getState(),
+                    List.of(), List.of(), "Stale worker generation rejected");
         }
+        mission.setGeneration(incomingGeneration + 1);
+        mission.setUpdatedAt(System.currentTimeMillis());
+        mission = missionRepo.save(mission);
+
+        MissionOrganizationPlan plan = deserializePlan(latestVersionEntity(mission).getPlanJson());
+        List<String> preserved = new ArrayList<>();
+        List<String> eligible = new ArrayList<>();
+        Map<String, String> statuses = taskStatuses != null ? taskStatuses : Map.of();
+        for (MissionTaskNode t : plan.tasks()) {
+            String st = statuses.getOrDefault(t.taskKey(), "PENDING").toUpperCase(Locale.ROOT);
+            if ("COMPLETED".equals(st)) {
+                preserved.add(t.taskKey());
+            } else {
+                eligible.add(t.taskKey());
+            }
+        }
+        appendAudit(mission, userId, "MISSION_RECOVERY_RECONCILED", mission.getState(), mission.getState(),
+                "Preserved " + preserved.size() + " completed task(s); " + eligible.size() + " eligible for recovery", correlationId);
+        return new RecoveryResult(true, missionId, mission.getGeneration(), mission.getState(),
+                preserved, eligible, "Recovery reconciled cleanly");
     }
 
     public PlanDiffResult computeDiff(
@@ -434,7 +475,7 @@ public class MissionLifecycleService {
     }
 
     private void appendAudit(
-            MissionRecord record,
+            MissionEntity mission,
             Long actorUserId,
             String eventType,
             MissionLifecycleState from,
@@ -444,17 +485,25 @@ public class MissionLifecycleService {
     ) {
         String eventId = UUID.randomUUID().toString();
         long now = System.currentTimeMillis();
-        record.audit.add(new MissionAuditEntry(
-                eventId, record.ownerUserId, record.missionId, record.workflowId,
-                record.currentVersion, "user:" + actorUserId, eventType,
-                from != null ? from.name() : null,
-                to != null ? to.name() : null,
-                reason, now, correlationId
-        ));
-        if (workflowEventRecorder != null && record.workflowId != null) {
+        auditRepo.save(MissionAuditEventEntity.builder()
+                .eventId(eventId)
+                .missionRefId(mission.getId())
+                .tenantId(mission.getUserId())
+                .missionId(mission.getMissionId())
+                .workflowId(mission.getWorkflowId())
+                .planVersion(mission.getCurrentPlanVersion())
+                .actor("user:" + actorUserId)
+                .eventType(eventType)
+                .fromState(from != null ? from.name() : null)
+                .toState(to != null ? to.name() : null)
+                .reason(reason)
+                .correlationId(correlationId)
+                .createdAt(now)
+                .build());
+        if (workflowEventRecorder != null && mission.getWorkflowId() != null) {
             try {
                 workflowEventRecorder.record(WorkflowEventRecorder.RecordRequest.builder()
-                        .workflowId(record.workflowId)
+                        .workflowId(mission.getWorkflowId())
                         .eventId("mission-" + eventId)
                         .eventType(eventType)
                         .eventCategory("GOVERNANCE")
@@ -465,7 +514,7 @@ public class MissionLifecycleService {
                         .message(reason)
                         .correlationId(correlationId)
                         .timestamp(now)
-                        .metadata(Map.of("missionId", record.missionId, "planVersion", record.currentVersion))
+                        .metadata(Map.of("missionId", mission.getMissionId(), "planVersion", mission.getCurrentPlanVersion()))
                         .build());
             } catch (Exception ex) {
                 log.warn("Failed to mirror mission audit event to WorkflowEventRecorder: {}", ex.getMessage());
@@ -473,14 +522,20 @@ public class MissionLifecycleService {
         }
     }
 
-    private MissionRecord requireMission(Long userId, String missionId) {
+    private MissionEntity requireMission(Long userId, String missionId) {
         requireUserId(userId);
-        MissionRecord record = missions.get(missionId);
-        if (record == null) {
-            throw new AgentValidationException("Mission not found: " + missionId);
+        MissionEntity mission = missionRepo.findByMissionId(missionId)
+                .orElseThrow(() -> new AgentValidationException("Mission not found: " + missionId));
+        requireOwner(mission, userId);
+        return mission;
+    }
+
+    private MissionPlanVersionEntity latestVersionEntity(MissionEntity mission) {
+        List<MissionPlanVersionEntity> all = versionRepo.findByMissionRefIdOrderByVersionNumberAsc(mission.getId());
+        if (all.isEmpty()) {
+            throw new AgentValidationException("No plan versions exist for mission: " + mission.getMissionId());
         }
-        requireOwner(record, userId);
-        return record;
+        return all.get(all.size() - 1);
     }
 
     private static void requireUserId(Long userId) {
@@ -489,21 +544,45 @@ public class MissionLifecycleService {
         }
     }
 
-    private static void requireOwner(MissionRecord record, Long userId) {
-        if (!Objects.equals(record.ownerUserId, userId)) {
-            throw new UnauthorizedException("Cross-tenant mission access denied for missionId=" + record.missionId);
+    private static void requireOwner(MissionEntity mission, Long userId) {
+        if (!Objects.equals(mission.getUserId(), userId)) {
+            throw new UnauthorizedException("Cross-tenant mission access denied for missionId=" + mission.getMissionId());
         }
     }
 
-    private static PlanVersionSnapshot latestVersion(MissionRecord record) {
-        return record.versions.get(record.versions.size() - 1);
+    private static String serializePlan(MissionOrganizationPlan plan) {
+        try {
+            return MAPPER.writeValueAsString(plan);
+        } catch (Exception ex) {
+            throw new IllegalStateException("Failed to serialize mission plan snapshot", ex);
+        }
     }
 
-    private static PlanVersionSnapshot findVersion(MissionRecord record, int version) {
-        return record.versions.stream()
-                .filter(v -> v.version() == version)
-                .findFirst()
-                .orElseThrow(() -> new AgentValidationException("Plan version not found: v" + version));
+    private static MissionOrganizationPlan deserializePlan(String json) {
+        try {
+            return MAPPER.readValue(json, MissionOrganizationPlan.class);
+        } catch (Exception ex) {
+            throw new IllegalStateException("Failed to deserialize mission plan snapshot", ex);
+        }
+    }
+
+    private PlanVersionSnapshot toSnapshot(MissionPlanVersionEntity e) {
+        return new PlanVersionSnapshot(
+                e.getVersionNumber(), e.getMissionId(), e.getWorkflowId(),
+                deserializePlan(e.getPlanJson()), e.getPlanHash(), e.getReason(),
+                e.getCreatedByUserId(), e.getCreatedAt(), Boolean.TRUE.equals(e.getApproved()),
+                e.getApprovedByUserId(), e.getApprovedAt(), Boolean.TRUE.equals(e.getRolledBack()),
+                e.getSourceVersion()
+        );
+    }
+
+    private MissionAuditEntry toAuditEntry(MissionAuditEventEntity e) {
+        return new MissionAuditEntry(
+                e.getEventId(), e.getTenantId(), e.getMissionId(), e.getWorkflowId(),
+                e.getPlanVersion(), e.getActor(), e.getEventType(),
+                e.getFromState(), e.getToState(), e.getReason(),
+                e.getCreatedAt(), e.getCorrelationId()
+        );
     }
 
     private static Map<String, MissionTaskNode> indexTasks(MissionOrganizationPlan plan) {
@@ -516,12 +595,12 @@ public class MissionLifecycleService {
         return map;
     }
 
-    private static MissionStateResponse toResponse(MissionRecord record) {
-        Set<MissionLifecycleState> allowed = ALLOWED_TRANSITIONS.getOrDefault(record.state, Set.of());
+    private static MissionStateResponse toResponse(MissionEntity mission) {
+        Set<MissionLifecycleState> allowed = ALLOWED_TRANSITIONS.getOrDefault(mission.getState(), Set.of());
         return new MissionStateResponse(
-                record.missionId, record.workflowId, record.ownerUserId, record.state,
-                record.currentVersion, record.executingVersion, record.generation,
-                allowed, record.lastReason, record.updatedAt
+                mission.getMissionId(), mission.getWorkflowId(), mission.getUserId(), mission.getState(),
+                mission.getCurrentPlanVersion(), mission.getExecutingPlanVersion(), mission.getGeneration(),
+                allowed, mission.getLastReason(), mission.getUpdatedAt()
         );
     }
 }
