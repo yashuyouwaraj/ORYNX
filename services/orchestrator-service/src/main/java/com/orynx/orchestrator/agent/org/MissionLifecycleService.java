@@ -196,10 +196,14 @@ public class MissionLifecycleService {
                 request.completedTaskKeys(), request.runningTaskKeys()
         );
 
-        // Revoke any persisted approvals for tasks whose operation or parameters changed
-        if (!diff.invalidatedApprovalTaskKeys().isEmpty()) {
+        // Revoke any persisted approvals for changed tasks AND MISSION_PLAN when reapproval is required
+        Set<String> keysToRevoke = new LinkedHashSet<>(diff.invalidatedApprovalTaskKeys());
+        if (diff.requiresReapproval()) {
+            keysToRevoke.add("MISSION_PLAN");
+        }
+        if (!keysToRevoke.isEmpty()) {
             List<MissionApprovalEntity> toRevoke = approvalRepo
-                    .findByMissionRefIdAndTaskKeyInAndRevokedFalse(mission.getId(), diff.invalidatedApprovalTaskKeys());
+                    .findByMissionRefIdAndTaskKeyInAndRevokedFalse(mission.getId(), keysToRevoke);
             for (MissionApprovalEntity a : toRevoke) {
                 a.setRevoked(true);
             }
@@ -298,6 +302,10 @@ public class MissionLifecycleService {
         if (request.expectedPlanHash() != null && !request.expectedPlanHash().equals(current.getPlanHash())) {
             throw new IllegalStateException("Approval action-hash mismatch for plan v" + current.getVersionNumber());
         }
+        // Idempotent retry guard: never create duplicate approval rows for an already-approved version
+        if (Boolean.TRUE.equals(current.getApproved())) {
+            return toSnapshot(current);
+        }
         long now = System.currentTimeMillis();
         long ttlSec = (request.ttlSeconds() != null && request.ttlSeconds() > 0) ? request.ttlSeconds() : DEFAULT_APPROVAL_TTL_SECONDS;
         current.setApproved(true);
@@ -336,6 +344,7 @@ public class MissionLifecycleService {
             MissionApprovalRecord approval,
             Long tenantId,
             String missionId,
+            Long workflowId,
             int planVersion,
             String taskKey,
             String operation,
@@ -345,11 +354,26 @@ public class MissionLifecycleService {
         if (approval == null || approval.revoked()) return false;
         if (!Objects.equals(approval.tenantId(), tenantId)) return false;
         if (!Objects.equals(approval.missionId(), missionId)) return false;
+        if (approval.workflowId() != null && !Objects.equals(approval.workflowId(), workflowId)) return false;
         if (approval.planVersion() != planVersion) return false;
         if (!Objects.equals(approval.taskKey(), taskKey)) return false;
         if (!Objects.equals(approval.operation(), operation)) return false;
         if (!Objects.equals(approval.actionHash(), actionHash)) return false;
         return approval.expiresAt() > nowEpochMs;
+    }
+
+    public boolean isApprovalValid(
+            MissionApprovalRecord approval,
+            Long tenantId,
+            String missionId,
+            int planVersion,
+            String taskKey,
+            String operation,
+            String actionHash,
+            long nowEpochMs
+    ) {
+        return isApprovalValid(approval, tenantId, missionId, approval != null ? approval.workflowId() : null,
+                planVersion, taskKey, operation, actionHash, nowEpochMs);
     }
 
     @Transactional

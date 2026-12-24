@@ -203,6 +203,9 @@ public class OrchestratorSchemaInvariantVerifier implements ApplicationRunner {
         verifyForeignKeyWithDeleteRule("workflow_chain_dispatches", "child_execution_id", "workflow_executions", "n", violations);
         verifyForeignKey("human_waits", "workflow_id", "workflows", violations);
         verifyForeignKey("human_waits", "execution_id", "workflow_executions", violations);
+        verifyForeignKeyWithDeleteRule("mission_plan_versions", "mission_ref_id", "missions", "c", violations);
+        verifyForeignKeyWithDeleteRule("mission_approvals", "mission_ref_id", "missions", "c", violations);
+        verifyForeignKeyWithDeleteRule("mission_audit_events", "mission_ref_id", "missions", "c", violations);
         verifyForeignKey("agent_messages", "workflow_id", "workflows", violations);
         verifyForeignKey("agent_messages", "execution_id", "workflow_executions", violations);
 

@@ -178,6 +178,8 @@ class MissionLifecycleServiceTest {
                 svc.approvePlan(10L, "m-2", new ApprovePlanRequest(1, "wrong-hash", 60L, "bad hash", "c2")));
 
         svc.approvePlan(10L, "m-2", new ApprovePlanRequest(1, v1.planHash(), 600L, "approved", "c2"));
+        // Idempotent retry: duplicate approval does not create a second approval record
+        svc.approvePlan(10L, "m-2", new ApprovePlanRequest(1, v1.planHash(), 600L, "retry", "c2"));
         assertEquals(1, approvalStore.size());
 
         MissionOrganizationPlan revised = samplePlan("m-2", true, "eng-2", List.of("prep"));
@@ -186,6 +188,8 @@ class MissionLifecycleServiceTest {
         ));
         assertEquals(2, v2.version());
         assertEquals(MissionLifecycleState.AWAITING_APPROVAL, svc.getState(10L, "m-2").state());
+        assertTrue(approvalStore.values().stream().allMatch(a -> Boolean.TRUE.equals(a.getRevoked())),
+                "MISSION_PLAN approval must be revoked when revised plan requires reapproval");
 
         PlanDiffResult diff = svc.compareVersions(10L, "m-2", 1, 2);
         assertEquals(List.of("t1"), diff.changedAgents());
@@ -213,11 +217,12 @@ class MissionLifecycleServiceTest {
         MissionApprovalRecord valid = new MissionApprovalRecord(
                 "a1", 10L, "m-3", 102L, 1, "t1", "DEPLOY", "h1", 10L, now - 1000, now + 60_000, false
         );
-        assertTrue(svc.isApprovalValid(valid, 10L, "m-3", 1, "t1", "DEPLOY", "h1", now));
-        assertFalse(svc.isApprovalValid(valid, 99L, "m-3", 1, "t1", "DEPLOY", "h1", now));
-        assertFalse(svc.isApprovalValid(valid, 10L, "m-3", 2, "t1", "DEPLOY", "h1", now));
-        assertFalse(svc.isApprovalValid(valid, 10L, "m-3", 1, "t1", "DEPLOY", "bad", now));
-        assertFalse(svc.isApprovalValid(valid, 10L, "m-3", 1, "t1", "DEPLOY", "h1", now + 120_000));
+        assertTrue(svc.isApprovalValid(valid, 10L, "m-3", 102L, 1, "t1", "DEPLOY", "h1", now));
+        assertFalse(svc.isApprovalValid(valid, 10L, "m-3", 999L, 1, "t1", "DEPLOY", "h1", now));
+        assertFalse(svc.isApprovalValid(valid, 99L, "m-3", 102L, 1, "t1", "DEPLOY", "h1", now));
+        assertFalse(svc.isApprovalValid(valid, 10L, "m-3", 102L, 2, "t1", "DEPLOY", "h1", now));
+        assertFalse(svc.isApprovalValid(valid, 10L, "m-3", 102L, 1, "t1", "DEPLOY", "bad", now));
+        assertFalse(svc.isApprovalValid(valid, 10L, "m-3", 102L, 1, "t1", "DEPLOY", "h1", now + 120_000));
 
         RecoveryResult stale = svc.reconcileRecovery(10L, "m-3", 0L, Map.of("t1", "PENDING"), "c2");
         assertFalse(stale.accepted());
