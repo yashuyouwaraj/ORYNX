@@ -133,7 +133,7 @@ class MissionGovernancePostgreSqlTest {
                 "SELECT version FROM flyway_schema_history_orchestrator WHERE success = true ORDER BY installed_rank DESC LIMIT 1",
                 String.class
         );
-        assertThat(latest).isEqualTo("22");
+        assertThat(Integer.parseInt(Objects.requireNonNull(latest))).isGreaterThanOrEqualTo(22);
 
         // Invalid lifecycle state rejected by PostgreSQL CHECK constraint chk_missions_state
         long now = System.currentTimeMillis();

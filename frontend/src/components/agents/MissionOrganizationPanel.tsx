@@ -17,10 +17,17 @@ import {
 import { useEffect, useState } from "react";
 
 import {
+  assessMissionCoordination,
+  listMissionDelegations,
   materializeMissionWorkflow,
   planMissionOrganization,
   provisionMissionOrganization,
 } from "@/services/api";
+import MissionCoordinationPanel from "@/components/agents/MissionCoordinationPanel";
+import type {
+  CoordinatorAssessment,
+  DelegationRecord,
+} from "@/types/missionCoordination";
 import {
   connectWebSocket,
   type WebSocketConnectionState,
@@ -79,11 +86,13 @@ function normalizeLiveStatus(raw?: string): LiveTaskStatus {
 
 interface MissionOrganizationPanelProps {
   authToken?: string;
+  selectedExecutionId?: number | null;
   onProvisioned?: () => void;
 }
 
 export default function MissionOrganizationPanel({
   authToken,
+  selectedExecutionId = null,
   onProvisioned,
 }: MissionOrganizationPanelProps) {
   const [goal, setGoal] = useState("");
@@ -105,6 +114,71 @@ export default function MissionOrganizationPanel({
   const [liveTaskStatuses, setLiveTaskStatuses] = useState<
     Record<string, { status: LiveTaskStatus; message?: string }>
   >({});
+  const [assessment, setAssessment] = useState<CoordinatorAssessment | null>(null);
+  const [liveExecutionId, setLiveExecutionId] = useState<number | null>(null);
+  const [delegations, setDelegations] = useState<DelegationRecord[]>([]);
+  const [delegationsLoading, setDelegationsLoading] = useState(false);
+  const [delegationsError, setDelegationsError] = useState<string | null>(null);
+  const [delegationRefreshSeq, setDelegationRefreshSeq] = useState(0);
+
+  const activeExecutionId = selectedExecutionId ?? liveExecutionId;
+
+  useEffect(() => {
+    const workflowId = materialized?.workflowId;
+    if (!plan || !workflowId || !activeExecutionId || !authToken) {
+      setDelegations([]);
+      setDelegationsError(null);
+      setDelegationsLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setDelegationsLoading(true);
+    setDelegationsError(null);
+    listMissionDelegations(plan.missionId, workflowId, activeExecutionId, authToken)
+      .then((records) => {
+        if (!cancelled) {
+          setDelegations(Array.isArray(records) ? records : []);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setDelegations([]);
+          setDelegationsError(
+            err instanceof Error
+              ? err.message
+              : "Failed to load persisted delegations.",
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setDelegationsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [authToken, plan, materialized?.workflowId, activeExecutionId, delegationRefreshSeq]);
+
+  useEffect(() => {
+    if (!plan || !authToken) {
+      setAssessment(null);
+      return;
+    }
+    let cancelled = false;
+    const taskStatuses: Record<string, string> = {};
+    for (const [k, v] of Object.entries(liveTaskStatuses)) {
+      taskStatuses[k] = v.status;
+    }
+    assessMissionCoordination(plan.missionId, { plan, taskStatuses }, authToken)
+      .then((res) => {
+        if (!cancelled) setAssessment(res);
+      })
+      .catch(() => {
+        if (!cancelled) setAssessment(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [authToken, plan, liveTaskStatuses]);
 
   useEffect(() => {
     const workflowId = materialized?.workflowId;
@@ -116,10 +190,20 @@ export default function MissionOrganizationPanel({
       (wfEvent) => {
         if (wfEvent.workflowId === workflowId && wfEvent.status) {
           setLiveWorkflowStatus(String(wfEvent.status));
+          const execId = (wfEvent as { executionId?: number }).executionId;
+          if (typeof execId === "number" && execId > 0) {
+            setLiveExecutionId(execId);
+            setDelegationRefreshSeq((s) => s + 1);
+          }
         }
       },
       (taskEvent) => {
         if (taskEvent.workflowId !== workflowId) return;
+        const execId = (taskEvent as { executionId?: number }).executionId;
+        if (typeof execId === "number" && execId > 0) {
+          setLiveExecutionId(execId);
+          setDelegationRefreshSeq((s) => s + 1);
+        }
         const key =
           (taskEvent as { taskKey?: string }).taskKey ?? taskEvent.taskName;
         if (!key) return;
@@ -502,6 +586,23 @@ export default function MissionOrganizationPanel({
               ))}
             </ul>
           </div>
+
+          <MissionCoordinationPanel
+            agents={plan.agents.map((a) => ({
+              agentKey: a.agentKey,
+              role: a.role,
+              department: a.department,
+              status: a.status,
+            }))}
+            delegations={delegations}
+            delegationsLoading={delegationsLoading}
+            delegationsError={delegationsError}
+            executionId={activeExecutionId}
+            reviews={[]}
+            conflicts={[]}
+            assessment={assessment}
+            wsState={wsState}
+          />
         </div>
       )}
     </section>
