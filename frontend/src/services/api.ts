@@ -2336,3 +2336,52 @@ export const materializeMissionWorkflow = async (
     "Failed to create executable mission workflow",
   );
 };
+
+// ── Phase 5: Advanced Agent Coordination ─────────────────────────────────────
+
+export const assessMissionCoordination = async (
+  missionId: string,
+  payload: {
+    plan: import("@/types/missionOrg").MissionOrganizationPlan;
+    taskStatuses: Record<string, string>;
+    agentAvailability?: Record<string, string>;
+    pendingApprovalTaskKeys?: string[];
+    activeConflictIds?: string[];
+  },
+  token?: string,
+): Promise<import("@/types/missionCoordination").CoordinatorAssessment> => {
+  return mutateWithCorrelation<
+    import("@/types/missionCoordination").CoordinatorAssessment
+  >(
+    `${API_BASE_URL}/api/v1/agents/missions/${encodeURIComponent(missionId)}/coordination/assess`,
+    "POST",
+    token,
+    {
+      missionId,
+      plan: payload.plan,
+      taskStatuses: payload.taskStatuses,
+      agentAvailability: payload.agentAvailability ?? {},
+      pendingApprovalTaskKeys: payload.pendingApprovalTaskKeys ?? [],
+      activeConflictIds: payload.activeConflictIds ?? [],
+    },
+    "Failed to assess mission coordination",
+  );
+};
+
+export const listMissionDelegations = async (
+  missionId: string,
+  workflowId: number,
+  executionId: number,
+  token?: string,
+): Promise<import("@/types/missionCoordination").DelegationRecord[]> => {
+  const qs = new URLSearchParams({
+    workflowId: String(workflowId),
+    executionId: String(executionId),
+  });
+  const response = await fetchWithCorrelation(
+    `${API_BASE_URL}/api/v1/agents/missions/${encodeURIComponent(missionId)}/coordination/delegations?${qs.toString()}`,
+    token,
+    "Failed to load mission delegations",
+  );
+  return (await response.json()) as import("@/types/missionCoordination").DelegationRecord[];
+};

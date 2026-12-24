@@ -171,7 +171,8 @@ public class OrchestratorSchemaInvariantVerifier implements ApplicationRunner {
         verifyCheckConstraintTokens("agents", "chk_agents_status",
                 List.of("ACTIVE", "DISABLED"), violations);
         verifyCheckConstraintTokens("agent_messages", "chk_agent_messages_type",
-                List.of("HANDOFF"), violations);
+                List.of("HANDOFF", "DELEGATE", "ACCEPT", "REJECT", "CONTEXT_HANDOFF",
+                        "RESULT_HANDOFF", "CLARIFY", "STATUS", "ESCALATE", "CANCEL"), violations);
         verifyCheckConstraintTokens("organizational_memory_entries", "chk_org_memory_scope",
                 List.of("ORG", "WORKFLOW", "AGENT", "EXECUTION"), violations);
         verifyCheckConstraintTokens("missions", "chk_missions_state",

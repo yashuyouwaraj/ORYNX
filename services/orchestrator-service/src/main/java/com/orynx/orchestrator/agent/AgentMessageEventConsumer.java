@@ -34,8 +34,13 @@ import java.util.Map;
 public class AgentMessageEventConsumer {
 
     public static final String EVENT_TYPE_AGENT_HANDOFF = "AGENT_HANDOFF";
+    public static final String EVENT_TYPE_AGENT_DELEGATION = "AGENT_DELEGATION";
     public static final String EVENT_CATEGORY_EXECUTION = "EXECUTION";
     public static final String TIMELINE_EVENT_ID_PREFIX = "agent-handoff:";
+    private static final java.util.Set<String> DELEGATION_TYPES = java.util.Set.of(
+            "DELEGATE", "ACCEPT", "REJECT", "CONTEXT_HANDOFF", "RESULT_HANDOFF",
+            "CLARIFY", "STATUS", "ESCALATE", "CANCEL"
+    );
     private static final int MAX_EVENT_ID_LENGTH = 255;
 
     private final WorkflowRepository workflowRepository;
@@ -90,8 +95,11 @@ public class AgentMessageEventConsumer {
         String idempotencyKey = event.getIdempotencyKey().trim();
         String timelineEventId = buildTimelineEventId(idempotencyKey);
 
+        boolean isDelegation = DELEGATION_TYPES.contains(messageType);
+        String eventType = isDelegation ? EVENT_TYPE_AGENT_DELEGATION : EVENT_TYPE_AGENT_HANDOFF;
+
         try (WorkflowTracingHelper.MdcScope ignored = WorkflowTracingHelper.scopedWorkflowLifecycle(
-                workflowId, null, event.getGeneration(), EVENT_TYPE_AGENT_HANDOFF, timelineEventId)) {
+                workflowId, null, event.getGeneration(), eventType, timelineEventId)) {
 
             Map<String, Object> metadata = new LinkedHashMap<>();
             metadata.put("fromAgentKey", fromAgentKey);
@@ -102,10 +110,9 @@ public class AgentMessageEventConsumer {
             metadata.put("idempotencyKey", idempotencyKey);
             metadata.put("hasPayload", event.getPayloadJson() != null && !event.getPayloadJson().isBlank());
 
-            String summaryMessage = String.format(
-                    "Agent %s (%s) handed off to %s (%s)",
-                    fromAgentKey, sourceTaskKey, toAgentKey, targetTaskKey
-            );
+            String summaryMessage = isDelegation
+                    ? String.format("Agent %s (%s) %s to %s (%s)", fromAgentKey, sourceTaskKey, messageType, toAgentKey, targetTaskKey)
+                    : String.format("Agent %s (%s) handed off to %s (%s)", fromAgentKey, sourceTaskKey, toAgentKey, targetTaskKey);
 
             ExecutionEvent recorded = workflowEventRecorder.record(WorkflowEventRecorder.RecordRequest.builder()
                     .workflowId(workflowId)
@@ -115,14 +122,14 @@ public class AgentMessageEventConsumer {
                     .status(messageType)
                     .timestamp(event.getTimestamp() != null ? event.getTimestamp() : System.currentTimeMillis())
                     .eventId(timelineEventId)
-                    .eventType(EVENT_TYPE_AGENT_HANDOFF)
+                    .eventType(eventType)
                     .eventCategory(EVENT_CATEGORY_EXECUTION)
                     .sourceService("orchestrator-service")
                     .actorType("AGENT")
                     .actorId("agent:" + fromAgentKey)
                     .previousState(fromAgentKey)
                     .newState(toAgentKey)
-                    .outcome("INFO")
+                    .outcome("REJECT".equals(messageType) || "ESCALATE".equals(messageType) ? "WARNING" : "INFO")
                     .correlationId(event.getCorrelationId())
                     .causationId(event.getEventId())
                     .message(summaryMessage)
