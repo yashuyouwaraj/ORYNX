@@ -57,6 +57,10 @@ class EnterpriseServiceTest {
         });
 
         when(memberRepo.findByOrgRefIdAndUserId(anyLong(), anyLong())).thenAnswer(i -> Optional.ofNullable(members.get(i.getArgument(0) + ":" + i.getArgument(1))));
+        when(memberRepo.findByOrgRefIdOrderByCreatedAtAsc(anyLong())).thenAnswer(i -> {
+            Long orgRefId = i.getArgument(0);
+            return members.values().stream().filter(m -> orgRefId.equals(m.getOrgRefId())).toList();
+        });
         when(memberRepo.save(any())).thenAnswer(i -> {
             EnterpriseMembershipEntity e = i.getArgument(0);
             if (e.getId() == null) e.setId(seq.getAndIncrement());
@@ -74,6 +78,28 @@ class EnterpriseServiceTest {
 
         when(usageRepo.findByIdempotencyKey(anyString())).thenAnswer(i -> Optional.ofNullable(usages.get(i.getArgument(0))));
         when(usageRepo.findByOrgRefIdOrderByCreatedAtDesc(anyLong())).thenAnswer(i -> usages.values().stream().filter(u -> u.getOrgRefId().equals(i.getArgument(0))).toList());
+        when(usageRepo.insertIfAbsent(anyString(), anyLong(), any(), anyLong(), anyString(), any(), any(), any(), any(), any(), anyBoolean(), anyLong()))
+                .thenAnswer(i -> {
+                    String key = i.getArgument(0);
+                    if (usages.containsKey(key)) return 0;
+                    EnterpriseUsageRecordEntity e = EnterpriseUsageRecordEntity.builder()
+                            .id(seq.getAndIncrement())
+                            .idempotencyKey(key)
+                            .orgRefId(i.getArgument(1))
+                            .workspaceKey(i.getArgument(2))
+                            .userId(i.getArgument(3))
+                            .sourceType(i.getArgument(4))
+                            .provider(i.getArgument(5))
+                            .modelId(i.getArgument(6))
+                            .promptTokens(i.getArgument(7))
+                            .completionTokens(i.getArgument(8))
+                            .estimatedCostUsd(i.getArgument(9))
+                            .failed(i.getArgument(10))
+                            .createdAt(i.getArgument(11))
+                            .build();
+                    usages.put(key, e);
+                    return 1;
+                });
         when(usageRepo.save(any())).thenAnswer(i -> {
             EnterpriseUsageRecordEntity e = i.getArgument(0);
             if (e.getId() == null) e.setId(seq.getAndIncrement());
@@ -103,6 +129,12 @@ class EnterpriseServiceTest {
         // Owner assigns ADMIN (user 2) and VIEWER (user 3)
         service.assignMember(1L, "acme", new AssignMemberRequest(2L, EnterpriseRole.ORGANIZATION_ADMIN, MembershipStatus.ACTIVE, "c2"));
         service.assignMember(1L, "acme", new AssignMemberRequest(3L, EnterpriseRole.VIEWER, MembershipStatus.ACTIVE, "c3"));
+
+        // Last-owner protection: sole active OWNER cannot be demoted or revoked
+        assertThrows(com.orynx.orchestrator.agent.AgentValidationException.class, () ->
+                service.assignMember(1L, "acme", new AssignMemberRequest(1L, EnterpriseRole.VIEWER, MembershipStatus.ACTIVE, "c2b")));
+        assertThrows(com.orynx.orchestrator.agent.AgentValidationException.class, () ->
+                service.assignMember(1L, "acme", new AssignMemberRequest(1L, EnterpriseRole.ORGANIZATION_OWNER, MembershipStatus.REVOKED, "c2c")));
 
         // ADMIN cannot escalate to OWNER
         assertThrows(UnauthorizedException.class, () ->
@@ -153,5 +185,13 @@ class EnterpriseServiceTest {
         List<EnterpriseAuditResponse> trail = service.listAuditEvents(1L, "beta");
         assertTrue(trail.size() >= 2);
         assertEquals("c1", trail.get(0).correlationId());
+
+        // Audit redacts secrets in correlationId/resourceId
+        service.recordKernelAudit(1L, "beta", "KERNEL_POLICY_DENIED", "Bearer secret-res", "DENIED", "DENY_MODEL", "corr Bearer secret-corr");
+        EnterpriseAuditResponse last = service.listAuditEvents(1L, "beta").get(service.listAuditEvents(1L, "beta").size() - 1);
+        assertFalse(last.resourceId().contains("secret-res"));
+        assertTrue(last.resourceId().contains("[REDACTED]"));
+        assertFalse(last.correlationId().contains("secret-corr"));
+        assertTrue(last.correlationId().contains("[REDACTED]"));
     }
 }
