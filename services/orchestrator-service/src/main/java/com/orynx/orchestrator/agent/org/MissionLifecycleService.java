@@ -377,6 +377,37 @@ public class MissionLifecycleService {
     }
 
     @Transactional
+    public void syncFromWorkflowOutcome(Long workflowId, boolean completed, String reason, String correlationId) {
+        if (workflowId == null) {
+            return;
+        }
+        Optional<MissionEntity> missionOpt = missionRepo.findFirstByWorkflowIdOrderByIdDesc(workflowId);
+        if (missionOpt.isEmpty()) {
+            return;
+        }
+        MissionEntity mission = missionOpt.get();
+        if (mission.getState().isTerminal()) {
+            return;
+        }
+        MissionLifecycleState from = mission.getState();
+        MissionLifecycleState target = completed ? MissionLifecycleState.COMPLETED : MissionLifecycleState.FAILED;
+        long now = System.currentTimeMillis();
+        mission.setState(target);
+        mission.setLastReason(reason);
+        mission.setUpdatedAt(now);
+        mission = missionRepo.save(mission);
+        appendAudit(
+                mission,
+                mission.getUserId(),
+                completed ? "MISSION_COMPLETED" : "MISSION_FAILED",
+                from,
+                target,
+                reason,
+                correlationId
+        );
+    }
+
+    @Transactional
     public RecoveryResult reconcileRecovery(
             Long userId,
             String missionId,

@@ -52,6 +52,7 @@ public class MissionOrganizationService {
     private final WorkflowRepository workflowRepository;
     private final PlanningIntegrationService planningIntegrationService;
     private final WorkflowService workflowService;
+    private final MissionLifecycleService missionLifecycleService;
 
     public MissionOrganizationService(
             AgentService agentService,
@@ -59,7 +60,19 @@ public class MissionOrganizationService {
             OrganizationalMemoryService memoryService,
             WorkflowRepository workflowRepository
     ) {
-        this(agentService, agentRepository, memoryService, workflowRepository, null, null);
+        this(agentService, agentRepository, memoryService, workflowRepository, null, null, null);
+    }
+
+    public MissionOrganizationService(
+            AgentService agentService,
+            AgentRepository agentRepository,
+            OrganizationalMemoryService memoryService,
+            WorkflowRepository workflowRepository,
+            PlanningIntegrationService planningIntegrationService,
+            WorkflowService workflowService
+    ) {
+        this(agentService, agentRepository, memoryService, workflowRepository,
+                planningIntegrationService, workflowService, null);
     }
 
     @Autowired
@@ -69,7 +82,8 @@ public class MissionOrganizationService {
             OrganizationalMemoryService memoryService,
             WorkflowRepository workflowRepository,
             @Autowired(required = false) PlanningIntegrationService planningIntegrationService,
-            @Autowired(required = false) WorkflowService workflowService
+            @Autowired(required = false) WorkflowService workflowService,
+            @Autowired(required = false) MissionLifecycleService missionLifecycleService
     ) {
         this.agentService = agentService;
         this.agentRepository = agentRepository;
@@ -77,6 +91,7 @@ public class MissionOrganizationService {
         this.workflowRepository = workflowRepository;
         this.planningIntegrationService = planningIntegrationService;
         this.workflowService = workflowService;
+        this.missionLifecycleService = missionLifecycleService;
     }
 
     public MissionOrganizationPlan planOrganization(PlanMissionRequest request) {
@@ -603,6 +618,10 @@ public class MissionOrganizationService {
                 .tags(List.of("mission-org", "materialized"))
                 .ttlSeconds(86_400L * 30L)
                 .build());
+
+        if (missionLifecycleService != null) {
+            missionLifecycleService.registerPlannedMission(userId, plan, createdWorkflow.getId(), null);
+        }
 
         return new MaterializeMissionResponse(
                 plan.missionId(),
