@@ -8,9 +8,11 @@ import com.orynx.orchestrator.enterprise.persistence.*;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.*;
+import java.util.regex.Pattern;
 
 /**
  * Phase 8 Enterprise Platform Service: organizations, workspaces, deny-by-default RBAC,
@@ -22,6 +24,9 @@ import java.util.*;
 public class EnterpriseService {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final Pattern AUDIT_SECRET_PATTERN = Pattern.compile(
+            "(?i)(Bearer\\s+[A-Za-z0-9._\\-+/=]+|eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}|(?:api[_-]?key|password|secret|token)\\s*[:=]\\s*\\S+)"
+    );
 
     private static final Map<EnterpriseRole, Set<EnterprisePermission>> ROLE_PERMISSIONS = Map.ofEntries(
             Map.entry(EnterpriseRole.PLATFORM_ADMIN, EnumSet.allOf(EnterprisePermission.class)),
@@ -146,6 +151,15 @@ public class EnterpriseService {
         return new WorkspaceResponse(org.getOrgKey(), ws.getWorkspaceKey(), ws.getDisplayName(), ws.getStatus(), ws.getUpdatedAt());
     }
 
+    @Transactional(readOnly = true)
+    public List<WorkspaceResponse> listWorkspaces(Long userId, String orgKey) {
+        EnterpriseOrganizationEntity org = requireOrg(orgKey);
+        requirePermission(org, userId, EnterprisePermission.VIEW_ORG, false);
+        return workspaceRepo.findByOrgRefIdOrderByCreatedAtAsc(org.getId()).stream()
+                .map(ws -> new WorkspaceResponse(org.getOrgKey(), ws.getWorkspaceKey(), ws.getDisplayName(), ws.getStatus(), ws.getUpdatedAt()))
+                .toList();
+    }
+
     @Transactional
     public MemberResponse assignMember(Long userId, String orgKey, AssignMemberRequest req) {
         EnterpriseOrganizationEntity org = requireOrg(orgKey);
@@ -164,14 +178,33 @@ public class EnterpriseService {
         }
 
         long now = System.currentTimeMillis();
-        EnterpriseMembershipEntity m = memberRepo.findByOrgRefIdAndUserId(org.getId(), req.targetUserId())
+        Optional<EnterpriseMembershipEntity> existingOpt = memberRepo.findByOrgRefIdAndUserId(org.getId(), req.targetUserId());
+        MembershipStatus nextStatus = req.status() != null ? req.status() : MembershipStatus.ACTIVE;
+
+        if (existingOpt.isPresent()) {
+            EnterpriseMembershipEntity existing = existingOpt.get();
+            boolean wasActiveOwner = existing.getRole() == EnterpriseRole.ORGANIZATION_OWNER
+                    && existing.getStatus() == MembershipStatus.ACTIVE;
+            boolean stillActiveOwner = req.role() == EnterpriseRole.ORGANIZATION_OWNER
+                    && nextStatus == MembershipStatus.ACTIVE;
+            if (wasActiveOwner && !stillActiveOwner) {
+                long activeOwners = memberRepo.findByOrgRefIdOrderByCreatedAtAsc(org.getId()).stream()
+                        .filter(mem -> mem.getRole() == EnterpriseRole.ORGANIZATION_OWNER && mem.getStatus() == MembershipStatus.ACTIVE)
+                        .count();
+                if (activeOwners <= 1) {
+                    throw new AgentValidationException("Cannot remove or demote the last active organization owner");
+                }
+            }
+        }
+
+        EnterpriseMembershipEntity m = existingOpt
                 .orElseGet(() -> EnterpriseMembershipEntity.builder()
                         .orgRefId(org.getId())
                         .userId(req.targetUserId())
                         .createdAt(now)
                         .build());
         m.setRole(req.role());
-        m.setStatus(req.status() != null ? req.status() : MembershipStatus.ACTIVE);
+        m.setStatus(nextStatus);
         m.setUpdatedAt(now);
         m = memberRepo.save(m);
         appendAudit(org.getId(), userId, actor.getRole(),
@@ -243,24 +276,40 @@ public class EnterpriseService {
         if (req == null || isBlank(req.idempotencyKey())) {
             throw new AgentValidationException("idempotencyKey is required");
         }
-        if (usageRepo.findByIdempotencyKey(req.idempotencyKey().trim()).isPresent()) {
-            return false; // Idempotent duplicate suppression
-        }
-        usageRepo.save(EnterpriseUsageRecordEntity.builder()
-                .idempotencyKey(req.idempotencyKey().trim())
-                .orgRefId(org.getId())
-                .workspaceKey(req.workspaceKey())
-                .userId(userId)
-                .sourceType(req.sourceType() != null ? req.sourceType() : "MODEL")
-                .provider(req.provider())
-                .modelId(req.modelId())
-                .promptTokens(req.promptTokens())
-                .completionTokens(req.completionTokens())
-                .estimatedCostUsd(req.estimatedCostUsd())
-                .failed(req.failed())
-                .createdAt(System.currentTimeMillis())
-                .build());
-        return true;
+        int inserted = usageRepo.insertIfAbsent(
+                req.idempotencyKey().trim(),
+                org.getId(),
+                req.workspaceKey(),
+                userId,
+                req.sourceType() != null ? req.sourceType() : "MODEL",
+                req.provider(),
+                req.modelId(),
+                req.promptTokens(),
+                req.completionTokens(),
+                req.estimatedCostUsd(),
+                req.failed(),
+                System.currentTimeMillis()
+        );
+        return inserted > 0;
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void recordKernelAudit(
+            Long userId, String orgKey, String action,
+            String resourceId, String outcome, String decision, String correlationId
+    ) {
+        if (isBlank(orgKey)) return;
+        Optional<EnterpriseOrganizationEntity> orgOpt = orgRepo.findByOrgKey(orgKey.trim().toLowerCase(Locale.ROOT));
+        if (orgOpt.isEmpty()) return;
+        EnterpriseOrganizationEntity org = orgOpt.get();
+        EnterpriseRole role = (userId != null && userId > 0)
+                ? memberRepo.findByOrgRefIdAndUserId(org.getId(), userId)
+                        .filter(mem -> mem.getStatus() == MembershipStatus.ACTIVE)
+                        .map(EnterpriseMembershipEntity::getRole)
+                        .orElse(null)
+                : null;
+        appendAudit(org.getId(), userId != null ? userId : 0L, role,
+                action, "AI_KERNEL", resourceId, outcome, decision, correlationId);
     }
 
     @Transactional(readOnly = true)
@@ -328,12 +377,17 @@ public class EnterpriseService {
                 .actorRole(role != null ? role.name() : null)
                 .action(action)
                 .resourceType(resourceType)
-                .resourceId(resourceId)
+                .resourceId(redactAuditText(resourceId))
                 .outcome(outcome)
                 .policyDecision(decision)
-                .correlationId(corrId)
+                .correlationId(redactAuditText(corrId))
                 .createdAt(System.currentTimeMillis())
                 .build());
+    }
+
+    private static String redactAuditText(String value) {
+        if (value == null) return null;
+        return AUDIT_SECRET_PATTERN.matcher(value).replaceAll("[REDACTED]");
     }
 
     private OrgResponse toOrgResponse(EnterpriseOrganizationEntity org) {

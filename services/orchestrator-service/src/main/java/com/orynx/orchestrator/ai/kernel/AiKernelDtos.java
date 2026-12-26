@@ -120,8 +120,22 @@ public final class AiKernelDtos {
             Integer estimatedContextTokens,
             Map<String, String> taskStatuses,
             Map<String, Integer> taskRetryCounts,
-            String correlationId
+            String correlationId,
+            String orgKey,
+            String workspaceKey
     ) {
+        public KernelReasonRequest(
+                String intent,
+                String complexity,
+                RoutingPolicy preferredPolicy,
+                Integer estimatedContextTokens,
+                Map<String, String> taskStatuses,
+                Map<String, Integer> taskRetryCounts,
+                String correlationId
+        ) {
+            this(intent, complexity, preferredPolicy, estimatedContextTokens,
+                    taskStatuses, taskRetryCounts, correlationId, null, null);
+        }
     }
 
     public record KernelDecisionResponse(

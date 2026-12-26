@@ -55,6 +55,11 @@ public class EnterpriseController {
         return ResponseEntity.ok(enterpriseService.createWorkspace(requireUserId(), orgKey, request));
     }
 
+    @GetMapping("/orgs/{orgKey}/workspaces")
+    public ResponseEntity<List<WorkspaceResponse>> listWorkspaces(@PathVariable String orgKey) {
+        return ResponseEntity.ok(enterpriseService.listWorkspaces(requireUserId(), orgKey));
+    }
+
     @PostMapping("/orgs/{orgKey}/members")
     public ResponseEntity<MemberResponse> assignMember(
             @PathVariable String orgKey,
