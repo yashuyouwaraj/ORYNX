@@ -27,6 +27,12 @@ public class AiPlannerService {
     @Value("${nvidia.api.key}")
     private String apiKey;
 
+    @Value("${nvidia.api.model:nvidia/nemotron-3.5-lightning-30b-a3b}")
+    private String model;
+
+    @Value("${nvidia.api.max-tokens:1024}")
+    private int maxTokens;
+
     private final ObjectMapper objectMapper =
             new ObjectMapper();
     private final WebClient.Builder webclientBuilder;
@@ -66,7 +72,7 @@ public class AiPlannerService {
             Map<String, Object> requestBody =
                     Map.of(
                             "model",
-                            "meta/llama-3.1-8b-instruct",
+                            model,
 
                             "messages",
                             List.of(
@@ -82,7 +88,7 @@ public class AiPlannerService {
                             0.2,
 
                             "max_tokens",
-                            150
+                            maxTokens
                     );
 
             String response =

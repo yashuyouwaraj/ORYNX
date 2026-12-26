@@ -50,7 +50,9 @@ services:
     restart: unless-stopped
     mem_limit: ${REDIS_MEM_LIMIT:-256m}
     cpus: ${REDIS_CPU_LIMIT:-0.5}
-    command: [ "redis-server", "--appendonly", "yes" ]
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
+    command: [ "sh", "-c", "exec redis-server --appendonly yes --requirepass \"$$REDISCLI_AUTH\"" ]
     volumes:
       - orynx_redis_data:/data
     expose:
@@ -125,6 +127,7 @@ services:
       SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
       SPRING_DATA_REDIS_HOST: redis
       SPRING_DATA_REDIS_PORT: "6379"
+      SPRING_DATA_REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
       JWT_SECRET: ${JWT_SECRET:-}
       JWT_EXPIRATION: ${JWT_EXPIRATION:-3600000}
       ORYNX_AUTH_BOOTSTRAP_ENABLED: ${ORYNX_AUTH_BOOTSTRAP_ENABLED:-false}
@@ -198,8 +201,11 @@ services:
         condition: service_healthy
     environment:
       NVIDIA_API_KEY: ${NVIDIA_API_KEY:?NVIDIA_API_KEY is required}
+      NVIDIA_MODEL: ${NVIDIA_MODEL:-qwen/qwen4-35b-a3b}
+      NVIDIA_MAX_TOKENS: ${NVIDIA_MAX_TOKENS:-2048}
       SPRING_DATA_REDIS_HOST: redis
       SPRING_DATA_REDIS_PORT: "6379"
+      SPRING_DATA_REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
       ORYNX_JWT_JWKS_URI: ${ORYNX_JWT_JWKS_URI:-http://auth-service:8081/.well-known/jwks.json}
       ORYNX_JWT_JWKS_ALLOWED_HOSTS: ${ORYNX_JWT_JWKS_ALLOWED_HOSTS:-auth-service,localhost,127.0.0.1}
       ORYNX_JWT_ISSUER: ${ORYNX_AUTH_JWT_ISSUER:-orynx-auth}
@@ -272,6 +278,7 @@ services:
       SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
       SPRING_DATA_REDIS_HOST: redis
       SPRING_DATA_REDIS_PORT: "6379"
+      SPRING_DATA_REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
       ORYNX_ADMISSION_ENABLED: ${ORYNX_ADMISSION_ENABLED:-true}
       ORYNX_ADMISSION_MAX_GLOBAL: ${ORYNX_ADMISSION_MAX_GLOBAL:-100}
       ORYNX_ADMISSION_MAX_PER_USER: ${ORYNX_ADMISSION_MAX_PER_USER:-10}
@@ -392,12 +399,15 @@ services:
       ORYNX_EXECUTION_KAFKA_CONSUMER_CONCURRENCY: ${ORYNX_EXECUTION_KAFKA_CONSUMER_CONCURRENCY:-2}
       ORYNX_EXECUTION_KAFKA_CONSUMER_CONTROL_CONCURRENCY: ${ORYNX_EXECUTION_KAFKA_CONSUMER_CONTROL_CONCURRENCY:-1}
       ORYNX_SECRETS_MASTER_KEY: ${ORYNX_SECRETS_MASTER_KEY:-}
+      NVIDIA_API_KEY: ${NVIDIA_API_KEY:?NVIDIA_API_KEY is required}
+      ORYNX_AGENT_DEFAULT_MODEL: ${ORYNX_AGENT_DEFAULT_MODEL:-qwen/qwen4-35b-a3b}
       ORCHESTRATOR_SERVICE_URL: http://orchestrator-service:8082
       ORYNX_ORCHESTRATOR_BASE_URL: http://orchestrator-service:8082
       ORYNX_INTERNAL_SERVICE_AUTH_TOKEN: ${ORYNX_INTERNAL_SERVICE_AUTH_TOKEN:-}
       JWT_SECRET: ${JWT_SECRET:-}
       SPRING_DATA_REDIS_HOST: redis
       SPRING_DATA_REDIS_PORT: "6379"
+      SPRING_DATA_REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
       ORYNX_JWT_JWKS_URI: ${ORYNX_JWT_JWKS_URI:-http://auth-service:8081/.well-known/jwks.json}
       ORYNX_JWT_JWKS_ALLOWED_HOSTS: ${ORYNX_JWT_JWKS_ALLOWED_HOSTS:-auth-service,localhost,127.0.0.1}
       ORYNX_JWT_ISSUER: ${ORYNX_AUTH_JWT_ISSUER:-orynx-auth}
@@ -489,6 +499,7 @@ services:
       SPRING_JPA_HIBERNATE_DDL_AUTO: ${SPRING_JPA_HIBERNATE_DDL_AUTO:-validate}
       SPRING_DATA_REDIS_HOST: redis
       SPRING_DATA_REDIS_PORT: "6379"
+      SPRING_DATA_REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
       JWT_SECRET: ${JWT_SECRET:-}
       ORYNX_JWT_JWKS_URI: ${ORYNX_JWT_JWKS_URI:-http://auth-service:8081/.well-known/jwks.json}
       ORYNX_JWT_JWKS_ALLOWED_HOSTS: ${ORYNX_JWT_JWKS_ALLOWED_HOSTS:-auth-service,localhost,127.0.0.1}
@@ -556,6 +567,7 @@ services:
       SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
       SPRING_DATA_REDIS_HOST: redis
       SPRING_DATA_REDIS_PORT: "6379"
+      SPRING_DATA_REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
       ORYNX_REALTIME_REDIS_FANOUT_ENABLED: ${ORYNX_REALTIME_REDIS_FANOUT_ENABLED:-true}
       JWT_SECRET: ${JWT_SECRET:-}
       ORYNX_JWT_JWKS_URI: ${ORYNX_JWT_JWKS_URI:-http://auth-service:8081/.well-known/jwks.json}
@@ -635,6 +647,7 @@ services:
       REALTIME_WS_SERVICE_URL: ${REALTIME_WS_SERVICE_URL:-http://realtime-service:8085}
       SPRING_DATA_REDIS_HOST: redis
       SPRING_DATA_REDIS_PORT: "6379"
+      SPRING_DATA_REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
       JWT_SECRET: ${JWT_SECRET:-}
       ORYNX_JWT_JWKS_URI: ${ORYNX_JWT_JWKS_URI:-http://auth-service:8081/.well-known/jwks.json}
       ORYNX_JWT_JWKS_ALLOWED_HOSTS: ${ORYNX_JWT_JWKS_ALLOWED_HOSTS:-auth-service,localhost,127.0.0.1}
@@ -830,6 +843,7 @@ services:
         condition: service_healthy
     environment:
       REDIS_ADDR: "redis://redis:6379"
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
     expose:
       - "9121"
     networks:

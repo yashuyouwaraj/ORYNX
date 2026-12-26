@@ -587,8 +587,9 @@ public class MissionOrganizationService {
 
         Workflow createdWorkflow = workflowService.createWorkflow(createReq, userId);
 
-        // Link mission context directly into the workflow-scoped memory
-        memoryService.upsertForUser(userId, UpsertMemoryRequest.builder()
+        // Link mission context directly into the workflow-scoped memory within the same transaction
+        // so the newly created (uncommitted) workflow is visible to ownership validation.
+        memoryService.upsertForUserInTx(userId, UpsertMemoryRequest.builder()
                 .scope(MemoryScope.WORKFLOW)
                 .scopeKey(String.valueOf(createdWorkflow.getId()))
                 .memoryKey("mission-org-" + sanitizeMissionId(plan.missionId()))

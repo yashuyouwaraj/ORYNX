@@ -390,11 +390,16 @@ public class AgentService {
             }
             Map<String, Object> profile = new LinkedHashMap<>();
             profile.put("agentKey", agent.getAgentKey());
+            profile.put("userId", agent.getUserId());
             if (agent.getDisplayName() != null) {
                 profile.put("displayName", agent.getDisplayName());
             }
             if (agent.getRole() != null) {
                 profile.put("role", agent.getRole());
+            }
+            List<String> allowedCaps = parseAllowedCapabilities(agent.getAllowedCapabilitiesJson());
+            if (!allowedCaps.isEmpty()) {
+                profile.put("allowedCapabilities", allowedCaps);
             }
             Map<String, Object> safeMeta = parseSafeMetadata(agent.getMetadataJson());
             if (!safeMeta.isEmpty()) {
