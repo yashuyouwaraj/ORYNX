@@ -2385,3 +2385,51 @@ export const listMissionDelegations = async (
   );
   return (await response.json()) as import("@/types/missionCoordination").DelegationRecord[];
 };
+
+// ── Phase 6: Autonomous Mission Intelligence & Adaptive Planning ─────────────
+
+export const assessMissionIntelligence = async (
+  missionId: string,
+  payload: {
+    taskStatuses?: Record<string, string>;
+    taskRetryCounts?: Record<string, number>;
+    agentAvailability?: Record<string, string>;
+    pendingApprovalTaskKeys?: string[];
+    activeConflictIds?: string[];
+    missingCapabilities?: string[];
+    deadlineAtRisk?: boolean;
+  },
+  token?: string,
+): Promise<import("@/types/missionIntelligence").MissionIntelligenceAssessResponse> => {
+  return mutateWithCorrelation<
+    import("@/types/missionIntelligence").MissionIntelligenceAssessResponse
+  >(
+    `${API_BASE_URL}/api/v1/agents/missions/${encodeURIComponent(missionId)}/intelligence/assess`,
+    "POST",
+    token,
+    payload,
+    "Failed to assess mission intelligence",
+  );
+};
+
+export const proposeAdaptiveMissionPlan = async (
+  missionId: string,
+  payload: {
+    reason?: string;
+    changedObjective?: string;
+    completedTaskKeys?: string[];
+    runningTaskKeys?: string[];
+    useAiPlanner?: boolean;
+  },
+  token?: string,
+): Promise<import("@/types/missionIntelligence").ProposedAdaptivePlanResponse> => {
+  return mutateWithCorrelation<
+    import("@/types/missionIntelligence").ProposedAdaptivePlanResponse
+  >(
+    `${API_BASE_URL}/api/v1/agents/missions/${encodeURIComponent(missionId)}/intelligence/propose-plan`,
+    "POST",
+    token,
+    payload,
+    "Failed to propose adaptive mission plan",
+  );
+};
