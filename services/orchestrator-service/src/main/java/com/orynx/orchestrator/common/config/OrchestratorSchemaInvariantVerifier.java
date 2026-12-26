@@ -51,7 +51,9 @@ public class OrchestratorSchemaInvariantVerifier implements ApplicationRunner {
                 "agents", "agent_messages", "organizational_memory_entries",
                 "form_triggers", "form_submissions", "workflow_chain_dispatches",
                 "connector_connections", "connector_subscriptions", "connector_deliveries",
-                "missions", "mission_plan_versions", "mission_approvals", "mission_audit_events")) {
+                "missions", "mission_plan_versions", "mission_approvals", "mission_audit_events",
+                "enterprise_organizations", "enterprise_workspaces", "enterprise_memberships",
+                "enterprise_policies", "enterprise_usage_records", "enterprise_audit_events")) {
             verifyIdentityOrDefault(table, "id", violations);
         }
 
@@ -101,6 +103,16 @@ public class OrchestratorSchemaInvariantVerifier implements ApplicationRunner {
                 List.of("approval_id"), violations);
         verifyUniqueConstraint("mission_audit_events", "uk_mission_audit_event_id",
                 List.of("event_id"), violations);
+        verifyUniqueConstraint("enterprise_organizations", "uk_ent_org_key",
+                List.of("org_key"), violations);
+        verifyUniqueConstraint("enterprise_workspaces", "uk_ent_ws_org_key",
+                List.of("org_ref_id", "workspace_key"), violations);
+        verifyUniqueConstraint("enterprise_memberships", "uk_ent_member_org_user",
+                List.of("org_ref_id", "user_id"), violations);
+        verifyUniqueConstraint("enterprise_policies", "uk_ent_policy_org",
+                List.of("org_ref_id"), violations);
+        verifyUniqueConstraint("enterprise_usage_records", "uk_ent_usage_idem",
+                List.of("idempotency_key"), violations);
 
         // 3. Check constraints (token-normalized via pg_get_constraintdef)
         verifyCheckConstraintExists("workflows", "chk_workflows_max_conc", violations);
@@ -178,6 +190,16 @@ public class OrchestratorSchemaInvariantVerifier implements ApplicationRunner {
         verifyCheckConstraintTokens("missions", "chk_missions_state",
                 List.of("DRAFT", "PLANNED", "AWAITING_APPROVAL", "APPROVED", "PROVISIONING",
                         "READY", "RUNNING", "PAUSED", "BLOCKED", "COMPLETED", "FAILED", "CANCELLED", "EXPIRED"), violations);
+        verifyCheckConstraintTokens("enterprise_organizations", "chk_ent_org_status",
+                List.of("ACTIVE", "SUSPENDED"), violations);
+        verifyCheckConstraintTokens("enterprise_workspaces", "chk_ent_ws_status",
+                List.of("ACTIVE", "ARCHIVED"), violations);
+        verifyCheckConstraintTokens("enterprise_memberships", "chk_ent_member_status",
+                List.of("ACTIVE", "INVITED", "REVOKED"), violations);
+        verifyCheckConstraintTokens("enterprise_memberships", "chk_ent_member_role",
+                List.of("PLATFORM_ADMIN", "ORGANIZATION_OWNER", "ORGANIZATION_ADMIN", "WORKSPACE_ADMIN",
+                        "SECURITY_ADMIN", "BILLING_ADMIN", "MISSION_MANAGER", "AGENT_OPERATOR",
+                        "APPROVER", "AUDITOR", "MEMBER", "VIEWER"), violations);
 
         // 4. Foreign keys
         verifyForeignKey("workflows", "depends_on_workflow_id", "workflows", violations);
@@ -207,6 +229,11 @@ public class OrchestratorSchemaInvariantVerifier implements ApplicationRunner {
         verifyForeignKeyWithDeleteRule("mission_plan_versions", "mission_ref_id", "missions", "c", violations);
         verifyForeignKeyWithDeleteRule("mission_approvals", "mission_ref_id", "missions", "c", violations);
         verifyForeignKeyWithDeleteRule("mission_audit_events", "mission_ref_id", "missions", "c", violations);
+        verifyForeignKeyWithDeleteRule("enterprise_workspaces", "org_ref_id", "enterprise_organizations", "c", violations);
+        verifyForeignKeyWithDeleteRule("enterprise_memberships", "org_ref_id", "enterprise_organizations", "c", violations);
+        verifyForeignKeyWithDeleteRule("enterprise_policies", "org_ref_id", "enterprise_organizations", "c", violations);
+        verifyForeignKeyWithDeleteRule("enterprise_usage_records", "org_ref_id", "enterprise_organizations", "c", violations);
+        verifyForeignKeyWithDeleteRule("enterprise_audit_events", "org_ref_id", "enterprise_organizations", "c", violations);
         verifyForeignKey("agent_messages", "workflow_id", "workflows", violations);
         verifyForeignKey("agent_messages", "execution_id", "workflow_executions", violations);
 
