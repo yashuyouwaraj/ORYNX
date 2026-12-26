@@ -16,6 +16,7 @@ import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
 import java.time.Duration;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Pattern;
@@ -73,8 +74,18 @@ public class AgentExecutionTaskHandler implements TaskHandler {
     private final boolean enableThinking;
     private final long defaultTimeoutMs;
     private final ModelInvoker modelInvoker;
+    private static final Set<String> VALID_REVIEW_DECISIONS = Set.of(
+            "APPROVED",
+            "REJECTED",
+            "REWORK_REQUESTED",
+            "ESCALATE_HUMAN"
+    );
+    private static final int MAX_CORRECTION_ENTRIES = 500;
+    private static final int MAX_DIAGNOSTIC_SNIPPET_CHARS = 400;
+
     private final AtomicInteger consecutiveTransientFailures = new AtomicInteger(0);
     private final AtomicLong circuitOpenUntilMs = new AtomicLong(0L);
+    private final ConcurrentHashMap<String, String> lastValidationCorrection = new ConcurrentHashMap<>();
 
     @Autowired
     public AgentExecutionTaskHandler(
@@ -185,6 +196,7 @@ public class AgentExecutionTaskHandler implements TaskHandler {
         String role = stringValue(profile.get("role"), "EXECUTOR");
         String model = stringValue(cfg.get("model"), defaultModel);
         List<String> acceptanceCriteria = readStringList(cfg.get("acceptanceCriteria"));
+        boolean qualityReview = isQualityReviewTask(context.getTaskKey(), cfg);
         long timeoutMs = context.getTimeoutMs() > 0 ? clampTimeout(context.getTimeoutMs()) : defaultTimeoutMs;
 
         long nowMs = System.currentTimeMillis();
@@ -192,7 +204,10 @@ public class AgentExecutionTaskHandler implements TaskHandler {
             return TaskHandlerResult.failed("Model provider circuit breaker is open");
         }
 
-        String prompt = buildBoundedPrompt(context, agentKey, role, cfg, acceptanceCriteria);
+        String correctionKey = (context.getRunExecutionId() != null ? context.getRunExecutionId() : "0")
+                + ":" + context.getTaskKey();
+        String priorCorrection = context.getAttempt() > 1 ? lastValidationCorrection.get(correctionKey) : null;
+        String prompt = buildBoundedPrompt(context, agentKey, role, cfg, acceptanceCriteria, qualityReview, priorCorrection);
 
         ModelResponse response;
         try {
@@ -223,7 +238,15 @@ public class AgentExecutionTaskHandler implements TaskHandler {
         }
 
         resetCircuitBreaker();
-        return parseAndValidateModelOutput(response.body(), context.getTaskKey(), agentKey, role, model, acceptanceCriteria);
+        TaskHandlerResult result = parseAndValidateModelOutput(
+                response.body(), context.getTaskKey(), agentKey, role, model, acceptanceCriteria, qualityReview
+        );
+        if (result.isSuccess()) {
+            lastValidationCorrection.remove(correctionKey);
+        } else if (result.isRetryable()) {
+            recordValidationCorrection(correctionKey, result.getErrorMessage());
+        }
+        return result;
     }
 
     private TaskHandlerResult parseAndValidateModelOutput(
@@ -232,44 +255,59 @@ public class AgentExecutionTaskHandler implements TaskHandler {
             String agentKey,
             String role,
             String model,
-            List<String> acceptanceCriteria
+            List<String> acceptanceCriteria,
+            boolean qualityReview
     ) {
         if (rawBody == null || rawBody.isBlank()) {
-            return TaskHandlerResult.failed("Model response body is blank");
+            return failValidation(taskKey, "Model response body is blank", "");
         }
+        String rawContentForLog = "";
         try {
             JsonNode root = MAPPER.readTree(rawBody);
             String finishReason = root.path("choices").path(0).path("finish_reason").asText("");
             if ("length".equalsIgnoreCase(finishReason)) {
-                return TaskHandlerResult.failed("Model response truncated (finish_reason=length)");
+                return failValidation(taskKey, "Model response truncated (finish_reason=length)", "");
             }
             String content = root.path("choices").path(0).path("message").path("content").asText("");
+            rawContentForLog = content;
             if (content.isBlank()) {
-                return TaskHandlerResult.failed("Model returned empty message content");
+                return failValidation(taskKey, "Model returned empty message content", "");
             }
             String json = content.trim()
                     .replaceFirst("(?is)^```(?:json)?\\s*", "")
                     .replaceFirst("(?is)\\s*```$", "");
             Map<String, Object> parsed = MAPPER.readValue(json, MAP_TYPE);
 
+            if (qualityReview) {
+                return validateQualityReviewOutput(root, parsed, content, taskKey, agentKey, role, model, acceptanceCriteria);
+            }
+
             String claimedStatus = stringValue(parsed.get("status"), "").toUpperCase(Locale.ROOT);
             String summary = redactSecrets(stringValue(parsed.get("summary"), ""));
             if (summary.isBlank()) {
-                return TaskHandlerResult.failed("Invalid model output: missing required 'summary'");
+                return failValidation(taskKey, "Invalid model output: missing required 'summary'", content);
             }
             if ("FAILED".equals(claimedStatus) || "REJECTED".equals(claimedStatus)) {
-                return TaskHandlerResult.failed("Agent reported task failure/rejection: " + summary);
+                return failValidation(taskKey, "Agent reported task failure/rejection: " + summary, content);
             }
 
             // Never trust bare model success claim when acceptance criteria are unsatisfied
             if (!acceptanceCriteria.isEmpty()) {
-                Object rawSatisfied = parsed.get("criteriaSatisfied");
-                Set<String> satisfied = new HashSet<>(readStringList(rawSatisfied));
+                if (!parsed.containsKey("criteriaSatisfied") || parsed.get("criteriaSatisfied") == null
+                        || !(parsed.get("criteriaSatisfied") instanceof List<?>)) {
+                    return failValidation(taskKey,
+                            "Invalid model output: 'criteriaSatisfied' must be a JSON array of exact criterion strings", content);
+                }
+                List<String> satisfiedList = readStrictStringList(parsed.get("criteriaSatisfied"));
+                if (satisfiedList == null) {
+                    return failValidation(taskKey,
+                            "Invalid model output: 'criteriaSatisfied' must contain only non-blank strings", content);
+                }
+                Set<String> satisfied = new HashSet<>(satisfiedList);
                 List<String> missing = acceptanceCriteria.stream().filter(c -> !satisfied.contains(c)).toList();
                 if (!missing.isEmpty()) {
-                    return TaskHandlerResult.failed(
-                            "Acceptance criteria not satisfied: " + String.join(", ", missing)
-                    );
+                    return failValidation(taskKey,
+                            "Acceptance criteria not satisfied: " + String.join(", ", missing), content);
                 }
             }
 
@@ -286,18 +324,129 @@ public class AgentExecutionTaskHandler implements TaskHandler {
             if (!acceptanceCriteria.isEmpty()) {
                 output.put("criteriaSatisfied", acceptanceCriteria);
             }
-            JsonNode usage = root.path("usage");
-            if (!usage.isMissingNode() && !usage.isNull() && usage.isObject()) {
-                Map<String, Object> tokenUsage = new LinkedHashMap<>();
-                tokenUsage.put("promptTokens", usage.path("prompt_tokens").asInt(0));
-                tokenUsage.put("completionTokens", usage.path("completion_tokens").asInt(0));
-                tokenUsage.put("totalTokens", usage.path("total_tokens").asInt(0));
-                output.put("tokenUsage", tokenUsage);
-            }
+            attachTokenUsage(root, output);
             return TaskHandlerResult.ok(output);
         } catch (Exception ex) {
-            return TaskHandlerResult.failed("Invalid model JSON output: " + redactSecrets(String.valueOf(ex.getMessage())));
+            return failValidation(taskKey, "Invalid model JSON output: " + redactSecrets(String.valueOf(ex.getMessage())), rawContentForLog);
         }
+    }
+
+    private TaskHandlerResult validateQualityReviewOutput(
+            JsonNode root,
+            Map<String, Object> parsed,
+            String rawContent,
+            String taskKey,
+            String agentKey,
+            String role,
+            String model,
+            List<String> acceptanceCriteria
+    ) {
+        String reviewDecision = stringValue(parsed.get("reviewDecision"), "").toUpperCase(Locale.ROOT);
+        if (!VALID_REVIEW_DECISIONS.contains(reviewDecision)) {
+            return failValidation(taskKey,
+                    "Invalid quality_review output: 'reviewDecision' must be one of " + VALID_REVIEW_DECISIONS, rawContent);
+        }
+        String reasoningSummary = redactSecrets(stringValue(parsed.get("reasoningSummary"), ""));
+        if (reasoningSummary.isBlank()) {
+            return failValidation(taskKey,
+                    "Invalid quality_review output: missing required 'reasoningSummary'", rawContent);
+        }
+        if (!parsed.containsKey("criteriaSatisfied") || !(parsed.get("criteriaSatisfied") instanceof List<?>)) {
+            return failValidation(taskKey,
+                    "Invalid quality_review output: 'criteriaSatisfied' is required and must be a JSON array", rawContent);
+        }
+        List<String> satisfiedList = readStrictStringList(parsed.get("criteriaSatisfied"));
+        if (satisfiedList == null) {
+            return failValidation(taskKey,
+                    "Invalid quality_review output: 'criteriaSatisfied' must contain only non-blank strings", rawContent);
+        }
+        if (!parsed.containsKey("findings") || !(parsed.get("findings") instanceof List<?> findings)) {
+            return failValidation(taskKey,
+                    "Invalid quality_review output: 'findings' is required and must be a JSON array", rawContent);
+        }
+        if (!parsed.containsKey("unresolvedFailures") || !(parsed.get("unresolvedFailures") instanceof List<?> unresolvedFailures)) {
+            return failValidation(taskKey,
+                    "Invalid quality_review output: 'unresolvedFailures' is required and must be a JSON array", rawContent);
+        }
+
+        List<String> notSatisfied = readStringList(parsed.get("criteriaNotSatisfied"));
+        List<String> unevaluable = readStringList(parsed.get("criteriaUnevaluable"));
+        if (!unresolvedFailures.isEmpty()) {
+            return failValidation(taskKey,
+                    "Quality review blocked by unresolved failures: " + redactSecrets(String.valueOf(unresolvedFailures)), rawContent);
+        }
+        if (!"APPROVED".equals(reviewDecision)) {
+            return failValidation(taskKey,
+                    "Quality review decision is " + reviewDecision + ": " + reasoningSummary, rawContent);
+        }
+        if (!acceptanceCriteria.isEmpty()) {
+            Set<String> satisfied = new HashSet<>(satisfiedList);
+            Set<String> rejectedSet = new HashSet<>(notSatisfied);
+            rejectedSet.addAll(unevaluable);
+            List<String> missing = acceptanceCriteria.stream()
+                    .filter(c -> !satisfied.contains(c) || rejectedSet.contains(c))
+                    .toList();
+            if (!missing.isEmpty()) {
+                return failValidation(taskKey,
+                        "Acceptance criteria not satisfied: " + String.join(", ", missing), rawContent);
+            }
+        }
+
+        Map<String, Object> output = new LinkedHashMap<>();
+        output.put("taskKey", taskKey);
+        output.put("agentKey", agentKey);
+        output.put("role", role);
+        output.put("model", model);
+        output.put("executionMode", "AUTONOMOUS_AGENT_MODEL");
+        output.put("reviewDecision", reviewDecision);
+        output.put("reasoningSummary", reasoningSummary);
+        output.put("summary", reasoningSummary);
+        output.put("criteriaSatisfied", satisfiedList);
+        output.put("criteriaNotSatisfied", notSatisfied);
+        output.put("criteriaUnevaluable", unevaluable);
+        output.put("findings", findings);
+        output.put("unresolvedFailures", unresolvedFailures);
+        if (parsed.containsKey("result")) {
+            output.put("result", parsed.get("result"));
+        }
+        attachTokenUsage(root, output);
+        return TaskHandlerResult.ok(output);
+    }
+
+    private void attachTokenUsage(JsonNode root, Map<String, Object> output) {
+        JsonNode usage = root.path("usage");
+        if (!usage.isMissingNode() && !usage.isNull() && usage.isObject()) {
+            Map<String, Object> tokenUsage = new LinkedHashMap<>();
+            tokenUsage.put("promptTokens", usage.path("prompt_tokens").asInt(0));
+            tokenUsage.put("completionTokens", usage.path("completion_tokens").asInt(0));
+            tokenUsage.put("totalTokens", usage.path("total_tokens").asInt(0));
+            output.put("tokenUsage", tokenUsage);
+        }
+    }
+
+    private TaskHandlerResult failValidation(String taskKey, String reason, String rawContent) {
+        String snippet = redactSecrets(rawContent != null ? rawContent.replaceAll("\\s+", " ").trim() : "");
+        if (snippet.length() > MAX_DIAGNOSTIC_SNIPPET_CHARS) {
+            snippet = snippet.substring(0, MAX_DIAGNOSTIC_SNIPPET_CHARS) + "...";
+        }
+        log.warn("AGENT_EXECUTION validation failed for task={}: reason={} rawSnippet={}", taskKey, reason, snippet);
+        return TaskHandlerResult.failed(reason);
+    }
+
+    private void recordValidationCorrection(String key, String reason) {
+        if (lastValidationCorrection.size() >= MAX_CORRECTION_ENTRIES) {
+            lastValidationCorrection.clear();
+        }
+        if (reason != null && !reason.isBlank()) {
+            lastValidationCorrection.put(key, reason);
+        }
+    }
+
+    private static boolean isQualityReviewTask(String taskKey, Map<String, Object> cfg) {
+        if (taskKey != null && "quality_review".equalsIgnoreCase(taskKey.trim())) {
+            return true;
+        }
+        return cfg != null && "QUALITY_ASSURANCE".equalsIgnoreCase(stringValue(cfg.get("department"), ""));
     }
 
     private String buildBoundedPrompt(
@@ -305,28 +454,65 @@ public class AgentExecutionTaskHandler implements TaskHandler {
             String agentKey,
             String role,
             Map<String, Object> cfg,
-            List<String> acceptanceCriteria
+            List<String> acceptanceCriteria,
+            boolean qualityReview,
+            String priorCorrection
     ) {
         String objective = stringValue(cfg.get("prompt"), stringValue(context.getTaskName(), context.getTaskKey()));
-        StringBuilder sb = new StringBuilder();
-        sb.append("You are ORYNX agent ").append(agentKey).append(" (role=").append(role).append(").\n");
-        sb.append("Task: ").append(objective).append("\n");
+        StringBuilder header = new StringBuilder();
+        header.append("You are ORYNX agent ").append(agentKey).append(" (role=").append(role).append(").\n");
+        header.append("Task: ").append(objective).append("\n");
         if (!acceptanceCriteria.isEmpty()) {
-            sb.append("Acceptance criteria (must list all satisfied in criteriaSatisfied): ")
+            header.append("Acceptance criteria (every satisfied criterion must appear verbatim in criteriaSatisfied): ")
                     .append(String.join(", ", acceptanceCriteria)).append("\n");
         }
+        if (priorCorrection != null && !priorCorrection.isBlank()) {
+            header.append("CORRECTION REQUIRED (previous attempt rejected): ")
+                    .append(redactSecrets(priorCorrection)).append("\n");
+        }
+
+        String footer;
+        if (qualityReview) {
+            footer = "\nRespond ONLY with a valid JSON object matching this exact schema (ALL fields are MANDATORY; never omit arrays; distinguish satisfied vs not-satisfied vs unevaluable due to missing evidence; do NOT list unevaluable criteria in criteriaSatisfied): "
+                    + "{\"status\":\"COMPLETED|FAILED\",\"reviewDecision\":\"APPROVED|REJECTED|REWORK_REQUESTED|ESCALATE_HUMAN\",\"reasoningSummary\":\"...\",\"criteriaSatisfied\":[\"exact_criterion_name\"],\"criteriaNotSatisfied\":[],\"criteriaUnevaluable\":[],\"findings\":[\"evidence-based finding\"],\"unresolvedFailures\":[]}";
+        } else {
+            footer = "\nRespond ONLY with a valid JSON object matching this exact schema (criteriaSatisfied MUST be a JSON array of exact criterion name strings): {\"status\":\"COMPLETED|FAILED\",\"summary\":\"...\",\"result\":{},\"criteriaSatisfied\":[\"criterion_name\"]}";
+        }
+
+        StringBuilder middle = new StringBuilder();
         if (context.getUpstreamOutputs() != null && !context.getUpstreamOutputs().isEmpty()) {
-            sb.append("Upstream outputs: ").append(safeJson(context.getUpstreamOutputs())).append("\n");
+            middle.append("Upstream outputs: ").append(safeJson(context.getUpstreamOutputs())).append("\n");
         }
         if (context.getAgentMemory() != null && !context.getAgentMemory().isEmpty()) {
-            sb.append("Agent memory: ").append(safeJson(context.getAgentMemory())).append("\n");
+            middle.append("Agent memory: ").append(safeJson(context.getAgentMemory())).append("\n");
         }
         if (context.getExecutionMemory() != null && !context.getExecutionMemory().isEmpty()) {
-            sb.append("Mission context: ").append(safeJson(context.getExecutionMemory())).append("\n");
+            middle.append("Mission context: ").append(safeJson(context.getExecutionMemory())).append("\n");
         }
-        sb.append("Respond ONLY with a valid JSON object matching this exact schema (criteriaSatisfied MUST be a JSON array of exact criterion name strings): {\"status\":\"COMPLETED|FAILED\",\"summary\":\"...\",\"result\":{},\"criteriaSatisfied\":[\"criterion_name\"]}");
-        String redacted = redactSecrets(sb.toString());
-        return redacted.length() <= MAX_PROMPT_CHARS ? redacted : redacted.substring(0, MAX_PROMPT_CHARS);
+
+        String h = redactSecrets(header.toString());
+        String m = redactSecrets(middle.toString());
+        String f = redactSecrets(footer);
+        int availableForMiddle = MAX_PROMPT_CHARS - h.length() - f.length();
+        if (availableForMiddle < 0) {
+            availableForMiddle = 0;
+        }
+        if (m.length() > availableForMiddle) {
+            m = m.substring(0, availableForMiddle);
+        }
+        return h + m + f;
+    }
+
+    private static List<String> readStrictStringList(Object raw) {
+        if (!(raw instanceof List<?> col)) return null;
+        List<String> out = new ArrayList<>(col.size());
+        for (Object item : col) {
+            if (!(item instanceof String s) || s.isBlank()) {
+                return null;
+            }
+            out.add(s.trim());
+        }
+        return out;
     }
 
     public static String redactSecrets(String input) {

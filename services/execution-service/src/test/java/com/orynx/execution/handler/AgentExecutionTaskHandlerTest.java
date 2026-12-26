@@ -278,4 +278,112 @@ class AgentExecutionTaskHandlerTest {
         assertTrue(res.isRetryable());
         assertTrue(res.getErrorMessage().contains("Invalid model JSON output"));
     }
+
+    private TaskHandlerContext qualityReviewContext(int attempt, Map<String, Map<String, Object>> upstream) {
+        return TaskHandlerContext.builder()
+                .workflowId(19L)
+                .userId(10L)
+                .runExecutionId(1700L)
+                .executionId("exec-1700")
+                .generation(1L)
+                .taskKey("quality_review")
+                .taskName("Quality review")
+                .taskType("AGENT_EXECUTION")
+                .attempt(attempt)
+                .timeoutMs(5_000L)
+                .agentKey("m1-reviewer")
+                .agentProfile(activeProfile(10L, List.of("quality.review")))
+                .upstreamOutputs(upstream)
+                .executionMemory(Map.of("missionId", "m1"))
+                .config(Map.of(
+                        "department", "QUALITY_ASSURANCE",
+                        "acceptanceCriteria", List.of("all_criteria_satisfied", "no_unresolved_failures")
+                ))
+                .build();
+    }
+
+    @Test
+    void acceptsValidCompleteQualityReviewOutputAndPersistsMandatoryFields() {
+        AgentExecutionTaskHandler handler = new AgentExecutionTaskHandler(
+                "https://model.local/v1/chat/completions", "k", "m",
+                (u, k, m, p, t) -> new ModelResponse(200, validModelBody(
+                        "{\"status\":\"COMPLETED\",\"reviewDecision\":\"APPROVED\",\"reasoningSummary\":\"All upstream evidence verified\",\"criteriaSatisfied\":[\"all_criteria_satisfied\",\"no_unresolved_failures\"],\"criteriaNotSatisfied\":[],\"criteriaUnevaluable\":[],\"findings\":[\"All 6 upstream tasks completed\"],\"unresolvedFailures\":[]}"
+                ))
+        );
+        TaskHandlerResult res = handler.execute(qualityReviewContext(1, Map.of("security_review", Map.of("ok", true))));
+        assertTrue(res.isSuccess());
+        assertEquals("APPROVED", res.getOutput().get("reviewDecision"));
+        assertEquals("All upstream evidence verified", res.getOutput().get("reasoningSummary"));
+        assertEquals(List.of("all_criteria_satisfied", "no_unresolved_failures"), res.getOutput().get("criteriaSatisfied"));
+        assertEquals(List.of("All 6 upstream tasks completed"), res.getOutput().get("findings"));
+        assertEquals(List.of(), res.getOutput().get("unresolvedFailures"));
+    }
+
+    @Test
+    void rejectsQualityReviewMissingNullWrongTypeUnresolvedFailuresAndOmittedCriteria() {
+        List<String> invalidPayloads = List.of(
+                // Missing criteriaSatisfied
+                "{\"status\":\"COMPLETED\",\"reviewDecision\":\"APPROVED\",\"reasoningSummary\":\"ok\",\"findings\":[],\"unresolvedFailures\":[]}",
+                // Null criteriaSatisfied
+                "{\"status\":\"COMPLETED\",\"reviewDecision\":\"APPROVED\",\"reasoningSummary\":\"ok\",\"criteriaSatisfied\":null,\"findings\":[],\"unresolvedFailures\":[]}",
+                // Wrong type criteriaSatisfied
+                "{\"status\":\"COMPLETED\",\"reviewDecision\":\"APPROVED\",\"reasoningSummary\":\"ok\",\"criteriaSatisfied\":\"all_criteria_satisfied\",\"findings\":[],\"unresolvedFailures\":[]}",
+                // Missing findings
+                "{\"status\":\"COMPLETED\",\"reviewDecision\":\"APPROVED\",\"reasoningSummary\":\"ok\",\"criteriaSatisfied\":[\"all_criteria_satisfied\",\"no_unresolved_failures\"],\"unresolvedFailures\":[]}",
+                // Wrong type findings
+                "{\"status\":\"COMPLETED\",\"reviewDecision\":\"APPROVED\",\"reasoningSummary\":\"ok\",\"criteriaSatisfied\":[\"all_criteria_satisfied\",\"no_unresolved_failures\"],\"findings\":\"none\",\"unresolvedFailures\":[]}",
+                // Missing unresolvedFailures
+                "{\"status\":\"COMPLETED\",\"reviewDecision\":\"APPROVED\",\"reasoningSummary\":\"ok\",\"criteriaSatisfied\":[\"all_criteria_satisfied\",\"no_unresolved_failures\"],\"findings\":[]}",
+                // Unresolved failures block completion even when APPROVED
+                "{\"status\":\"COMPLETED\",\"reviewDecision\":\"APPROVED\",\"reasoningSummary\":\"ok\",\"criteriaSatisfied\":[\"all_criteria_satisfied\",\"no_unresolved_failures\"],\"findings\":[\"gap\"],\"unresolvedFailures\":[\"security_scan_failed\"]}",
+                // Omitted criterion
+                "{\"status\":\"COMPLETED\",\"reviewDecision\":\"APPROVED\",\"reasoningSummary\":\"ok\",\"criteriaSatisfied\":[\"all_criteria_satisfied\"],\"findings\":[],\"unresolvedFailures\":[]}",
+                // Non-APPROVED decision blocks completion
+                "{\"status\":\"COMPLETED\",\"reviewDecision\":\"REWORK_REQUESTED\",\"reasoningSummary\":\"missing evidence\",\"criteriaSatisfied\":[\"all_criteria_satisfied\",\"no_unresolved_failures\"],\"findings\":[],\"unresolvedFailures\":[]}"
+        );
+        for (String payload : invalidPayloads) {
+            AgentExecutionTaskHandler h = new AgentExecutionTaskHandler(
+                    "https://model.local/v1/chat/completions", "k", "m",
+                    (u, k, m, p, t) -> new ModelResponse(200, validModelBody(payload))
+            );
+            TaskHandlerResult res = h.execute(qualityReviewContext(1, Map.of("intake", Map.of("ok", true))));
+            assertFalse(res.isSuccess(), "Expected rejection for payload: " + payload);
+            assertTrue(res.isRetryable(), "Expected retryable failure for payload: " + payload);
+        }
+    }
+
+    @Test
+    void feedsCorrectiveDiagnosticsIntoBoundedRetryAndPreservesSchemaFooterUnderLargeUpstream() {
+        AtomicReference<String> secondPrompt = new AtomicReference<>();
+        java.util.concurrent.atomic.AtomicInteger attemptCounter = new java.util.concurrent.atomic.AtomicInteger();
+        AgentExecutionTaskHandler handler = new AgentExecutionTaskHandler(
+                "https://model.local/v1/chat/completions", "k", "m",
+                (u, k, m, p, t) -> {
+                    int n = attemptCounter.incrementAndGet();
+                    if (n == 1) {
+                        return new ModelResponse(200, validModelBody(
+                                "{\"status\":\"COMPLETED\",\"reviewDecision\":\"APPROVED\",\"reasoningSummary\":\"ok\",\"findings\":[],\"unresolvedFailures\":[]}"
+                        ));
+                    }
+                    secondPrompt.set(p);
+                    return new ModelResponse(200, validModelBody(
+                            "{\"status\":\"COMPLETED\",\"reviewDecision\":\"APPROVED\",\"reasoningSummary\":\"Corrected\",\"criteriaSatisfied\":[\"all_criteria_satisfied\",\"no_unresolved_failures\"],\"findings\":[\"verified\"],\"unresolvedFailures\":[]}"
+                    ));
+                }
+        );
+
+        String hugeUpstream = "x".repeat(20_000);
+        TaskHandlerResult r1 = handler.execute(qualityReviewContext(1, Map.of("blob", Map.of("data", hugeUpstream))));
+        assertFalse(r1.isSuccess());
+        assertTrue(r1.getErrorMessage().contains("criteriaSatisfied"));
+
+        TaskHandlerResult r2 = handler.execute(qualityReviewContext(2, Map.of("blob", Map.of("data", hugeUpstream))));
+        assertTrue(r2.isSuccess());
+        assertNotNull(secondPrompt.get());
+        assertTrue(secondPrompt.get().contains("CORRECTION REQUIRED"));
+        assertTrue(secondPrompt.get().contains("criteriaSatisfied"));
+        assertTrue(secondPrompt.get().contains("unresolvedFailures"));
+        assertTrue(secondPrompt.get().contains("reviewDecision"));
+        assertTrue(secondPrompt.get().length() <= 16_000);
+    }
 }
