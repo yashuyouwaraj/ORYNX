@@ -1,0 +1,379 @@
+package com.orynx.orchestrator.enterprise;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.orynx.orchestrator.agent.AgentValidationException;
+import com.orynx.orchestrator.common.exception.UnauthorizedException;
+import com.orynx.orchestrator.enterprise.EnterpriseDtos.*;
+import com.orynx.orchestrator.enterprise.persistence.*;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.*;
+
+/**
+ * Phase 8 Enterprise Platform Service: organizations, workspaces, deny-by-default RBAC,
+ * AI model policies, idempotent usage metering, and enterprise audit trail.
+ */
+@Service
+@RequiredArgsConstructor
+@Slf4j
+public class EnterpriseService {
+
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    private static final Map<EnterpriseRole, Set<EnterprisePermission>> ROLE_PERMISSIONS = Map.ofEntries(
+            Map.entry(EnterpriseRole.PLATFORM_ADMIN, EnumSet.allOf(EnterprisePermission.class)),
+            Map.entry(EnterpriseRole.ORGANIZATION_OWNER, EnumSet.allOf(EnterprisePermission.class)),
+            Map.entry(EnterpriseRole.ORGANIZATION_ADMIN, EnumSet.of(
+                    EnterprisePermission.VIEW_ORG, EnterprisePermission.MANAGE_WORKSPACES,
+                    EnterprisePermission.MANAGE_MEMBERS, EnterprisePermission.MANAGE_POLICIES,
+                    EnterprisePermission.MANAGE_CONNECTORS, EnterprisePermission.MANAGE_MISSIONS,
+                    EnterprisePermission.OPERATE_AGENTS, EnterprisePermission.APPROVE_ACTIONS,
+                    EnterprisePermission.VIEW_USAGE, EnterprisePermission.VIEW_AUDIT)),
+            Map.entry(EnterpriseRole.WORKSPACE_ADMIN, EnumSet.of(
+                    EnterprisePermission.VIEW_ORG, EnterprisePermission.MANAGE_WORKSPACES,
+                    EnterprisePermission.MANAGE_MISSIONS, EnterprisePermission.OPERATE_AGENTS,
+                    EnterprisePermission.VIEW_USAGE)),
+            Map.entry(EnterpriseRole.SECURITY_ADMIN, EnumSet.of(
+                    EnterprisePermission.VIEW_ORG, EnterprisePermission.MANAGE_POLICIES,
+                    EnterprisePermission.MANAGE_CONNECTORS, EnterprisePermission.VIEW_AUDIT)),
+            Map.entry(EnterpriseRole.BILLING_ADMIN, EnumSet.of(
+                    EnterprisePermission.VIEW_ORG, EnterprisePermission.VIEW_USAGE)),
+            Map.entry(EnterpriseRole.MISSION_MANAGER, EnumSet.of(
+                    EnterprisePermission.VIEW_ORG, EnterprisePermission.MANAGE_MISSIONS,
+                    EnterprisePermission.OPERATE_AGENTS)),
+            Map.entry(EnterpriseRole.AGENT_OPERATOR, EnumSet.of(
+                    EnterprisePermission.VIEW_ORG, EnterprisePermission.OPERATE_AGENTS)),
+            Map.entry(EnterpriseRole.APPROVER, EnumSet.of(
+                    EnterprisePermission.VIEW_ORG, EnterprisePermission.APPROVE_ACTIONS)),
+            Map.entry(EnterpriseRole.AUDITOR, EnumSet.of(
+                    EnterprisePermission.VIEW_ORG, EnterprisePermission.VIEW_AUDIT,
+                    EnterprisePermission.VIEW_USAGE)),
+            Map.entry(EnterpriseRole.MEMBER, EnumSet.of(EnterprisePermission.VIEW_ORG)),
+            Map.entry(EnterpriseRole.VIEWER, EnumSet.of(EnterprisePermission.VIEW_ORG))
+    );
+
+    private final EnterpriseOrganizationRepository orgRepo;
+    private final EnterpriseWorkspaceRepository workspaceRepo;
+    private final EnterpriseMembershipRepository memberRepo;
+    private final EnterprisePolicyRepository policyRepo;
+    private final EnterpriseUsageRecordRepository usageRepo;
+    private final EnterpriseAuditEventRepository auditRepo;
+
+    @Transactional
+    public OrgResponse createOrganization(Long userId, CreateOrgRequest req) {
+        requireUserId(userId);
+        if (req == null || isBlank(req.orgKey()) || isBlank(req.displayName())) {
+            throw new AgentValidationException("orgKey and displayName are required");
+        }
+        String key = req.orgKey().trim().toLowerCase(Locale.ROOT);
+        if (orgRepo.existsByOrgKey(key)) {
+            throw new AgentValidationException("Organization already exists: " + key);
+        }
+        long now = System.currentTimeMillis();
+        EnterpriseOrganizationEntity org = orgRepo.save(EnterpriseOrganizationEntity.builder()
+                .orgKey(key)
+                .displayName(req.displayName().trim())
+                .ownerUserId(userId)
+                .status(OrgStatus.ACTIVE)
+                .createdAt(now)
+                .updatedAt(now)
+                .build());
+
+        memberRepo.save(EnterpriseMembershipEntity.builder()
+                .orgRefId(org.getId())
+                .userId(userId)
+                .role(EnterpriseRole.ORGANIZATION_OWNER)
+                .status(MembershipStatus.ACTIVE)
+                .createdAt(now)
+                .updatedAt(now)
+                .build());
+
+        policyRepo.save(EnterprisePolicyEntity.builder()
+                .orgRefId(org.getId())
+                .updatedAt(now)
+                .build());
+
+        appendAudit(org.getId(), userId, EnterpriseRole.ORGANIZATION_OWNER,
+                "ORG_CREATED", "ORGANIZATION", key, "ALLOW", "CREATED", req.correlationId());
+        return toOrgResponse(org);
+    }
+
+    @Transactional(readOnly = true)
+    public OrgResponse getOrganization(Long userId, String orgKey) {
+        EnterpriseOrganizationEntity org = requireOrg(orgKey);
+        requirePermission(org, userId, EnterprisePermission.VIEW_ORG, false);
+        return toOrgResponse(org);
+    }
+
+    @Transactional
+    public OrgResponse setOrganizationStatus(Long userId, String orgKey, OrgStatus status, String correlationId) {
+        EnterpriseOrganizationEntity org = requireOrg(orgKey);
+        EnterpriseMembershipEntity actor = requirePermission(org, userId, EnterprisePermission.MANAGE_ORG, false);
+        org.setStatus(status);
+        org.setUpdatedAt(System.currentTimeMillis());
+        org = orgRepo.save(org);
+        appendAudit(org.getId(), userId, actor.getRole(),
+                status == OrgStatus.SUSPENDED ? "ORG_SUSPENDED" : "ORG_REACTIVATED",
+                "ORGANIZATION", org.getOrgKey(), "SUCCESS", "ALLOWED", correlationId);
+        return toOrgResponse(org);
+    }
+
+    @Transactional
+    public WorkspaceResponse createWorkspace(Long userId, String orgKey, CreateWorkspaceRequest req) {
+        EnterpriseOrganizationEntity org = requireOrg(orgKey);
+        EnterpriseMembershipEntity actor = requirePermission(org, userId, EnterprisePermission.MANAGE_WORKSPACES, true);
+        if (req == null || isBlank(req.workspaceKey()) || isBlank(req.displayName())) {
+            throw new AgentValidationException("workspaceKey and displayName are required");
+        }
+        String wsKey = req.workspaceKey().trim().toLowerCase(Locale.ROOT);
+        if (workspaceRepo.findByOrgRefIdAndWorkspaceKey(org.getId(), wsKey).isPresent()) {
+            throw new AgentValidationException("Workspace already exists: " + wsKey);
+        }
+        long now = System.currentTimeMillis();
+        EnterpriseWorkspaceEntity ws = workspaceRepo.save(EnterpriseWorkspaceEntity.builder()
+                .orgRefId(org.getId())
+                .workspaceKey(wsKey)
+                .displayName(req.displayName().trim())
+                .status("ACTIVE")
+                .createdAt(now)
+                .updatedAt(now)
+                .build());
+        appendAudit(org.getId(), userId, actor.getRole(),
+                "WORKSPACE_CREATED", "WORKSPACE", wsKey, "SUCCESS", "ALLOWED", req.correlationId());
+        return new WorkspaceResponse(org.getOrgKey(), ws.getWorkspaceKey(), ws.getDisplayName(), ws.getStatus(), ws.getUpdatedAt());
+    }
+
+    @Transactional
+    public MemberResponse assignMember(Long userId, String orgKey, AssignMemberRequest req) {
+        EnterpriseOrganizationEntity org = requireOrg(orgKey);
+        EnterpriseMembershipEntity actor = requirePermission(org, userId, EnterprisePermission.MANAGE_MEMBERS, true);
+        if (req == null || req.targetUserId() == null || req.targetUserId() <= 0 || req.role() == null) {
+            throw new AgentValidationException("targetUserId and role are required");
+        }
+        // Privilege escalation guard: only OWNER or PLATFORM_ADMIN can grant OWNER or PLATFORM_ADMIN
+        if ((req.role() == EnterpriseRole.ORGANIZATION_OWNER || req.role() == EnterpriseRole.PLATFORM_ADMIN)
+                && actor.getRole() != EnterpriseRole.ORGANIZATION_OWNER
+                && actor.getRole() != EnterpriseRole.PLATFORM_ADMIN) {
+            appendAudit(org.getId(), userId, actor.getRole(),
+                    "MEMBER_ASSIGN_DENIED", "MEMBERSHIP", String.valueOf(req.targetUserId()),
+                    "DENIED", "PRIVILEGE_ESCALATION_BLOCKED", req.correlationId());
+            throw new UnauthorizedException("Privilege escalation blocked: cannot assign " + req.role());
+        }
+
+        long now = System.currentTimeMillis();
+        EnterpriseMembershipEntity m = memberRepo.findByOrgRefIdAndUserId(org.getId(), req.targetUserId())
+                .orElseGet(() -> EnterpriseMembershipEntity.builder()
+                        .orgRefId(org.getId())
+                        .userId(req.targetUserId())
+                        .createdAt(now)
+                        .build());
+        m.setRole(req.role());
+        m.setStatus(req.status() != null ? req.status() : MembershipStatus.ACTIVE);
+        m.setUpdatedAt(now);
+        m = memberRepo.save(m);
+        appendAudit(org.getId(), userId, actor.getRole(),
+                "MEMBER_ASSIGNED", "MEMBERSHIP", String.valueOf(req.targetUserId()),
+                "SUCCESS", "ALLOWED", req.correlationId());
+        return new MemberResponse(org.getOrgKey(), m.getUserId(), m.getRole(), m.getStatus(),
+                permissionsFor(m.getRole()), m.getUpdatedAt());
+    }
+
+    public boolean canApproveAction(Long userId, String orgKey, Long actionCreatorUserId) {
+        EnterpriseOrganizationEntity org = requireOrg(orgKey);
+        EnterpriseMembershipEntity actor = requirePermission(org, userId, EnterprisePermission.APPROVE_ACTIONS, true);
+        // Separation of duties: creator cannot self-approve sensitive actions
+        return actionCreatorUserId == null || !Objects.equals(actor.getUserId(), actionCreatorUserId);
+    }
+
+    @Transactional
+    public PolicyResponse updatePolicy(Long userId, String orgKey, UpdatePolicyRequest req) {
+        EnterpriseOrganizationEntity org = requireOrg(orgKey);
+        EnterpriseMembershipEntity actor = requirePermission(org, userId, EnterprisePermission.MANAGE_POLICIES, true);
+        EnterprisePolicyEntity policy = policyRepo.findByOrgRefId(org.getId())
+                .orElseGet(() -> EnterprisePolicyEntity.builder().orgRefId(org.getId()).build());
+        if (req.allowedProviders() != null) policy.setAllowedProvidersJson(toJson(req.allowedProviders()));
+        if (req.allowedModels() != null) policy.setAllowedModelsJson(toJson(req.allowedModels()));
+        if (req.maxContextTokens() != null && req.maxContextTokens() > 0) policy.setMaxContextTokens(req.maxContextTokens());
+        if (req.dailyTokenBudget() != null && req.dailyTokenBudget() > 0) policy.setDailyTokenBudget(req.dailyTokenBudget());
+        if (req.requireApprovalExternalComms() != null) policy.setRequireApprovalExternalComms(req.requireApprovalExternalComms());
+        if (req.requireApprovalProdDeploy() != null) policy.setRequireApprovalProdDeploy(req.requireApprovalProdDeploy());
+        policy.setUpdatedAt(System.currentTimeMillis());
+        policy = policyRepo.save(policy);
+        appendAudit(org.getId(), userId, actor.getRole(),
+                "POLICY_UPDATED", "POLICY", org.getOrgKey(), "SUCCESS", "ALLOWED", req.correlationId());
+        return toPolicyResponse(org.getOrgKey(), policy);
+    }
+
+    @Transactional(readOnly = true)
+    public ModelPolicyCheckResponse evaluateModelPolicy(Long userId, String orgKey, ModelPolicyCheckRequest req) {
+        EnterpriseOrganizationEntity org = requireOrg(orgKey);
+        requirePermission(org, userId, EnterprisePermission.VIEW_ORG, false);
+        if (org.getStatus() == OrgStatus.SUSPENDED) {
+            return new ModelPolicyCheckResponse(false, "DENY_ORG_SUSPENDED", "Organization is suspended");
+        }
+        EnterprisePolicyEntity policy = policyRepo.findByOrgRefId(org.getId())
+                .orElse(EnterprisePolicyEntity.builder().orgRefId(org.getId()).build());
+
+        List<String> providers = fromJsonList(policy.getAllowedProvidersJson());
+        if (!providers.isEmpty() && (req.provider() == null || !providers.contains(req.provider().trim().toLowerCase(Locale.ROOT)))) {
+            return new ModelPolicyCheckResponse(false, "DENY_PROVIDER", "Provider not allowed by org policy: " + req.provider());
+        }
+        List<String> models = fromJsonList(policy.getAllowedModelsJson());
+        if (!models.isEmpty() && (req.modelId() == null || !models.contains(req.modelId().trim()))) {
+            return new ModelPolicyCheckResponse(false, "DENY_MODEL", "Model not allowed by org policy: " + req.modelId());
+        }
+        if (req.requestedContextTokens() > policy.getMaxContextTokens()) {
+            return new ModelPolicyCheckResponse(false, "DENY_CONTEXT_LIMIT",
+                    "Requested context exceeds maxContextTokens=" + policy.getMaxContextTokens());
+        }
+        if (req.currentDailyTokensUsed() >= policy.getDailyTokenBudget()) {
+            return new ModelPolicyCheckResponse(false, "DENY_TOKEN_BUDGET",
+                    "Daily token budget exhausted (" + policy.getDailyTokenBudget() + ")");
+        }
+        return new ModelPolicyCheckResponse(true, "ALLOW", "Model invocation permitted by organization policy");
+    }
+
+    @Transactional
+    public boolean recordUsage(Long userId, String orgKey, RecordUsageRequest req) {
+        EnterpriseOrganizationEntity org = requireOrg(orgKey);
+        requirePermission(org, userId, EnterprisePermission.VIEW_ORG, false);
+        if (req == null || isBlank(req.idempotencyKey())) {
+            throw new AgentValidationException("idempotencyKey is required");
+        }
+        if (usageRepo.findByIdempotencyKey(req.idempotencyKey().trim()).isPresent()) {
+            return false; // Idempotent duplicate suppression
+        }
+        usageRepo.save(EnterpriseUsageRecordEntity.builder()
+                .idempotencyKey(req.idempotencyKey().trim())
+                .orgRefId(org.getId())
+                .workspaceKey(req.workspaceKey())
+                .userId(userId)
+                .sourceType(req.sourceType() != null ? req.sourceType() : "MODEL")
+                .provider(req.provider())
+                .modelId(req.modelId())
+                .promptTokens(req.promptTokens())
+                .completionTokens(req.completionTokens())
+                .estimatedCostUsd(req.estimatedCostUsd())
+                .failed(req.failed())
+                .createdAt(System.currentTimeMillis())
+                .build());
+        return true;
+    }
+
+    @Transactional(readOnly = true)
+    public UsageSummaryResponse getUsageSummary(Long userId, String orgKey) {
+        EnterpriseOrganizationEntity org = requireOrg(orgKey);
+        requirePermission(org, userId, EnterprisePermission.VIEW_USAGE, false);
+        List<EnterpriseUsageRecordEntity> rows = usageRepo.findByOrgRefIdOrderByCreatedAtDesc(org.getId());
+        long failed = 0, prompt = 0, completion = 0;
+        double estCost = 0.0;
+        for (EnterpriseUsageRecordEntity r : rows) {
+            if (Boolean.TRUE.equals(r.getFailed())) failed++;
+            if (r.getPromptTokens() != null) prompt += r.getPromptTokens();
+            if (r.getCompletionTokens() != null) completion += r.getCompletionTokens();
+            if (r.getEstimatedCostUsd() != null) estCost += r.getEstimatedCostUsd();
+        }
+        return new UsageSummaryResponse(org.getOrgKey(), rows.size(), failed, prompt, completion, estCost, true);
+    }
+
+    @Transactional(readOnly = true)
+    public List<EnterpriseAuditResponse> listAuditEvents(Long userId, String orgKey) {
+        EnterpriseOrganizationEntity org = requireOrg(orgKey);
+        requirePermission(org, userId, EnterprisePermission.VIEW_AUDIT, false);
+        return auditRepo.findByOrgRefIdOrderByCreatedAtDescIdDesc(org.getId()).stream()
+                .map(a -> new EnterpriseAuditResponse(
+                        a.getId(), org.getOrgKey(), a.getUserId(), a.getActorRole(),
+                        a.getAction(), a.getResourceType(), a.getResourceId(),
+                        a.getOutcome(), a.getPolicyDecision(), a.getCorrelationId(), a.getCreatedAt()
+                ))
+                .toList();
+    }
+
+    public static Set<EnterprisePermission> permissionsFor(EnterpriseRole role) {
+        return ROLE_PERMISSIONS.getOrDefault(role, Set.of());
+    }
+
+    private EnterpriseOrganizationEntity requireOrg(String orgKey) {
+        if (isBlank(orgKey)) throw new AgentValidationException("orgKey is required");
+        return orgRepo.findByOrgKey(orgKey.trim().toLowerCase(Locale.ROOT))
+                .orElseThrow(() -> new AgentValidationException("Organization not found: " + orgKey));
+    }
+
+    private EnterpriseMembershipEntity requirePermission(
+            EnterpriseOrganizationEntity org, Long userId, EnterprisePermission permission, boolean requireActiveOrg
+    ) {
+        requireUserId(userId);
+        if (requireActiveOrg && org.getStatus() == OrgStatus.SUSPENDED) {
+            throw new UnauthorizedException("Organization is suspended: " + org.getOrgKey());
+        }
+        EnterpriseMembershipEntity m = memberRepo.findByOrgRefIdAndUserId(org.getId(), userId)
+                .filter(mem -> mem.getStatus() == MembershipStatus.ACTIVE)
+                .orElseThrow(() -> new UnauthorizedException("User is not an active member of organization " + org.getOrgKey()));
+        if (!permissionsFor(m.getRole()).contains(permission)) {
+            throw new UnauthorizedException("Forbidden: role " + m.getRole() + " lacks permission " + permission);
+        }
+        return m;
+    }
+
+    private void appendAudit(
+            Long orgRefId, Long userId, EnterpriseRole role, String action,
+            String resourceType, String resourceId, String outcome, String decision, String corrId
+    ) {
+        auditRepo.save(EnterpriseAuditEventEntity.builder()
+                .orgRefId(orgRefId)
+                .userId(userId)
+                .actorRole(role != null ? role.name() : null)
+                .action(action)
+                .resourceType(resourceType)
+                .resourceId(resourceId)
+                .outcome(outcome)
+                .policyDecision(decision)
+                .correlationId(corrId)
+                .createdAt(System.currentTimeMillis())
+                .build());
+    }
+
+    private OrgResponse toOrgResponse(EnterpriseOrganizationEntity org) {
+        return new OrgResponse(org.getOrgKey(), org.getDisplayName(), org.getOwnerUserId(), org.getStatus(), org.getUpdatedAt());
+    }
+
+    private PolicyResponse toPolicyResponse(String orgKey, EnterprisePolicyEntity p) {
+        return new PolicyResponse(orgKey, fromJsonList(p.getAllowedProvidersJson()), fromJsonList(p.getAllowedModelsJson()),
+                p.getMaxContextTokens(), p.getDailyTokenBudget(),
+                Boolean.TRUE.equals(p.getRequireApprovalExternalComms()),
+                Boolean.TRUE.equals(p.getRequireApprovalProdDeploy()), p.getUpdatedAt());
+    }
+
+    private String toJson(List<String> items) {
+        try {
+            return MAPPER.writeValueAsString(items.stream()
+                    .filter(Objects::nonNull).map(String::trim).filter(s -> !s.isBlank()).toList());
+        } catch (Exception ex) {
+            return "[]";
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<String> fromJsonList(String json) {
+        if (isBlank(json)) return List.of();
+        try {
+            List<Object> raw = MAPPER.readValue(json, List.class);
+            return raw.stream().filter(Objects::nonNull).map(o -> o.toString().trim()).toList();
+        } catch (Exception ex) {
+            return List.of();
+        }
+    }
+
+    private void requireUserId(Long userId) {
+        if (userId == null || userId <= 0) {
+            throw new UnauthorizedException("Valid authenticated userId is required");
+        }
+    }
+
+    private static boolean isBlank(String s) {
+        return s == null || s.isBlank();
+    }
+}
