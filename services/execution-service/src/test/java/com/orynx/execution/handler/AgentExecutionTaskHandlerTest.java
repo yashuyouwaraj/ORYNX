@@ -196,4 +196,86 @@ class AgentExecutionTaskHandlerTest {
         );
         assertFalse(invalidJsonHandler.execute(baseContext(Map.of(), activeProfile(10L, List.of()))).isSuccess());
     }
+
+    @Test
+    void rejectsTruncatedLengthAndBlankModelResponsesExplicitly() {
+        AgentExecutionTaskHandler truncatedHandler = new AgentExecutionTaskHandler(
+                "https://model.local/v1/chat/completions", "k", "m",
+                (u, k, m, p, t) -> new ModelResponse(200,
+                        "{\"choices\":[{\"finish_reason\":\"length\",\"message\":{\"content\":\"{\\\"status\\\":\\\"COMPLETED\\\"\"}}]}")
+        );
+        TaskHandlerResult truncRes = truncatedHandler.execute(baseContext(Map.of(), activeProfile(10L, List.of())));
+        assertFalse(truncRes.isSuccess());
+        assertTrue(truncRes.isRetryable());
+        assertTrue(truncRes.getErrorMessage().contains("finish_reason=length"));
+
+        AgentExecutionTaskHandler emptyBodyHandler = new AgentExecutionTaskHandler(
+                "https://model.local/v1/chat/completions", "k", "m",
+                (u, k, m, p, t) -> new ModelResponse(200, "   ")
+        );
+        assertFalse(emptyBodyHandler.execute(baseContext(Map.of(), activeProfile(10L, List.of()))).isSuccess());
+
+        AgentExecutionTaskHandler blankContentHandler = new AgentExecutionTaskHandler(
+                "https://model.local/v1/chat/completions", "k", "m",
+                (u, k, m, p, t) -> new ModelResponse(200, "{\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"content\":\"\"}}]}")
+        );
+        assertFalse(blankContentHandler.execute(baseContext(Map.of(), activeProfile(10L, List.of()))).isSuccess());
+    }
+
+    @Test
+    void circuitBreakerOpensAfterFiveTransientFailuresAndPermanentAuthErrorsDoNotTripIt() {
+        java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+        AgentExecutionTaskHandler breakerHandler = new AgentExecutionTaskHandler(
+                "https://model.local/v1/chat/completions", "k", "m",
+                (u, k, m, p, t) -> {
+                    int n = calls.incrementAndGet();
+                    if (n <= 5) {
+                        return new ModelResponse(429, "rate limited");
+                    }
+                    return new ModelResponse(200, validModelBody("{\"status\":\"COMPLETED\",\"summary\":\"ok\"}"));
+                }
+        );
+
+        for (int i = 0; i < 5; i++) {
+            TaskHandlerResult r = breakerHandler.execute(baseContext(Map.of(), activeProfile(10L, List.of())));
+            assertFalse(r.isSuccess());
+            assertTrue(r.isRetryable());
+        }
+        assertEquals(5, calls.get());
+
+        // 6th call must fail fast without invoking the provider
+        TaskHandlerResult openRes = breakerHandler.execute(baseContext(Map.of(), activeProfile(10L, List.of())));
+        assertFalse(openRes.isSuccess());
+        assertTrue(openRes.isRetryable());
+        assertTrue(openRes.getErrorMessage().contains("circuit breaker"));
+        assertEquals(5, calls.get());
+
+        // Permanent 403 errors must not trip the transient circuit breaker
+        AgentExecutionTaskHandler authHandler = new AgentExecutionTaskHandler(
+                "https://model.local/v1/chat/completions", "k", "m",
+                (u, k, m, p, t) -> new ModelResponse(403, "forbidden")
+        );
+        for (int i = 0; i < 6; i++) {
+            TaskHandlerResult r = authHandler.execute(baseContext(Map.of(), activeProfile(10L, List.of())));
+            assertFalse(r.isSuccess());
+            assertFalse(r.isRetryable());
+            assertFalse(r.getErrorMessage().contains("circuit breaker"));
+        }
+    }
+
+    @Test
+    void rejectsMalformedArrayEntryColonSyntaxLikeExec10WithoutFabricatingCompletion() {
+        AgentExecutionTaskHandler malformedHandler = new AgentExecutionTaskHandler(
+                "https://model.local/v1/chat/completions", "k", "m",
+                (u, k, m, p, t) -> new ModelResponse(200,
+                        validModelBody("{\"status\":\"COMPLETED\",\"summary\":\"scoped\",\"criteriaSatisfied\":[\"scope_defined\":true]}"))
+        );
+        TaskHandlerResult res = malformedHandler.execute(baseContext(
+                Map.of("acceptanceCriteria", List.of("scope_defined")),
+                activeProfile(10L, List.of())
+        ));
+        assertFalse(res.isSuccess());
+        assertTrue(res.isRetryable());
+        assertTrue(res.getErrorMessage().contains("Invalid model JSON output"));
+    }
 }
