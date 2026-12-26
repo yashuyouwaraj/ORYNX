@@ -79,7 +79,7 @@ public class MissionCoordinationController {
             @PathVariable String missionId,
             @RequestBody PeerReviewRequest request
     ) {
-        requireUserId();
+        Long userId = requireUserId();
         PeerReviewRequest scoped = new PeerReviewRequest(
                 missionId, request.taskKey(), request.authorAgentKey(),
                 request.reviewerAgentKey(), request.taskOutput(),
@@ -87,7 +87,7 @@ public class MissionCoordinationController {
                 request.maxRetries(), request.fallbackAgentKey(),
                 request.reviewerDisagreement()
         );
-        return ResponseEntity.ok(coordinationService.evaluatePeerReview(scoped));
+        return ResponseEntity.ok(coordinationService.evaluatePeerReview(userId, scoped));
     }
 
     @PostMapping("/{missionId}/coordination/context")

@@ -240,29 +240,44 @@ public class EnterpriseService {
         return toPolicyResponse(org.getOrgKey(), policy);
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public ModelPolicyCheckResponse evaluateModelPolicy(Long userId, String orgKey, ModelPolicyCheckRequest req) {
         EnterpriseOrganizationEntity org = requireOrg(orgKey);
-        requirePermission(org, userId, EnterprisePermission.VIEW_ORG, false);
+        EnterpriseMembershipEntity actor = requirePermission(org, userId, EnterprisePermission.VIEW_ORG, false);
+        if (req == null || isBlank(req.provider()) || isBlank(req.modelId())) {
+            appendAudit(org.getId(), userId, actor.getRole(),
+                    "MODEL_POLICY_DENIED", "POLICY", org.getOrgKey(), "DENIED", "DENY_INVALID_REQUEST", null);
+            return new ModelPolicyCheckResponse(false, "DENY_INVALID_REQUEST", "Provider and modelId are required");
+        }
         if (org.getStatus() == OrgStatus.SUSPENDED) {
+            appendAudit(org.getId(), userId, actor.getRole(),
+                    "MODEL_POLICY_DENIED", "POLICY", org.getOrgKey(), "DENIED", "DENY_ORG_SUSPENDED", null);
             return new ModelPolicyCheckResponse(false, "DENY_ORG_SUSPENDED", "Organization is suspended");
         }
         EnterprisePolicyEntity policy = policyRepo.findByOrgRefId(org.getId())
                 .orElse(EnterprisePolicyEntity.builder().orgRefId(org.getId()).build());
 
         List<String> providers = fromJsonList(policy.getAllowedProvidersJson());
-        if (!providers.isEmpty() && (req.provider() == null || !providers.contains(req.provider().trim().toLowerCase(Locale.ROOT)))) {
+        if (!providers.isEmpty() && !providers.contains(req.provider().trim().toLowerCase(Locale.ROOT))) {
+            appendAudit(org.getId(), userId, actor.getRole(),
+                    "MODEL_POLICY_DENIED", "POLICY", org.getOrgKey(), "DENIED", "DENY_PROVIDER", null);
             return new ModelPolicyCheckResponse(false, "DENY_PROVIDER", "Provider not allowed by org policy: " + req.provider());
         }
         List<String> models = fromJsonList(policy.getAllowedModelsJson());
-        if (!models.isEmpty() && (req.modelId() == null || !models.contains(req.modelId().trim()))) {
+        if (!models.isEmpty() && !models.contains(req.modelId().trim())) {
+            appendAudit(org.getId(), userId, actor.getRole(),
+                    "MODEL_POLICY_DENIED", "POLICY", org.getOrgKey(), "DENIED", "DENY_MODEL", null);
             return new ModelPolicyCheckResponse(false, "DENY_MODEL", "Model not allowed by org policy: " + req.modelId());
         }
         if (req.requestedContextTokens() > policy.getMaxContextTokens()) {
+            appendAudit(org.getId(), userId, actor.getRole(),
+                    "MODEL_POLICY_DENIED", "POLICY", org.getOrgKey(), "DENIED", "DENY_CONTEXT_LIMIT", null);
             return new ModelPolicyCheckResponse(false, "DENY_CONTEXT_LIMIT",
                     "Requested context exceeds maxContextTokens=" + policy.getMaxContextTokens());
         }
         if (req.currentDailyTokensUsed() >= policy.getDailyTokenBudget()) {
+            appendAudit(org.getId(), userId, actor.getRole(),
+                    "MODEL_POLICY_DENIED", "POLICY", org.getOrgKey(), "DENIED", "DENY_TOKEN_BUDGET", null);
             return new ModelPolicyCheckResponse(false, "DENY_TOKEN_BUDGET",
                     "Daily token budget exhausted (" + policy.getDailyTokenBudget() + ")");
         }
