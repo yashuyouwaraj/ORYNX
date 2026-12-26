@@ -12,6 +12,8 @@ interface MissionIntelligencePanelProps {
   proposal?: ProposedAdaptivePlanResponse | null;
   loading?: boolean;
   error?: string | null;
+  proposing?: boolean;
+  onProposeRevision?: () => void;
 }
 
 export default function MissionIntelligencePanel({
@@ -19,6 +21,8 @@ export default function MissionIntelligencePanel({
   proposal = null,
   loading = false,
   error = null,
+  proposing = false,
+  onProposeRevision,
 }: MissionIntelligencePanelProps) {
   return (
     <section
@@ -35,11 +39,23 @@ export default function MissionIntelligencePanel({
             </span>
           )}
         </div>
-        {assessment && (
-          <span className="rounded border border-violet-500/30 bg-violet-500/10 px-2 py-0.5 text-[10px] font-medium text-violet-300">
-            {assessment.stage}
-          </span>
-        )}
+        <div className="flex flex-wrap items-center gap-1.5">
+          {assessment && (
+            <span className="rounded border border-violet-500/30 bg-violet-500/10 px-2 py-0.5 text-[10px] font-medium text-violet-300">
+              {assessment.stage}
+            </span>
+          )}
+          {assessment && onProposeRevision && (
+            <button
+              type="button"
+              disabled={proposing}
+              onClick={onProposeRevision}
+              className="rounded border border-indigo-500/40 bg-indigo-500/15 px-2 py-0.5 text-[10px] font-medium text-indigo-200 hover:bg-indigo-500/25 disabled:opacity-50"
+            >
+              {proposing ? "Proposing..." : "Propose Revision"}
+            </button>
+          )}
+        </div>
       </div>
 
       {loading ? (

@@ -130,4 +130,49 @@ class MissionIntelligenceServiceTest {
         assertTrue(res.stored());
         assertEquals(LearningCategory.SUCCESS_PATTERN, res.category());
     }
+
+    @Test
+    void recommendsRetryContinueAndCompleteAppropriately() {
+        MissionOrganizationPlan plan = samplePlan();
+        when(lifecycleService.getState(10L, "m-6")).thenReturn(new MissionStateResponse(
+                "m-6", 100L, 10L, MissionLifecycleState.RUNNING, 1, 1, 1L,
+                Set.of(MissionLifecycleState.PAUSED), "running", 1000L
+        ));
+        when(lifecycleService.listVersions(10L, "m-6")).thenReturn(List.of(new PlanVersionSnapshot(
+                1, "m-6", 100L, plan, "hash-1", "init", 10L, 1000L, true, 10L, 1001L, false, null
+        )));
+
+        // RETRY within bounded limit
+        when(coordinationService.assessMission(any())).thenReturn(new CoordinatorAssessment(
+                "m-6", "AT_RISK", List.of(), List.of("t1"), List.of(), Map.of("eng-1", 1),
+                List.of(), false, false, 1002L
+        ));
+        var retry = service.assess(10L, "m-6", new MissionIntelligenceAssessRequest(
+                Map.of("t1", "FAILED"), Map.of("t1", 1), Map.of(), Set.of(),
+                Map.of(), List.of(), List.of(), List.of(), List.of(), false, "c-r"
+        ));
+        assertTrue(retry.recommendations().stream().anyMatch(r -> r.action() == RecommendationAction.RETRY));
+
+        // CONTINUE when running cleanly
+        when(coordinationService.assessMission(any())).thenReturn(new CoordinatorAssessment(
+                "m-6", "IN_PROGRESS", List.of(), List.of(), List.of(), Map.of("eng-1", 1),
+                List.of(), false, false, 1003L
+        ));
+        var cont = service.assess(10L, "m-6", new MissionIntelligenceAssessRequest(
+                Map.of("t1", "RUNNING"), Map.of(), Map.of(), Set.of(),
+                Map.of(), List.of(), List.of(), List.of(), List.of(), false, "c-c"
+        ));
+        assertEquals(RecommendationAction.CONTINUE, cont.recommendations().get(0).action());
+
+        // COMPLETE when all tasks completed
+        when(coordinationService.assessMission(any())).thenReturn(new CoordinatorAssessment(
+                "m-6", "COMPLETED", List.of(), List.of(), List.of("t1"), Map.of(),
+                List.of(), false, false, 1004L
+        ));
+        var done = service.assess(10L, "m-6", new MissionIntelligenceAssessRequest(
+                Map.of("t1", "COMPLETED"), Map.of(), Map.of(), Set.of(),
+                Map.of(), List.of(), List.of(), List.of(), List.of(), false, "c-d"
+        ));
+        assertEquals(RecommendationAction.COMPLETE, done.recommendations().get(0).action());
+    }
 }
