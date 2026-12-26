@@ -140,6 +140,26 @@ class MissionCoordinationServiceTest {
         ));
         assertEquals("ESCALATE_DISAGREEMENT", disagreement.decision());
         assertTrue(disagreement.escalateToHuman());
+
+        // Real AgentExecutionTaskHandler output uses criteriaSatisfied string array
+        PeerReviewResult satisfiedArray = service.evaluatePeerReview(new PeerReviewRequest(
+                "m-1", "strategy_plan", "planner-1", "reviewer-1",
+                Map.of("summary", "ok", "criteriaSatisfied", List.of("plan_steps_defined", "risks_documented")),
+                List.of("plan_steps_defined", "risks_documented"), 1, 2, null, false
+        ));
+        assertTrue(satisfiedArray.approved());
+        assertEquals("APPROVED", satisfiedArray.decision());
+        assertTrue(satisfiedArray.failedCriteria().isEmpty());
+
+        // Explicit false still fails even when listed in criteriaSatisfied
+        PeerReviewResult explicitFalse = service.evaluatePeerReview(new PeerReviewRequest(
+                "m-1", "strategy_plan", "planner-1", "reviewer-1",
+                Map.of("risks_documented", false, "criteriaSatisfied", List.of("plan_steps_defined", "risks_documented")),
+                List.of("plan_steps_defined", "risks_documented"), 2, 2, null, false
+        ));
+        assertFalse(explicitFalse.approved());
+        assertEquals("ESCALATE_HUMAN", explicitFalse.decision());
+        assertTrue(explicitFalse.escalateToHuman());
     }
 
     @Test

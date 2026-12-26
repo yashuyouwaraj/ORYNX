@@ -377,6 +377,28 @@ public class MissionLifecycleService {
     }
 
     @Transactional
+    public void recordExternalAuditIfPresent(
+            Long userId,
+            String missionId,
+            String eventType,
+            String reason,
+            String correlationId
+    ) {
+        if (userId == null || userId <= 0 || missionId == null || missionId.isBlank()) {
+            return;
+        }
+        Optional<MissionEntity> missionOpt = missionRepo.findByMissionId(missionId);
+        if (missionOpt.isEmpty()) {
+            return;
+        }
+        MissionEntity mission = missionOpt.get();
+        if (!Objects.equals(mission.getUserId(), userId)) {
+            return;
+        }
+        appendAudit(mission, userId, eventType, mission.getState(), mission.getState(), reason, correlationId);
+    }
+
+    @Transactional
     public void syncFromWorkflowOutcome(Long workflowId, boolean completed, String reason, String correlationId) {
         if (workflowId == null) {
             return;

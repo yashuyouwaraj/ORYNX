@@ -169,6 +169,8 @@ class EnterpriseServiceTest {
         assertEquals("DENY_MODEL", service.evaluateModelPolicy(1L, "beta", new ModelPolicyCheckRequest("nvidia", "deepseek-ai/deepseek-r1", 1000, 0)).decision());
         assertEquals("DENY_CONTEXT_LIMIT", service.evaluateModelPolicy(1L, "beta", new ModelPolicyCheckRequest("nvidia", "meta/llama-3.1-8b-instruct", 16384, 0)).decision());
         assertEquals("DENY_TOKEN_BUDGET", service.evaluateModelPolicy(1L, "beta", new ModelPolicyCheckRequest("nvidia", "meta/llama-3.1-8b-instruct", 1000, 5000L)).decision());
+        assertEquals("DENY_INVALID_REQUEST", service.evaluateModelPolicy(1L, "beta", new ModelPolicyCheckRequest(null, "meta/llama-3.1-8b-instruct", 1000, 0)).decision());
+        assertTrue(service.listAuditEvents(1L, "beta").stream().anyMatch(a -> "MODEL_POLICY_DENIED".equals(a.action())));
 
         // Idempotent usage accounting
         assertTrue(service.recordUsage(1L, "beta", new RecordUsageRequest("u-1", "ws", "MODEL", "nvidia", "m1", 100, 50, 0.01, false)));

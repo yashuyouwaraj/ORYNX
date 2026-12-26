@@ -464,6 +464,20 @@ public class MissionCoordinationService {
      * Phase 6: Independent peer review. Enforces reviewer != author, validates explicit
      * acceptance criteria against real output, and escalates on disagreement or retry exhaustion.
      */
+    public PeerReviewResult evaluatePeerReview(Long userId, PeerReviewRequest request) {
+        PeerReviewResult result = evaluatePeerReview(request);
+        if (lifecycleService != null && userId != null && request != null && !isBlank(request.missionId())) {
+            lifecycleService.recordExternalAuditIfPresent(
+                    userId,
+                    request.missionId(),
+                    "PEER_REVIEW_" + result.decision(),
+                    result.rationale(),
+                    null
+            );
+        }
+        return result;
+    }
+
     public PeerReviewResult evaluatePeerReview(PeerReviewRequest request) {
         if (request == null || isBlank(request.taskKey()) || isBlank(request.authorAgentKey()) || isBlank(request.reviewerAgentKey())) {
             throw new AgentValidationException("taskKey, authorAgentKey, and reviewerAgentKey are required");
@@ -487,10 +501,21 @@ public class MissionCoordinationService {
 
         List<String> criteria = request.acceptanceCriteria() == null ? List.of() : request.acceptanceCriteria();
         Map<String, Object> output = request.taskOutput() == null ? Map.of() : request.taskOutput();
+        Set<String> satisfiedSet = new HashSet<>();
+        Object rawSatisfied = output.get("criteriaSatisfied");
+        if (rawSatisfied instanceof Collection<?> col) {
+            for (Object item : col) {
+                if (item != null && !String.valueOf(item).isBlank()) {
+                    satisfiedSet.add(String.valueOf(item).trim());
+                }
+            }
+        }
         List<String> failed = new ArrayList<>();
         for (String c : criteria) {
             Object val = output.get(c);
-            if (val == null || Boolean.FALSE.equals(val) || (val instanceof String s && s.isBlank())) {
+            if (Boolean.FALSE.equals(val) || (val instanceof String s && s.isBlank())) {
+                failed.add(c);
+            } else if (val == null && !satisfiedSet.contains(c)) {
                 failed.add(c);
             }
         }
