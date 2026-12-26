@@ -16,6 +16,8 @@ import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
 import java.time.Duration;
 import java.util.*;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Pattern;
 
 /**
@@ -31,7 +33,13 @@ public class AgentExecutionTaskHandler implements TaskHandler {
     private static final int MAX_PROMPT_CHARS = 16_000;
     private static final long MIN_TIMEOUT_MS = 1_000L;
     private static final long MAX_TIMEOUT_MS = 60_000L;
-    private static final int MAX_TOKENS = 2048;
+    private static final int MIN_TOKENS = 128;
+    private static final int MAX_ALLOWED_TOKENS = 4096;
+    private static final int DEFAULT_MAX_TOKENS = 1024;
+    private static final int DEFAULT_TIMEOUT_MS = 30_000;
+    private static final String DEFAULT_MODEL = "nvidia/nemotron-3.5-lightning-30b-a3b";
+    private static final int CIRCUIT_BREAKER_THRESHOLD = 5;
+    private static final long CIRCUIT_BREAKER_COOLDOWN_MS = 30_000L;
 
     private static final Pattern PEM_REDACT_PATTERN = Pattern.compile(
             "(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----"
@@ -61,22 +69,39 @@ public class AgentExecutionTaskHandler implements TaskHandler {
     private final String apiUrl;
     private final String apiKey;
     private final String defaultModel;
+    private final int maxTokens;
+    private final boolean enableThinking;
+    private final long defaultTimeoutMs;
     private final ModelInvoker modelInvoker;
+    private final AtomicInteger consecutiveTransientFailures = new AtomicInteger(0);
+    private final AtomicLong circuitOpenUntilMs = new AtomicLong(0L);
 
     @Autowired
     public AgentExecutionTaskHandler(
             @Value("${nvidia.api.url:https://integrate.api.nvidia.com/v1/chat/completions}") String apiUrl,
             @Value("${nvidia.api.key:}") String apiKey,
-            @Value("${orynx.agent.default-model:meta/llama-3.1-8b-instruct}") String defaultModel
+            @Value("${orynx.agent.default-model:" + DEFAULT_MODEL + "}") String defaultModel,
+            @Value("${orynx.agent.max-tokens:" + DEFAULT_MAX_TOKENS + "}") int maxTokens,
+            @Value("${orynx.agent.enable-thinking:false}") boolean enableThinking,
+            @Value("${orynx.agent.default-timeout-ms:" + DEFAULT_TIMEOUT_MS + "}") long defaultTimeoutMs
     ) {
-        this(apiUrl, apiKey, defaultModel, defaultHttpInvoker());
+        this.apiUrl = apiUrl != null ? apiUrl.trim() : "";
+        this.apiKey = apiKey != null ? apiKey.trim() : "";
+        this.defaultModel = (defaultModel != null && !defaultModel.isBlank()) ? defaultModel.trim() : DEFAULT_MODEL;
+        this.maxTokens = clampTokens(maxTokens);
+        this.enableThinking = enableThinking;
+        this.defaultTimeoutMs = clampTimeout(defaultTimeoutMs);
+        this.modelInvoker = defaultHttpInvoker(this.maxTokens, this.enableThinking);
     }
 
     public AgentExecutionTaskHandler(String apiUrl, String apiKey, String defaultModel, ModelInvoker modelInvoker) {
         this.apiUrl = apiUrl != null ? apiUrl.trim() : "";
         this.apiKey = apiKey != null ? apiKey.trim() : "";
-        this.defaultModel = (defaultModel != null && !defaultModel.isBlank()) ? defaultModel.trim() : "meta/llama-3.1-8b-instruct";
-        this.modelInvoker = modelInvoker != null ? modelInvoker : defaultHttpInvoker();
+        this.defaultModel = (defaultModel != null && !defaultModel.isBlank()) ? defaultModel.trim() : DEFAULT_MODEL;
+        this.maxTokens = DEFAULT_MAX_TOKENS;
+        this.enableThinking = false;
+        this.defaultTimeoutMs = DEFAULT_TIMEOUT_MS;
+        this.modelInvoker = modelInvoker != null ? modelInvoker : defaultHttpInvoker(this.maxTokens, this.enableThinking);
     }
 
     @Override
@@ -160,7 +185,12 @@ public class AgentExecutionTaskHandler implements TaskHandler {
         String role = stringValue(profile.get("role"), "EXECUTOR");
         String model = stringValue(cfg.get("model"), defaultModel);
         List<String> acceptanceCriteria = readStringList(cfg.get("acceptanceCriteria"));
-        long timeoutMs = clampTimeout(context.getTimeoutMs());
+        long timeoutMs = context.getTimeoutMs() > 0 ? clampTimeout(context.getTimeoutMs()) : defaultTimeoutMs;
+
+        long nowMs = System.currentTimeMillis();
+        if (nowMs < circuitOpenUntilMs.get()) {
+            return TaskHandlerResult.failed("Model provider circuit breaker is open");
+        }
 
         String prompt = buildBoundedPrompt(context, agentKey, role, cfg, acceptanceCriteria);
 
@@ -168,8 +198,10 @@ public class AgentExecutionTaskHandler implements TaskHandler {
         try {
             response = modelInvoker.invoke(apiUrl, apiKey, model, prompt, timeoutMs);
         } catch (HttpTimeoutException ex) {
+            recordTransientFailure();
             return TaskHandlerResult.failed("Model invocation timed out after " + timeoutMs + "ms");
         } catch (Exception ex) {
+            recordTransientFailure();
             String msg = ex.getMessage() != null ? redactSecrets(ex.getMessage()) : "unknown error";
             if (msg.toLowerCase(Locale.ROOT).contains("timeout")) {
                 return TaskHandlerResult.failed("Model invocation timed out: " + msg);
@@ -178,16 +210,19 @@ public class AgentExecutionTaskHandler implements TaskHandler {
         }
 
         if (response == null) {
+            recordTransientFailure();
             return TaskHandlerResult.failed("Model provider returned empty response");
         }
         int status = response.statusCode();
         if (status == 429 || status >= 500) {
+            recordTransientFailure();
             return TaskHandlerResult.failed("Model provider transient HTTP " + status);
         }
         if (status < 200 || status >= 300) {
             return TaskHandlerResult.nonRetryableFailed("Model provider rejected request with HTTP " + status);
         }
 
+        resetCircuitBreaker();
         return parseAndValidateModelOutput(response.body(), context.getTaskKey(), agentKey, role, model, acceptanceCriteria);
     }
 
@@ -204,6 +239,10 @@ public class AgentExecutionTaskHandler implements TaskHandler {
         }
         try {
             JsonNode root = MAPPER.readTree(rawBody);
+            String finishReason = root.path("choices").path(0).path("finish_reason").asText("");
+            if ("length".equalsIgnoreCase(finishReason)) {
+                return TaskHandlerResult.failed("Model response truncated (finish_reason=length)");
+            }
             String content = root.path("choices").path(0).path("message").path("content").asText("");
             if (content.isBlank()) {
                 return TaskHandlerResult.failed("Model returned empty message content");
@@ -285,7 +324,7 @@ public class AgentExecutionTaskHandler implements TaskHandler {
         if (context.getExecutionMemory() != null && !context.getExecutionMemory().isEmpty()) {
             sb.append("Mission context: ").append(safeJson(context.getExecutionMemory())).append("\n");
         }
-        sb.append("Respond ONLY with valid JSON: {\"status\":\"COMPLETED|FAILED\",\"summary\":\"...\",\"result\":{},\"criteriaSatisfied\":[]}");
+        sb.append("Respond ONLY with a valid JSON object matching this exact schema (criteriaSatisfied MUST be a JSON array of exact criterion name strings): {\"status\":\"COMPLETED|FAILED\",\"summary\":\"...\",\"result\":{},\"criteriaSatisfied\":[\"criterion_name\"]}");
         String redacted = redactSecrets(sb.toString());
         return redacted.length() <= MAX_PROMPT_CHARS ? redacted : redacted.substring(0, MAX_PROMPT_CHARS);
     }
@@ -304,8 +343,24 @@ public class AgentExecutionTaskHandler implements TaskHandler {
         }
     }
 
+    private void recordTransientFailure() {
+        if (consecutiveTransientFailures.incrementAndGet() >= CIRCUIT_BREAKER_THRESHOLD) {
+            circuitOpenUntilMs.set(System.currentTimeMillis() + CIRCUIT_BREAKER_COOLDOWN_MS);
+        }
+    }
+
+    private void resetCircuitBreaker() {
+        consecutiveTransientFailures.set(0);
+        circuitOpenUntilMs.set(0L);
+    }
+
+    private static int clampTokens(int rawTokens) {
+        if (rawTokens <= 0) return DEFAULT_MAX_TOKENS;
+        return Math.max(MIN_TOKENS, Math.min(rawTokens, MAX_ALLOWED_TOKENS));
+    }
+
     private static long clampTimeout(long rawMs) {
-        if (rawMs <= 0) return 30_000L;
+        if (rawMs <= 0) return DEFAULT_TIMEOUT_MS;
         return Math.max(MIN_TIMEOUT_MS, Math.min(rawMs, MAX_TIMEOUT_MS));
     }
 
@@ -327,7 +382,7 @@ public class AgentExecutionTaskHandler implements TaskHandler {
         return out;
     }
 
-    private static ModelInvoker defaultHttpInvoker() {
+    private static ModelInvoker defaultHttpInvoker(int maxTokens, boolean enableThinking) {
         return (apiUrl, apiKey, model, prompt, timeoutMs) -> {
             HttpClient client = HttpClient.newBuilder()
                     .connectTimeout(Duration.ofMillis(Math.min(timeoutMs, 10_000L)))
@@ -336,7 +391,9 @@ public class AgentExecutionTaskHandler implements TaskHandler {
                     "model", model,
                     "messages", List.of(Map.of("role", "user", "content", prompt)),
                     "temperature", 0.2,
-                    "max_tokens", MAX_TOKENS
+                    "max_tokens", maxTokens,
+                    "response_format", Map.of("type", "json_object"),
+                    "chat_template_kwargs", Map.of("enable_thinking", enableThinking)
             );
             HttpRequest req = HttpRequest.newBuilder()
                     .uri(URI.create(apiUrl))

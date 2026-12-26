@@ -33,6 +33,9 @@ public class AiPlannerService {
     @Value("${nvidia.api.max-tokens:1024}")
     private int maxTokens;
 
+    @Value("${nvidia.api.enable-thinking:false}")
+    private boolean enableThinking;
+
     private final ObjectMapper objectMapper =
             new ObjectMapper();
     private final WebClient.Builder webclientBuilder;
@@ -88,7 +91,10 @@ public class AiPlannerService {
                             0.2,
 
                             "max_tokens",
-                            maxTokens
+                            maxTokens,
+
+                            "chat_template_kwargs",
+                            Map.of("enable_thinking", enableThinking)
                     );
 
             String response =
