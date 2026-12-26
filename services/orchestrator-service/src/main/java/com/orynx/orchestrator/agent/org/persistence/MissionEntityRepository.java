@@ -6,4 +6,6 @@ import java.util.Optional;
 
 public interface MissionEntityRepository extends JpaRepository<MissionEntity, Long> {
     Optional<MissionEntity> findByMissionId(String missionId);
+
+    Optional<MissionEntity> findFirstByWorkflowIdOrderByIdDesc(Long workflowId);
 }

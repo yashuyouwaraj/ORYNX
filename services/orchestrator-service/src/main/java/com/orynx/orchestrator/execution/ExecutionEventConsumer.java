@@ -59,6 +59,9 @@ public class ExecutionEventConsumer {
     @Autowired(required = false)
     private com.orynx.orchestrator.outbox.OutboxWriter outboxWriter;
 
+    @Autowired(required = false)
+    private com.orynx.orchestrator.agent.org.MissionLifecycleService missionLifecycleService;
+
     private static final int MAX_HANDOFF_PAYLOAD_BYTES = 16_384;
 
     public void setAgentRepository(com.orynx.orchestrator.agent.AgentRepository agentRepository) {
@@ -701,6 +704,20 @@ public class ExecutionEventConsumer {
                 workflow.getName(),
                 workflow.getStatus()
         );
+
+        if (missionLifecycleService != null && workflow.getId() != null
+                && (targetStatus == WorkflowStatus.COMPLETED || targetStatus == WorkflowStatus.FAILED)) {
+            try {
+                missionLifecycleService.syncFromWorkflowOutcome(
+                        workflow.getId(),
+                        targetStatus == WorkflowStatus.COMPLETED,
+                        "Workflow execution " + targetStatus.name().toLowerCase(java.util.Locale.ROOT),
+                        event.getEventId()
+                );
+            } catch (Exception ex) {
+                log.warn("Mission lifecycle sync failed for workflow {}: {}", workflow.getId(), ex.getMessage());
+            }
+        }
 
         recordConsumerEvent(com.orynx.orchestrator.workflow.event.WorkflowEventRecorder.RecordRequest.builder()
                 .workflowId(workflow.getId())

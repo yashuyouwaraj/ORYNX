@@ -6,8 +6,9 @@ COPY pom.xml .
 RUN mvn -B dependency:go-offline
 
 COPY src ./src
-RUN mvn -B -o package -Dmaven.test.skip=true \
-    && find target -maxdepth 1 -name '*.jar' ! -name '*.original' -exec cp {} /build/app.jar \;
+RUN mvn -B package -Dmaven.test.skip=true \
+    && find target -maxdepth 1 -name '*.jar' ! -name '*.original' -exec cp {} /build/app.jar \; \
+    && test -s /build/app.jar
 
 FROM eclipse-temurin:21-jre-alpine
 
