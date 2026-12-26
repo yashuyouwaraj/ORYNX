@@ -326,4 +326,81 @@ class MissionCoordinationServiceTest {
         assertTrue(applied.requiresReapproval());
         verify(lifecycleService).revisePlan(eq(10L), eq("m-1"), any(RevisePlanRequest.class));
     }
+
+    @Test
+    void delegationIdempotencyKeyIsFixedLengthDeterministicDistinctAndOutboxSafe() {
+        var outboxWriter = mock(com.orynx.orchestrator.outbox.OutboxWriter.class);
+        when(outboxWriter.isWriteEnabled()).thenReturn(true);
+        var svcWithOutbox = new MissionCoordinationService(
+                agentRepo, messageRepo, memoryService, lifecycleService, null, null, outboxWriter
+        );
+
+        String longMission = "mission-p10j-" + "x".repeat(60);
+        String longSender = "sender-" + "a".repeat(50);
+        String longRecipient = "recipient-" + "b".repeat(50);
+        when(agentRepo.findByUserIdAndAgentKey(10L, longSender))
+                .thenReturn(Optional.of(activeAgent(10L, longSender, "COORDINATOR", "[\"workflow.orchestrate\"]")));
+        when(agentRepo.findByUserIdAndAgentKey(10L, longRecipient))
+                .thenReturn(Optional.of(activeAgent(10L, longRecipient, "RESEARCHER", "[\"knowledge.read\"]")));
+        when(agentRepo.findByUserIdAndAgentKey(10L, "unknown-agent")).thenReturn(Optional.empty());
+        when(messageRepo.insertIfAbsent(anyLong(), anyLong(), anyLong(), anyLong(), anyString(), anyString(),
+                anyString(), anyString(), anyString(), anyString(), any(), anyString(), anyLong()))
+                .thenReturn(1);
+
+        DelegationRequest req1 = new DelegationRequest(
+                10L, longMission, 17L, 15L, "intake_plan_long_key", "research_gather_long_key",
+                longSender, longRecipient, DelegationMessageType.CONTEXT_HANDOFF, List.of(),
+                Map.of(), Map.of(), Map.of("note", "ok"), "corr-1",
+                0, 3, System.currentTimeMillis() + 60_000, 0, 2
+        );
+        DelegationRecord r1 = svcWithOutbox.delegate(10L, req1);
+        assertTrue(r1.accepted());
+        assertTrue(r1.persistedToAgentMessages());
+        assertEquals(68, r1.idempotencyKey().length());
+        assertTrue(("agent-msg:" + r1.idempotencyKey()).length() <= 128);
+
+        ArgumentCaptor<String> eventIdCaptor = ArgumentCaptor.forClass(String.class);
+        verify(outboxWriter).enqueue(eventIdCaptor.capture(), eq(17L), anyString(), anyString(), anyString(), anyString(), anyString(), any());
+        assertEquals("agent-msg:" + r1.idempotencyKey(), eventIdCaptor.getValue());
+        assertEquals(78, eventIdCaptor.getValue().length());
+
+        // Distinct logical request (attemptCount differs) produces a distinct fixed-length key
+        DelegationRequest req2 = new DelegationRequest(
+                10L, longMission, 17L, 15L, "intake_plan_long_key", "research_gather_long_key",
+                longSender, longRecipient, DelegationMessageType.CONTEXT_HANDOFF, List.of(),
+                Map.of(), Map.of(), Map.of("note", "retry"), "corr-2",
+                0, 3, System.currentTimeMillis() + 60_000, 1, 2
+        );
+        DelegationRecord r2 = svcWithOutbox.delegate(10L, req2);
+        assertTrue(r2.accepted());
+        assertEquals(68, r2.idempotencyKey().length());
+        assertNotEquals(r1.idempotencyKey(), r2.idempotencyKey());
+
+        // Deterministic for identical logical request (duplicate returns same key)
+        when(messageRepo.insertIfAbsent(anyLong(), anyLong(), anyLong(), anyLong(), anyString(), anyString(),
+                anyString(), anyString(), anyString(), anyString(), any(), anyString(), anyLong()))
+                .thenReturn(0);
+        DelegationRecord dup = svcWithOutbox.delegate(10L, req1);
+        assertFalse(dup.accepted());
+        assertEquals(r1.idempotencyKey(), dup.idempotencyKey());
+        assertTrue(dup.reason().contains("Duplicate"));
+
+        // Expired deadline rejected
+        DelegationRecord expired = svcWithOutbox.delegate(10L, new DelegationRequest(
+                10L, longMission, 17L, 15L, "intake_plan", "research_gather",
+                longSender, longRecipient, DelegationMessageType.CONTEXT_HANDOFF, List.of(),
+                Map.of(), Map.of(), Map.of(), "corr-exp",
+                0, 3, System.currentTimeMillis() - 1_000, 0, 2
+        ));
+        assertFalse(expired.accepted());
+        assertTrue(expired.reason().contains("deadline"));
+
+        // Unknown recipient rejected
+        assertThrows(UnauthorizedException.class, () -> svcWithOutbox.delegate(10L, new DelegationRequest(
+                10L, longMission, 17L, 15L, "intake_plan", "research_gather",
+                longSender, "unknown-agent", DelegationMessageType.CONTEXT_HANDOFF, List.of(),
+                Map.of(), Map.of(), Map.of(), "corr-unk",
+                0, 3, System.currentTimeMillis() + 60_000, 0, 2
+        )));
+    }
 }
