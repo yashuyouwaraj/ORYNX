@@ -94,6 +94,11 @@ public class OrganizationalMemoryService {
         return doUpsert(userId, request);
     }
 
+    @Transactional(propagation = Propagation.REQUIRED)
+    public UpsertMemoryResult upsertForUserInTx(Long userId, UpsertMemoryRequest request) {
+        return doUpsert(userId, request);
+    }
+
     private UpsertMemoryResult doUpsert(Long userId, UpsertMemoryRequest request) {
         if (userId == null || userId <= 0) {
             throw new UnauthorizedException("Valid userId is required for organizational memory access");

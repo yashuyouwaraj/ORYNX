@@ -31,7 +31,7 @@ public class AgentExecutionTaskHandler implements TaskHandler {
     private static final int MAX_PROMPT_CHARS = 16_000;
     private static final long MIN_TIMEOUT_MS = 1_000L;
     private static final long MAX_TIMEOUT_MS = 60_000L;
-    private static final int MAX_TOKENS = 512;
+    private static final int MAX_TOKENS = 2048;
 
     private static final Pattern PEM_REDACT_PATTERN = Pattern.compile(
             "(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----"
