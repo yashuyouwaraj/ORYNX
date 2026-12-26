@@ -24,4 +24,16 @@ test("mission intelligence panel and types distinguish assessment, proposal, and
   assert.match(types, /ESCALATE_HUMAN/);
   assert.match(types, /authorizesSensitiveOperations: boolean/);
   assert.match(types, /ProposedAdaptivePlanResponse/);
+
+  const orgPanel = fs.readFileSync(
+    path.resolve("src/components/agents/MissionOrganizationPanel.tsx"),
+    "utf8",
+  );
+  assert.match(orgPanel, /<MissionIntelligencePanel/);
+  assert.match(orgPanel, /assessMissionIntelligence/);
+  assert.match(orgPanel, /proposeAdaptiveMissionPlan/);
+  assert.match(orgPanel, /handleProposeRevision/);
+  assert.match(orgPanel, /intelError/);
+  assert.match(orgPanel, /intelLoading/);
+  assert.match(panel, /Propose Revision/);
 });

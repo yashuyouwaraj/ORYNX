@@ -18,16 +18,23 @@ import { useEffect, useState } from "react";
 
 import {
   assessMissionCoordination,
+  assessMissionIntelligence,
   listMissionDelegations,
   materializeMissionWorkflow,
   planMissionOrganization,
+  proposeAdaptiveMissionPlan,
   provisionMissionOrganization,
 } from "@/services/api";
 import MissionCoordinationPanel from "@/components/agents/MissionCoordinationPanel";
+import MissionIntelligencePanel from "@/components/agents/MissionIntelligencePanel";
 import type {
   CoordinatorAssessment,
   DelegationRecord,
 } from "@/types/missionCoordination";
+import type {
+  MissionIntelligenceAssessResponse,
+  ProposedAdaptivePlanResponse,
+} from "@/types/missionIntelligence";
 import {
   connectWebSocket,
   type WebSocketConnectionState,
@@ -120,8 +127,85 @@ export default function MissionOrganizationPanel({
   const [delegationsLoading, setDelegationsLoading] = useState(false);
   const [delegationsError, setDelegationsError] = useState<string | null>(null);
   const [delegationRefreshSeq, setDelegationRefreshSeq] = useState(0);
+  const [intelAssessment, setIntelAssessment] =
+    useState<MissionIntelligenceAssessResponse | null>(null);
+  const [intelProposal, setIntelProposal] =
+    useState<ProposedAdaptivePlanResponse | null>(null);
+  const [intelLoading, setIntelLoading] = useState(false);
+  const [intelError, setIntelError] = useState<string | null>(null);
+  const [intelProposing, setIntelProposing] = useState(false);
 
   const activeExecutionId = selectedExecutionId ?? liveExecutionId;
+
+  useEffect(() => {
+    if (!plan || !authToken) {
+      setIntelAssessment(null);
+      setIntelProposal(null);
+      setIntelError(null);
+      setIntelLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setIntelLoading(true);
+    setIntelError(null);
+    const taskStatuses: Record<string, string> = {};
+    for (const [k, v] of Object.entries(liveTaskStatuses)) {
+      taskStatuses[k] = v.status;
+    }
+    assessMissionIntelligence(plan.missionId, { taskStatuses }, authToken)
+      .then((res) => {
+        if (!cancelled) setIntelAssessment(res);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setIntelAssessment(null);
+          setIntelError(
+            err instanceof Error
+              ? err.message
+              : "Failed to load mission intelligence assessment.",
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setIntelLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [authToken, plan, liveTaskStatuses, delegationRefreshSeq]);
+
+  const handleProposeRevision = async () => {
+    if (!plan || !authToken) return;
+    const completedTaskKeys = Object.entries(liveTaskStatuses)
+      .filter(([, v]) => v.status === "COMPLETED")
+      .map(([k]) => k);
+    const runningTaskKeys = Object.entries(liveTaskStatuses)
+      .filter(([, v]) => v.status === "RUNNING")
+      .map(([k]) => k);
+    setIntelProposing(true);
+    setIntelError(null);
+    try {
+      const proposal = await proposeAdaptiveMissionPlan(
+        plan.missionId,
+        {
+          reason: "Human-reviewed adaptive plan proposal",
+          completedTaskKeys,
+          runningTaskKeys,
+          useAiPlanner,
+        },
+        authToken,
+      );
+      setIntelProposal(proposal);
+    } catch (err) {
+      setIntelError(
+        err instanceof Error
+          ? err.message
+          : "Failed to generate adaptive plan proposal.",
+      );
+    } finally {
+      setIntelProposing(false);
+    }
+  };
 
   useEffect(() => {
     const workflowId = materialized?.workflowId;
@@ -602,6 +686,15 @@ export default function MissionOrganizationPanel({
             conflicts={[]}
             assessment={assessment}
             wsState={wsState}
+          />
+
+          <MissionIntelligencePanel
+            assessment={intelAssessment}
+            proposal={intelProposal}
+            loading={intelLoading}
+            error={intelError}
+            proposing={intelProposing}
+            onProposeRevision={handleProposeRevision}
           />
         </div>
       )}
