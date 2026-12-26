@@ -2433,3 +2433,26 @@ export const proposeAdaptiveMissionPlan = async (
     "Failed to propose adaptive mission plan",
   );
 };
+
+// ── Phase 7: AI Kernel & Model Intelligence ──────────────────────────────────
+
+export const runKernelReasoning = async (
+  missionId: string,
+  payload: {
+    intent: string;
+    complexity?: string;
+    preferredPolicy?: import("@/types/aiKernel").RoutingPolicy;
+    estimatedContextTokens?: number;
+    taskStatuses?: Record<string, string>;
+    taskRetryCounts?: Record<string, number>;
+  },
+  token?: string,
+): Promise<import("@/types/aiKernel").KernelDecisionResponse> => {
+  return mutateWithCorrelation<import("@/types/aiKernel").KernelDecisionResponse>(
+    `${API_BASE_URL}/api/v1/agents/missions/kernel/${encodeURIComponent(missionId)}/reason`,
+    "POST",
+    token,
+    payload,
+    "Failed to execute AI kernel reasoning",
+  );
+};
