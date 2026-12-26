@@ -26,6 +26,9 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
@@ -812,14 +815,40 @@ public class MissionCoordinationService {
         return Math.round(v * 100.0) / 100.0;
     }
 
+    /**
+     * Generates a fixed-length (68-char) deterministic delegation idempotency key
+     * using SHA-256 over unit-separator delimited canonical request fields:
+     * {@code missionId, workflowId, executionId, parentTaskKey, delegatedTaskKey,
+     * senderAgentKey, recipientAgentKey, messageType, attemptCount}.
+     * Fits within {@code agent_messages.idempotency_key VARCHAR(255)},
+     * {@code orchestrator_outbox_events.event_id VARCHAR(128)} (with {@code "agent-msg:"} prefix = 78 chars),
+     * and {@code execution_events.event_id VARCHAR(255)} (with {@code "dlg:"} prefix = 72 chars)
+     * without silent truncation or collisions across distinct logical requests.
+     */
     private static String buildDelegationIdempotencyKey(DelegationRequest req, DelegationMessageType type) {
-        return truncate(String.format("dlg:%s:%s:%s:%s:%s:%d",
-                SAFE_KEY.matcher(req.missionId().trim()).replaceAll("-"),
-                SAFE_KEY.matcher(req.senderAgentKey().trim()).replaceAll("-"),
-                SAFE_KEY.matcher(req.recipientAgentKey().trim()).replaceAll("-"),
-                SAFE_KEY.matcher(req.delegatedTaskKey().trim()).replaceAll("-"),
+        String canonical = String.join("\u001f",
+                req.missionId().trim(),
+                req.workflowId() != null ? String.valueOf(req.workflowId()) : "",
+                req.executionId() != null ? String.valueOf(req.executionId()) : "",
+                req.parentTaskKey().trim(),
+                req.delegatedTaskKey().trim(),
+                req.senderAgentKey().trim(),
+                req.recipientAgentKey().trim(),
                 type.name(),
-                req.attemptCount()), 240);
+                String.valueOf(req.attemptCount())
+        );
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            byte[] hash = digest.digest(canonical.getBytes(StandardCharsets.UTF_8));
+            StringBuilder hex = new StringBuilder(68);
+            hex.append("dlg:");
+            for (byte b : hash) {
+                hex.append(String.format("%02x", b));
+            }
+            return hex.toString();
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("SHA-256 algorithm unavailable", ex);
+        }
     }
 
     private DelegationRecord rejectedDelegation(DelegationRequest req, String reason) {
