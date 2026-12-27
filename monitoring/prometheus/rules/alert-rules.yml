@@ -599,3 +599,48 @@ groups:
           description: "One or more OrynX SLO error budgets (API availability, workflow completion, or task execution) has reached 0%."
           impact: "Reliability target breached; freeze non-essential feature rollouts and prioritize reliability remediation."
           runbook_url: "docs/runbooks/ErrorBudgetExhausted.md"
+
+  # ============================================================================
+  # 6. Security & Resilience Alerts (Phase 11F)
+  # ============================================================================
+  - name: orynx_security_and_resilience_alerts
+    interval: 15s
+    rules:
+      - alert: CircuitBreakerOpen
+        expr: max by (application, name) (resilience4j_circuitbreaker_state{state=~"open|forced_open"}) == 1
+        for: 2m
+        labels:
+          severity: warning
+          category: platform
+          service: "{{ $labels.application }}"
+        annotations:
+          summary: "Resilience4j circuit breaker {{ $labels.name }} is open in {{ $labels.application }}"
+          description: "Circuit breaker {{ $labels.name }} on {{ $labels.application }} has remained in open or forced_open state for more than 2 minutes."
+          impact: "Downstream calls guarded by {{ $labels.name }} are being short-circuited, causing degraded functionality or fallback execution."
+          runbook_url: "docs/runbooks/ServiceUnavailable.md"
+
+      - alert: JwtValidationFailureSpike
+        expr: sum by (service) (increase(orynx_jwt_validation_failures_total{reason!="expired"}[5m])) >= 25
+        for: 2m
+        labels:
+          severity: warning
+          category: security
+          service: "{{ $labels.service }}"
+        annotations:
+          summary: "Elevated non-expiry JWT validation failures in {{ $labels.service }}"
+          description: "Service {{ $labels.service }} recorded {{ $value | printf \"%.0f\" }} non-expiry JWT validation failures in the last 5 minutes (threshold: 25). This indicates elevated rejection traffic and is not by itself a confirmed security incident."
+          impact: "Requests are being rejected due to invalid signatures, wrong issuer/audience, unknown key IDs, unsupported algorithms, or revoked tokens; may reflect misconfigured clients, key rotation drift, or probing."
+          runbook_url: "docs/runbooks/ServiceUnavailable.md"
+
+      - alert: AuthLoginFailureSpike
+        expr: sum(increase(orynx_auth_login_attempts_total{outcome=~"failure|throttled"}[5m])) >= 20
+        for: 2m
+        labels:
+          severity: warning
+          category: security
+          service: "auth-service"
+        annotations:
+          summary: "Elevated login failures or throttling in auth-service"
+          description: "auth-service recorded {{ $value | printf \"%.0f\" }} failed or throttled login attempts in the last 5 minutes (threshold: 20). This signal indicates elevated auth rejection volume and requires triage before classifying as a confirmed security incident."
+          impact: "Users may be experiencing credential errors or lockout throttling; sustained spikes may indicate automated credential stuffing."
+          runbook_url: "docs/runbooks/ServiceUnavailable.md"

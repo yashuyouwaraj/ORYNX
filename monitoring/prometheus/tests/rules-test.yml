@@ -335,3 +335,80 @@ tests:
         exp_samples:
           - labels: 'orynx:workflow:created:rate5m'
             value: 0.1
+
+  # 8. Phase 11F: CircuitBreakerOpen fires when open >= 2m, stays silent when closed
+  - interval: 1m
+    input_series:
+      - series: 'resilience4j_circuitbreaker_state{application="orchestrator-service", name="planningService", state="open"}'
+        values: '1+0x10'
+      - series: 'resilience4j_circuitbreaker_state{application="orchestrator-service", name="healthyService", state="closed"}'
+        values: '1+0x10'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: CircuitBreakerOpen
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              category: platform
+              service: orchestrator-service
+              application: orchestrator-service
+              name: planningService
+            exp_annotations:
+              summary: "Resilience4j circuit breaker planningService is open in orchestrator-service"
+              description: "Circuit breaker planningService on orchestrator-service has remained in open or forced_open state for more than 2 minutes."
+              impact: "Downstream calls guarded by planningService are being short-circuited, causing degraded functionality or fallback execution."
+              runbook_url: "docs/runbooks/ServiceUnavailable.md"
+
+  # 9. Phase 11F: JwtValidationFailureSpike fires on non-expiry spike >= 25, silent on expired/low traffic
+  - interval: 1m
+    input_series:
+      - series: 'orynx_jwt_validation_failures_total{service="gateway-service", reason="invalid_signature"}'
+        values: '0+10x10'
+      - series: 'orynx_jwt_validation_failures_total{service="auth-service", reason="expired"}'
+        values: '0+20x10'
+      - series: 'orynx_jwt_validation_failures_total{service="auth-service", reason="invalid_signature"}'
+        values: '0+1x10'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: JwtValidationFailureSpike
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              category: security
+              service: gateway-service
+            exp_annotations:
+              summary: "Elevated non-expiry JWT validation failures in gateway-service"
+              description: "Service gateway-service recorded 50 non-expiry JWT validation failures in the last 5 minutes (threshold: 25). This indicates elevated rejection traffic and is not by itself a confirmed security incident."
+              impact: "Requests are being rejected due to invalid signatures, wrong issuer/audience, unknown key IDs, unsupported algorithms, or revoked tokens; may reflect misconfigured clients, key rotation drift, or probing."
+              runbook_url: "docs/runbooks/ServiceUnavailable.md"
+
+  # 10. Phase 11F: AuthLoginFailureSpike fires when failure/throttled >= 20 in 5m
+  - interval: 1m
+    input_series:
+      - series: 'orynx_auth_login_attempts_total{outcome="failure"}'
+        values: '0+6x10'
+      - series: 'orynx_auth_login_attempts_total{outcome="success"}'
+        values: '0+20x10'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: AuthLoginFailureSpike
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              category: security
+              service: auth-service
+            exp_annotations:
+              summary: "Elevated login failures or throttling in auth-service"
+              description: "auth-service recorded 30 failed or throttled login attempts in the last 5 minutes (threshold: 20). This signal indicates elevated auth rejection volume and requires triage before classifying as a confirmed security incident."
+              impact: "Users may be experiencing credential errors or lockout throttling; sustained spikes may indicate automated credential stuffing."
+              runbook_url: "docs/runbooks/ServiceUnavailable.md"
+
+  # 11. Phase 11F: AuthLoginFailureSpike stays silent on low failure traffic (< 20 in 5m)
+  - interval: 1m
+    input_series:
+      - series: 'orynx_auth_login_attempts_total{outcome="failure"}'
+        values: '0+1x10'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: AuthLoginFailureSpike
+        exp_alerts: []
