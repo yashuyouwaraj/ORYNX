@@ -707,16 +707,13 @@ public class ExecutionEventConsumer {
 
         if (missionLifecycleService != null && workflow.getId() != null
                 && (targetStatus == WorkflowStatus.COMPLETED || targetStatus == WorkflowStatus.FAILED)) {
-            try {
-                missionLifecycleService.syncFromWorkflowOutcome(
-                        workflow.getId(),
-                        targetStatus == WorkflowStatus.COMPLETED,
-                        "Workflow execution " + targetStatus.name().toLowerCase(java.util.Locale.ROOT),
-                        event.getEventId()
-                );
-            } catch (Exception ex) {
-                log.warn("Mission lifecycle sync failed for workflow {}: {}", workflow.getId(), ex.getMessage());
-            }
+            missionLifecycleService.syncFromWorkflowStatus(
+                    workflow.getId(),
+                    targetStatus,
+                    event.getGeneration(),
+                    "Workflow execution " + targetStatus.name().toLowerCase(java.util.Locale.ROOT),
+                    event.getEventId()
+            );
         }
 
         recordConsumerEvent(com.orynx.orchestrator.workflow.event.WorkflowEventRecorder.RecordRequest.builder()
@@ -844,6 +841,15 @@ public class ExecutionEventConsumer {
             workflowRepository.save(wf);
             if (workflowAdmissionController != null && remainingRunning == 0) {
                 workflowAdmissionController.release(wf.getId(), wf.getUserId());
+            }
+            if (missionLifecycleService != null && wf.getStatus() == WorkflowStatus.PAUSED) {
+                missionLifecycleService.syncFromWorkflowStatus(
+                        wf.getId(),
+                        WorkflowStatus.PAUSED,
+                        event.getGeneration(),
+                        "Workflow execution paused",
+                        event.getEventId()
+                );
             }
         });
 

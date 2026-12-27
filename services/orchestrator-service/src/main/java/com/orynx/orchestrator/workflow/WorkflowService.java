@@ -80,6 +80,21 @@ public class WorkflowService {
     private com.orynx.orchestrator.workflow.event.WorkflowEventRecorder workflowEventRecorder;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.orynx.orchestrator.agent.org.MissionLifecycleService missionLifecycleService;
+
+    private void syncMissionLifecycle(
+            Long workflowId,
+            WorkflowStatus status,
+            Long generation,
+            String reason,
+            String correlationId
+    ) {
+        if (missionLifecycleService != null && workflowId != null && status != null) {
+            missionLifecycleService.syncFromWorkflowStatus(workflowId, status, generation, reason, correlationId);
+        }
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.orynx.orchestrator.workflow.version.WorkflowVersionRepository workflowVersionRepository;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -287,6 +302,7 @@ public class WorkflowService {
             }
 
             Workflow updatedWorkflow = workflowRepository.save(workflow);
+            syncMissionLifecycle(updatedWorkflow.getId(), WorkflowStatus.RUNNING, null, "Workflow started", null);
 
             com.orynx.orchestrator.workflow.version.WorkflowVersion pinnedVersion = preResolvedVersion;
             List<TaskExecutionRequest> taskRequests = preResolvedTaskRequests.isEmpty()
@@ -852,6 +868,8 @@ public class WorkflowService {
                 .filter(g -> g != null && g > 0L)
                 .orElse(1L);
         String cancelEventId = UUID.randomUUID().toString();
+        syncMissionLifecycle(updatedWorkflow.getId(), WorkflowStatus.CANCELLED, effectiveGeneration,
+                "Workflow cancelled", cancelEventId);
 
         try (WorkflowTracingHelper.MdcScope ignored = WorkflowTracingHelper.scopedWorkflowLifecycle(
                 updatedWorkflow.getId(), activeExecutionId, effectiveGeneration, "CANCELLED", cancelEventId)) {
@@ -947,6 +965,8 @@ public class WorkflowService {
                 .filter(g -> g != null && g > 0L)
                 .orElse(1L);
         String pauseEventId = UUID.randomUUID().toString();
+        syncMissionLifecycle(updatedWorkflow.getId(), WorkflowStatus.PAUSED, effectiveGeneration,
+                "Workflow paused", pauseEventId);
         try (WorkflowTracingHelper.MdcScope ignored = WorkflowTracingHelper.scopedWorkflowLifecycle(
                 updatedWorkflow.getId(), activeExecutionId, effectiveGeneration, "RUNNING->PAUSED", pauseEventId)) {
             dispatchWorkflowPaused(
@@ -1092,6 +1112,8 @@ public class WorkflowService {
             workflowExecutionRepository.save(execution);
             String resumeEventId = UUID.randomUUID().toString();
             String execRequestEventId = UUID.randomUUID().toString();
+            syncMissionLifecycle(updatedWorkflow.getId(), WorkflowStatus.RUNNING, nextExecutionGeneration,
+                    "Workflow resumed", resumeEventId);
 
             try (WorkflowTracingHelper.MdcScope ignored = WorkflowTracingHelper.scopedWorkflowLifecycle(
                     updatedWorkflow.getId(), execution.getId(), nextExecutionGeneration, "PAUSED->RUNNING", resumeEventId)) {
@@ -1721,6 +1743,7 @@ public class WorkflowService {
                 workflow.setScheduled(false);
             }
             Workflow updatedWorkflow = workflowRepository.save(workflow);
+            syncMissionLifecycle(updatedWorkflow.getId(), WorkflowStatus.RUNNING, null, "Workflow started", null);
 
             Optional<WorkflowExecution> priorExecutionOpt =
                     workflowExecutionRepository.findFirstByWorkflowIdOrderByStartedAtDescIdDesc(workflowId)
@@ -2356,6 +2379,10 @@ public class WorkflowService {
         if (workflowAdmissionController != null && remainingRunning == 0) {
             workflowAdmissionController.release(workflow.getId(), workflow.getUserId());
         }
+        if (summary == WorkflowStatus.CANCELLED) {
+            syncMissionLifecycle(workflowId, WorkflowStatus.CANCELLED, effectiveGeneration,
+                    "Workflow execution cancelled", cancelEventId);
+        }
 
         try (WorkflowTracingHelper.MdcScope ignored = WorkflowTracingHelper.scopedWorkflowLifecycle(
                 workflowId, executionId, effectiveGeneration, "CANCELLED", cancelEventId)) {
@@ -2420,6 +2447,10 @@ public class WorkflowService {
 
         if (workflowAdmissionController != null && remainingRunning == 0) {
             workflowAdmissionController.release(workflow.getId(), workflow.getUserId());
+        }
+        if (summary == WorkflowStatus.PAUSED) {
+            syncMissionLifecycle(workflowId, WorkflowStatus.PAUSED, effectiveGeneration,
+                    "Workflow execution paused", pauseEventId);
         }
 
         try (WorkflowTracingHelper.MdcScope ignored = WorkflowTracingHelper.scopedWorkflowLifecycle(

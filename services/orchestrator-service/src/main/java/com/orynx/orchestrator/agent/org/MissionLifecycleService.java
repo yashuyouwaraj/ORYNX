@@ -7,9 +7,12 @@ import com.orynx.orchestrator.agent.org.MissionOrganizationDtos.MissionOrganizat
 import com.orynx.orchestrator.agent.org.MissionOrganizationDtos.MissionTaskNode;
 import com.orynx.orchestrator.agent.org.persistence.*;
 import com.orynx.orchestrator.common.exception.UnauthorizedException;
+import com.orynx.orchestrator.workflow.WorkflowStatus;
 import com.orynx.orchestrator.workflow.event.WorkflowEventRecorder;
+import jakarta.persistence.OptimisticLockException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -27,7 +30,33 @@ import java.util.*;
 public class MissionLifecycleService {
 
     private static final long DEFAULT_APPROVAL_TTL_SECONDS = 3_600L;
+    private static final int MAX_SYNC_OPTIMISTIC_RETRIES = 3;
     private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    public enum WorkflowSyncOutcome {
+        UPDATED,
+        IDEMPOTENT_NOOP,
+        IGNORED_STALE_GENERATION,
+        IGNORED_TERMINAL_STATE,
+        IGNORED_TRANSITION_NOT_ALLOWED,
+        MISSION_NOT_FOUND
+    }
+
+    private static final Set<MissionLifecycleState> SYNC_RUNNING_ALLOWED_FROM = EnumSet.of(
+            MissionLifecycleState.PLANNED,
+            MissionLifecycleState.APPROVED,
+            MissionLifecycleState.PROVISIONING,
+            MissionLifecycleState.READY,
+            MissionLifecycleState.PAUSED,
+            MissionLifecycleState.BLOCKED,
+            MissionLifecycleState.FAILED
+    );
+
+    private static final Set<MissionLifecycleState> SYNC_PAUSED_ALLOWED_FROM = EnumSet.of(
+            MissionLifecycleState.APPROVED,
+            MissionLifecycleState.READY,
+            MissionLifecycleState.RUNNING
+    );
 
     private static final Map<MissionLifecycleState, Set<MissionLifecycleState>> ALLOWED_TRANSITIONS = Map.ofEntries(
             Map.entry(MissionLifecycleState.DRAFT, EnumSet.of(MissionLifecycleState.PLANNED, MissionLifecycleState.CANCELLED, MissionLifecycleState.EXPIRED)),
@@ -399,34 +428,120 @@ public class MissionLifecycleService {
     }
 
     @Transactional
-    public void syncFromWorkflowOutcome(Long workflowId, boolean completed, String reason, String correlationId) {
-        if (workflowId == null) {
-            return;
-        }
-        Optional<MissionEntity> missionOpt = missionRepo.findFirstByWorkflowIdOrderByIdDesc(workflowId);
-        if (missionOpt.isEmpty()) {
-            return;
-        }
-        MissionEntity mission = missionOpt.get();
-        if (mission.getState().isTerminal()) {
-            return;
-        }
-        MissionLifecycleState from = mission.getState();
-        MissionLifecycleState target = completed ? MissionLifecycleState.COMPLETED : MissionLifecycleState.FAILED;
-        long now = System.currentTimeMillis();
-        mission.setState(target);
-        mission.setLastReason(reason);
-        mission.setUpdatedAt(now);
-        mission = missionRepo.save(mission);
-        appendAudit(
-                mission,
-                mission.getUserId(),
-                completed ? "MISSION_COMPLETED" : "MISSION_FAILED",
-                from,
-                target,
+    public WorkflowSyncOutcome syncFromWorkflowOutcome(Long workflowId, boolean completed, String reason, String correlationId) {
+        return syncFromWorkflowStatus(
+                workflowId,
+                completed ? WorkflowStatus.COMPLETED : WorkflowStatus.FAILED,
+                null,
                 reason,
                 correlationId
         );
+    }
+
+    @Transactional
+    public WorkflowSyncOutcome syncFromWorkflowStatus(
+            Long workflowId,
+            WorkflowStatus targetWorkflowStatus,
+            Long eventGeneration,
+            String reason,
+            String correlationId
+    ) {
+        if (workflowId == null || targetWorkflowStatus == null) {
+            return WorkflowSyncOutcome.IGNORED_TRANSITION_NOT_ALLOWED;
+        }
+        MissionLifecycleState target = mapWorkflowStatus(targetWorkflowStatus);
+        if (target == null) {
+            return WorkflowSyncOutcome.IGNORED_TRANSITION_NOT_ALLOWED;
+        }
+        String safeReason = (reason != null && !reason.isBlank())
+                ? reason.trim()
+                : "Workflow status " + targetWorkflowStatus.name().toLowerCase(Locale.ROOT);
+        if (safeReason.length() > 512) {
+            safeReason = safeReason.substring(0, 512);
+        }
+
+        for (int attempt = 1; attempt <= MAX_SYNC_OPTIMISTIC_RETRIES; attempt++) {
+            try {
+                Optional<MissionEntity> missionOpt = missionRepo.findFirstByWorkflowIdOrderByIdDesc(workflowId);
+                if (missionOpt.isEmpty()) {
+                    return WorkflowSyncOutcome.MISSION_NOT_FOUND;
+                }
+                MissionEntity mission = missionOpt.get();
+                long currentGen = mission.getGeneration() != null ? mission.getGeneration() : 1L;
+                if (eventGeneration != null && eventGeneration > 0L && eventGeneration < currentGen) {
+                    log.warn("Ignoring stale workflow sync event: missionId={} workflowId={} eventGen={} currentGen={} target={} corrId={}",
+                            mission.getMissionId(), workflowId, eventGeneration, currentGen, target, correlationId);
+                    return WorkflowSyncOutcome.IGNORED_STALE_GENERATION;
+                }
+                MissionLifecycleState from = mission.getState();
+                if (from == target) {
+                    return WorkflowSyncOutcome.IDEMPOTENT_NOOP;
+                }
+                if (from.isTerminal()) {
+                    log.warn("Ignoring workflow sync for terminal mission: missionId={} workflowId={} from={} target={} eventGen={} corrId={}",
+                            mission.getMissionId(), workflowId, from, target, eventGeneration, correlationId);
+                    return WorkflowSyncOutcome.IGNORED_TERMINAL_STATE;
+                }
+                if (!isSyncTransitionAllowed(from, target)) {
+                    log.warn("Ignoring disallowed workflow sync transition: missionId={} workflowId={} from={} target={} eventGen={} corrId={}",
+                            mission.getMissionId(), workflowId, from, target, eventGeneration, correlationId);
+                    return WorkflowSyncOutcome.IGNORED_TRANSITION_NOT_ALLOWED;
+                }
+
+                mission.setState(target);
+                if (eventGeneration != null && eventGeneration > currentGen) {
+                    mission.setGeneration(eventGeneration);
+                }
+                mission.setLastReason(safeReason);
+                mission.setUpdatedAt(System.currentTimeMillis());
+                mission = missionRepo.save(mission);
+                appendAudit(
+                        mission,
+                        mission.getUserId(),
+                        "MISSION_" + target.name(),
+                        from,
+                        target,
+                        safeReason,
+                        correlationId
+                );
+                return WorkflowSyncOutcome.UPDATED;
+            } catch (ObjectOptimisticLockingFailureException | OptimisticLockException ex) {
+                if (attempt >= MAX_SYNC_OPTIMISTIC_RETRIES) {
+                    log.error("Mission lifecycle sync exhausted optimistic-lock retries: workflowId={} target={} attempts={} eventGen={} corrId={}",
+                            workflowId, target, attempt, eventGeneration, correlationId, ex);
+                    throw ex;
+                }
+                log.warn("Retrying mission lifecycle sync after optimistic-lock conflict: workflowId={} target={} attempt={}/{} corrId={}",
+                        workflowId, target, attempt, MAX_SYNC_OPTIMISTIC_RETRIES, correlationId);
+            }
+        }
+        return WorkflowSyncOutcome.IDEMPOTENT_NOOP;
+    }
+
+    private static MissionLifecycleState mapWorkflowStatus(WorkflowStatus status) {
+        return switch (status) {
+            case RUNNING -> MissionLifecycleState.RUNNING;
+            case PAUSED -> MissionLifecycleState.PAUSED;
+            case COMPLETED -> MissionLifecycleState.COMPLETED;
+            case FAILED -> MissionLifecycleState.FAILED;
+            case CANCELLED -> MissionLifecycleState.CANCELLED;
+            default -> null;
+        };
+    }
+
+    private static boolean isSyncTransitionAllowed(MissionLifecycleState from, MissionLifecycleState target) {
+        if (target == MissionLifecycleState.COMPLETED
+                || target == MissionLifecycleState.FAILED
+                || target == MissionLifecycleState.CANCELLED) {
+            return !from.isTerminal();
+        }
+        if (target == MissionLifecycleState.RUNNING) {
+            return SYNC_RUNNING_ALLOWED_FROM.contains(from);
+        }
+        if (target == MissionLifecycleState.PAUSED) {
+            return SYNC_PAUSED_ALLOWED_FROM.contains(from);
+        }
+        return false;
     }
 
     @Transactional
