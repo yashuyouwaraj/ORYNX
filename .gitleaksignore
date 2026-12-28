@@ -1,0 +1,79 @@
+# ORYNX Phase 12J verified Gitleaks fingerprint allowlist (67 unique FPs / 86 occurrences)
+# Zero live/real secrets; exact commit:file:rule:line fingerprints only (no broad path/rule ignores).
+
+# P0 - private-key: literal PEM marker string checks in ops/validation scripts (4)
+27b9380917fea8de31be3a0687534a30eb79f154:scripts/ops/deploy-staging-k8s.ps1:private-key:174
+f3adfabd31c64ab4e6ecd5e215ea105e8da9bf33:scripts/ops/provision-local-secrets.ps1:private-key:88
+27b9380917fea8de31be3a0687534a30eb79f154:scripts/ops/tests/validate-env.test.sh:private-key:79
+27b9380917fea8de31be3a0687534a30eb79f154:scripts/ops/validate-env.sh:private-key:78
+
+# P1 - jwt: synthetic truncated test JWTs (sig_len 12..16) in unit/integration tests (5)
+75a042e9e782afc8e58ee2625170c56dfc4032ef:frontend/tests/step56-versioning-designer.test.ts:jwt:72
+f656d8c9e72956494b1713fa0dee36a153166ecd:frontend/tests/step62-hitl-webhooks.test.ts:jwt:149
+7d125fdd410d95413c2aa2d31b989c3d98bc0ad1:services/orchestrator-service/src/test/java/com/orynx/orchestrator/common/observability/DistributedObservabilityTest.java:jwt:51
+cb2f3ee82683d6bc84a9eb32fc3b9cb72e11f0b7:services/orchestrator-service/src/test/java/com/orynx/orchestrator/common/observability/DistributedObservabilityTest.java:jwt:581
+a331174bf215d2ae3ce680f2ef713eb7b4c27a15:services/orchestrator-service/src/test/java/com/orynx/orchestrator/memory/Step66OrganizationalMemoryPostgreSqlTest.java:jwt:389
+
+# P2 - curl-auth-header: intentional invalid Bearer token expecting HTTP 401 smoke check (1)
+23aa6ecd8cdd6ec058aabc9598efe5c1402f8ecb:scripts/release/verify-release.sh:curl-auth-header:84
+
+# P3a - generic-api-key: synthetic test fixtures (53)
+e5422bdce547f197fdf2131e8f92f8dfc1f99610:frontend/tests/step44-workflow-detail.test.ts:generic-api-key:188
+be8dcfe8bbbc5cb64311e55f2938453fbfa37e41:frontend/tests/step53-developer-experience.test.ts:generic-api-key:321
+f3adfabd31c64ab4e6ecd5e215ea105e8da9bf33:scripts/ops/tests/provision-staging.Tests.ps1:generic-api-key:98
+27b9380917fea8de31be3a0687534a30eb79f154:scripts/ops/tests/validate-env.test.sh:generic-api-key:30
+27b9380917fea8de31be3a0687534a30eb79f154:scripts/ops/tests/validate-env.Tests.ps1:generic-api-key:29
+5d0e14a4cd5ed74896923bbd297be895ee0aef33:services/execution-service/src/test/java/com/orynx/execution/Step31CheckpointPostgreSqlTest.java:generic-api-key:129
+17f5ca82e5c7bdde989ea22f73cc25292b655dc8:services/orchestrator-service/src/test/java/com/orynx/orchestrator/agent/org/MissionCoordinationPostgreSqlTest.java:generic-api-key:49
+d490cbbc83fdddfb915383c50c0486f4a544c389:services/orchestrator-service/src/test/java/com/orynx/orchestrator/agent/org/MissionGovernancePostgreSqlTest.java:generic-api-key:48
+1c47dbdd96d6ff64e59b7965896c2255593e10ea:services/orchestrator-service/src/test/java/com/orynx/orchestrator/agent/org/MissionIntelligencePostgreSqlTest.java:generic-api-key:47
+a4fbd15a4fdd311de72b43dea79d77a053c54091:services/orchestrator-service/src/test/java/com/orynx/orchestrator/chain/WorkflowChainingPostgreSqlTest.java:generic-api-key:67
+710be586bb7699d8a124a832bf0abfd2729a28c3:services/orchestrator-service/src/test/java/com/orynx/orchestrator/chain/WorkflowExecutionChildrenPostgreSqlTest.java:generic-api-key:55
+1f184bfa1d6866a0eceaa3266dfb0f2fa3ac956a:services/orchestrator-service/src/test/java/com/orynx/orchestrator/common/security/WebSocketSecurityAndProgressTest.java:generic-api-key:45
+775595a724791f1a5929780358505a449759da0e:services/orchestrator-service/src/test/java/com/orynx/orchestrator/connector/ConnectorPlatformPostgreSqlTest.java:generic-api-key:68
+fffd775b45dea69e10bfae26389b487e25ca8705:services/orchestrator-service/src/test/java/com/orynx/orchestrator/enterprise/EnterprisePlatformPostgreSqlTest.java:generic-api-key:45
+40780966c8d15d34d1fd315df302e70d1e63978c:services/orchestrator-service/src/test/java/com/orynx/orchestrator/execution/TriggerProvenancePostgreSqlTest.java:generic-api-key:79
+40780966c8d15d34d1fd315df302e70d1e63978c:services/orchestrator-service/src/test/java/com/orynx/orchestrator/execution/TriggerProvenancePostgreSqlTest.java:generic-api-key:299
+38d59b6198e2cfdb4e3374f87854162a69433170:services/orchestrator-service/src/test/java/com/orynx/orchestrator/execution/WorkflowExecutionIdempotencyPostgreSqlTest.java:generic-api-key:65
+d6c2cc78358a18d05e2d111296e019daac5bb3d8:services/orchestrator-service/src/test/java/com/orynx/orchestrator/form/FormTriggerPostgreSqlTest.java:generic-api-key:73
+1921188d5b8ccfcd263bf190a9dc10656d68d6ff:services/orchestrator-service/src/test/java/com/orynx/orchestrator/form/FormTriggerTestPostgreSqlTest.java:generic-api-key:70
+cddea95452ea75c90c8e42c4fa82ed3b837660c6:services/orchestrator-service/src/test/java/com/orynx/orchestrator/memory/MemoryOwnershipContractsTest.java:generic-api-key:43
+40780966c8d15d34d1fd315df302e70d1e63978c:services/orchestrator-service/src/test/java/com/orynx/orchestrator/webhook/WebhookDispatchDurabilityPostgreSqlTest.java:generic-api-key:74
+40780966c8d15d34d1fd315df302e70d1e63978c:services/orchestrator-service/src/test/java/com/orynx/orchestrator/webhook/WebhookDispatchDurabilityPostgreSqlTest.java:generic-api-key:227
+40780966c8d15d34d1fd315df302e70d1e63978c:services/orchestrator-service/src/test/java/com/orynx/orchestrator/webhook/WebhookDispatchDurabilityPostgreSqlTest.java:generic-api-key:282
+40780966c8d15d34d1fd315df302e70d1e63978c:services/orchestrator-service/src/test/java/com/orynx/orchestrator/webhook/WebhookDispatchDurabilityPostgreSqlTest.java:generic-api-key:334
+40780966c8d15d34d1fd315df302e70d1e63978c:services/orchestrator-service/src/test/java/com/orynx/orchestrator/webhook/WebhookDispatchDurabilityPostgreSqlTest.java:generic-api-key:397
+40780966c8d15d34d1fd315df302e70d1e63978c:services/orchestrator-service/src/test/java/com/orynx/orchestrator/webhook/WebhookDispatchDurabilityPostgreSqlTest.java:generic-api-key:577
+40780966c8d15d34d1fd315df302e70d1e63978c:services/orchestrator-service/src/test/java/com/orynx/orchestrator/webhook/WebhookDispatchDurabilityPostgreSqlTest.java:generic-api-key:639
+40780966c8d15d34d1fd315df302e70d1e63978c:services/orchestrator-service/src/test/java/com/orynx/orchestrator/webhook/WebhookDispatchDurabilityPostgreSqlTest.java:generic-api-key:686
+40780966c8d15d34d1fd315df302e70d1e63978c:services/orchestrator-service/src/test/java/com/orynx/orchestrator/webhook/WebhookDispatchDurabilityPostgreSqlTest.java:generic-api-key:735
+40780966c8d15d34d1fd315df302e70d1e63978c:services/orchestrator-service/src/test/java/com/orynx/orchestrator/webhook/WebhookDispatchDurabilityPostgreSqlTest.java:generic-api-key:783
+40780966c8d15d34d1fd315df302e70d1e63978c:services/orchestrator-service/src/test/java/com/orynx/orchestrator/webhook/WebhookDispatchDurabilityPostgreSqlTest.java:generic-api-key:863
+40780966c8d15d34d1fd315df302e70d1e63978c:services/orchestrator-service/src/test/java/com/orynx/orchestrator/webhook/WebhookDispatchDurabilityPostgreSqlTest.java:generic-api-key:972
+3474eecb75cba9b4b8c3a9f40bc5f2977ff1dcce:services/orchestrator-service/src/test/java/com/orynx/orchestrator/webhook/WebhookTriggersPostgreSqlTest.java:generic-api-key:62
+1921188d5b8ccfcd263bf190a9dc10656d68d6ff:services/orchestrator-service/src/test/java/com/orynx/orchestrator/webhook/WebhookTriggerTestPostgreSqlTest.java:generic-api-key:80
+1921188d5b8ccfcd263bf190a9dc10656d68d6ff:services/orchestrator-service/src/test/java/com/orynx/orchestrator/webhook/WebhookTriggerUpdatePostgreSqlTest.java:generic-api-key:71
+1921188d5b8ccfcd263bf190a9dc10656d68d6ff:services/orchestrator-service/src/test/java/com/orynx/orchestrator/webhook/WebhookTriggerUpdatePostgreSqlTest.java:generic-api-key:221
+1921188d5b8ccfcd263bf190a9dc10656d68d6ff:services/orchestrator-service/src/test/java/com/orynx/orchestrator/webhook/WebhookTriggerUpdatePostgreSqlTest.java:generic-api-key:273
+1921188d5b8ccfcd263bf190a9dc10656d68d6ff:services/orchestrator-service/src/test/java/com/orynx/orchestrator/webhook/WebhookTriggerUpdatePostgreSqlTest.java:generic-api-key:313
+1921188d5b8ccfcd263bf190a9dc10656d68d6ff:services/orchestrator-service/src/test/java/com/orynx/orchestrator/webhook/WebhookTriggerUpdatePostgreSqlTest.java:generic-api-key:345
+1921188d5b8ccfcd263bf190a9dc10656d68d6ff:services/orchestrator-service/src/test/java/com/orynx/orchestrator/webhook/WebhookTriggerUpdatePostgreSqlTest.java:generic-api-key:377
+1921188d5b8ccfcd263bf190a9dc10656d68d6ff:services/orchestrator-service/src/test/java/com/orynx/orchestrator/webhook/WebhookTriggerUpdatePostgreSqlTest.java:generic-api-key:413
+1921188d5b8ccfcd263bf190a9dc10656d68d6ff:services/orchestrator-service/src/test/java/com/orynx/orchestrator/webhook/WebhookTriggerUpdatePostgreSqlTest.java:generic-api-key:449
+1921188d5b8ccfcd263bf190a9dc10656d68d6ff:services/orchestrator-service/src/test/java/com/orynx/orchestrator/webhook/WebhookTriggerUpdatePostgreSqlTest.java:generic-api-key:485
+1921188d5b8ccfcd263bf190a9dc10656d68d6ff:services/orchestrator-service/src/test/java/com/orynx/orchestrator/webhook/WebhookTriggerUpdatePostgreSqlTest.java:generic-api-key:521
+1921188d5b8ccfcd263bf190a9dc10656d68d6ff:services/orchestrator-service/src/test/java/com/orynx/orchestrator/webhook/WebhookTriggerUpdatePostgreSqlTest.java:generic-api-key:549
+1921188d5b8ccfcd263bf190a9dc10656d68d6ff:services/orchestrator-service/src/test/java/com/orynx/orchestrator/webhook/WebhookTriggerUpdatePostgreSqlTest.java:generic-api-key:572
+1921188d5b8ccfcd263bf190a9dc10656d68d6ff:services/orchestrator-service/src/test/java/com/orynx/orchestrator/webhook/WebhookTriggerUpdatePostgreSqlTest.java:generic-api-key:638
+1921188d5b8ccfcd263bf190a9dc10656d68d6ff:services/orchestrator-service/src/test/java/com/orynx/orchestrator/webhook/WebhookTriggerUpdatePostgreSqlTest.java:generic-api-key:706
+1921188d5b8ccfcd263bf190a9dc10656d68d6ff:services/orchestrator-service/src/test/java/com/orynx/orchestrator/webhook/WebhookTriggerUpdatePostgreSqlTest.java:generic-api-key:747
+1921188d5b8ccfcd263bf190a9dc10656d68d6ff:services/orchestrator-service/src/test/java/com/orynx/orchestrator/webhook/WebhookTriggerUpdatePostgreSqlTest.java:generic-api-key:802
+775595a724791f1a5929780358505a449759da0e:services/orchestrator-service/src/test/java/com/orynx/orchestrator/workflow/CrossPhaseRuntimeValidationPostgreSqlTest.java:generic-api-key:63
+775595a724791f1a5929780358505a449759da0e:services/orchestrator-service/src/test/java/com/orynx/orchestrator/workflow/Phase3DagAndRuntimePostgreSqlTest.java:generic-api-key:56
+6e33589518dffc2c76872aedc908eb48a44d065e:services/orchestrator-service/src/test/java/com/orynx/orchestrator/workflow/trigger/WorkflowTriggerFacadePostgreSqlTest.java:generic-api-key:69
+
+# P3b - generic-api-key: historical/placeholder/superseded non-test entries (4)
+45e61ca99810209e85866d2abe2d7422f6d4e248:.env.example:generic-api-key:44
+65aabe9dae268f996d24bd73f2c1555c1323625d:docs/ORYNX_ADMIN_BOOTSTRAP_CONFIGURATION.md:generic-api-key:47
+40780966c8d15d34d1fd315df302e70d1e63978c:FORM_TRIGGER_INVESTIGATION_REPORT.md:generic-api-key:488
+4d5cc460a2548635e78fb48b7167efd05ec96f24:services/auth-service/src/main/resources/application.properties:generic-api-key:41
