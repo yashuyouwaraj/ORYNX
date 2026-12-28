@@ -64,4 +64,24 @@ public interface HumanWaitRepository extends JpaRepository<HumanWait, Long>, Jpa
             @Param("nowMs") long nowMs,
             @Param("limit") int limit
     );
+
+    @Modifying
+    @Query(value = """
+            UPDATE human_waits
+            SET decision_payload_json = :updatedPayloadJson,
+                version = version + 1,
+                updated_at = :nowMs
+            WHERE id = :id
+              AND user_id = :userId
+              AND status = 'APPROVED'
+              AND version = :expectedVersion
+              AND (decision_payload_json IS NULL OR decision_payload_json NOT LIKE '%"consumedAt"%')
+            """, nativeQuery = true)
+    int consumeApprovedWaitAtomically(
+            @Param("id") Long id,
+            @Param("userId") Long userId,
+            @Param("expectedVersion") Long expectedVersion,
+            @Param("updatedPayloadJson") String updatedPayloadJson,
+            @Param("nowMs") long nowMs
+    );
 }

@@ -192,6 +192,18 @@ class GoogleOAuthServiceTest {
                 .hasMessageContaining("unavailable");
     }
 
+    @Test
+    void verifyAndConsumeState_requiresSharedReplayStoreInProductionStagingOrDocker() {
+        for (String profile : List.of("production", "staging", "docker")) {
+            GoogleOAuthService service = newService("client-id", "client-secret");
+            service.setReplayStoreConfig(false, profile);
+            String state = service.signState(19L, ConnectorProviderType.GMAIL, Instant.now().plusSeconds(300).getEpochSecond());
+            assertThatThrownBy(() -> service.verifyAndConsumeState(state))
+                    .isInstanceOf(ConnectorUnauthorizedException.class)
+                    .hasMessageContaining("Shared OAuth state replay store is required");
+        }
+    }
+
     @SuppressWarnings("unchecked")
     private static HttpResponse<String> mockJsonResponse(int status, String body) {
         HttpResponse<String> response = mock(HttpResponse.class);

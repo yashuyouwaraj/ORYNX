@@ -255,15 +255,23 @@ class GmailOutboundActionsTest {
                 Map.of("to", "a@b.com", "subject", "s", "bodyText", "b"), 99L))
                 .isInstanceOf(ConnectorConflictException.class);
 
-        // Owner-approved -> allowed & sends
+        // Owner-approved -> allowed & sends (bound action hash + atomic consume)
+        Map<String, Object> approvedParams = Map.of("to", "a@b.com", "subject", "Approved", "bodyText", "Go");
+        String hash = ConnectorService.computeActionHash("GMAIL_SEND_MESSAGE", 10L, approvedParams);
         when(humanWaitRepository.findByExecutionIdAndStatus(99L, HumanWaitStatus.APPROVED))
-                .thenReturn(List.of(approvedWait(7L, 99L)));
+                .thenReturn(List.of(HumanWait.builder()
+                        .id(1L).userId(7L).workflowId(5L).executionId(99L)
+                        .waitType(HumanWaitType.APPROVAL).status(HumanWaitStatus.APPROVED)
+                        .decisionPayloadJson("{\"approvedOperation\":\"GMAIL_SEND_MESSAGE\",\"approvedActionHash\":\"" + hash + "\"}")
+                        .version(0L)
+                        .prompt("Approve email").build()));
+        when(humanWaitRepository.consumeApprovedWaitAtomically(anyLong(), anyLong(), anyLong(), anyString(), anyLong()))
+                .thenReturn(1);
         when(googleOAuthService.getValidAccessToken(sendConn)).thenReturn("valid-tok");
         gmailHandler.setHttpExecutor(req -> mockResp(200, "{\"id\":\"sent-ok\",\"threadId\":\"th-ok\"}"));
 
         Map<String, Object> out = connectorService.executeGoogleOperation(
-                7L, 10L, "GMAIL_SEND_MESSAGE",
-                Map.of("to", "a@b.com", "subject", "Approved", "bodyText", "Go"), 99L);
+                7L, 10L, "GMAIL_SEND_MESSAGE", approvedParams, 99L);
         assertThat(out).containsEntry("messageId", "sent-ok").containsEntry("threadId", "th-ok");
     }
 

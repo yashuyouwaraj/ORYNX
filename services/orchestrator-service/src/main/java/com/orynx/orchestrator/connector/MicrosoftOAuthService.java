@@ -72,11 +72,28 @@ public class MicrosoftOAuthService {
     private final ConnectorConnectionRepository connectionRepository;
     private final java.util.concurrent.ConcurrentHashMap<String, Long> consumedNonces = new java.util.concurrent.ConcurrentHashMap<>();
     private org.springframework.data.redis.core.StringRedisTemplate redisTemplate;
+    private boolean requireSharedReplayStore;
     private HttpExecutor httpExecutor;
 
     @Autowired(required = false)
     void setRedisTemplate(org.springframework.data.redis.core.StringRedisTemplate redisTemplate) {
         this.redisTemplate = redisTemplate;
+    }
+
+    @Autowired(required = false)
+    void setReplayStoreConfig(
+            @Value("${orynx.connectors.oauth.require-shared-replay-store:false}") boolean explicitRequire,
+            @Value("${spring.profiles.active:}") String activeProfiles
+    ) {
+        String p = activeProfiles == null ? "" : activeProfiles.toLowerCase(Locale.ROOT);
+        this.requireSharedReplayStore = explicitRequire
+                || p.contains("prod")
+                || p.contains("staging")
+                || p.contains("docker");
+    }
+
+    void setRequireSharedReplayStore(boolean requireSharedReplayStore) {
+        this.requireSharedReplayStore = requireSharedReplayStore;
     }
 
     public MicrosoftOAuthService(
@@ -215,6 +232,9 @@ public class MicrosoftOAuthService {
                 log.error("Failed to check Microsoft OAuth state nonce in Redis: {}", sanitizeError(e.getMessage()));
                 throw new ConnectorUnauthorizedException("Microsoft OAuth state replay protection unavailable");
             }
+        }
+        if (requireSharedReplayStore && redisTemplate == null) {
+            throw new ConnectorUnauthorizedException("Shared Microsoft OAuth state replay store is required in production/staging");
         }
         consumedNonces.entrySet().removeIf(e -> e.getValue() < now);
         if (consumedNonces.size() >= 10_000) {

@@ -43,8 +43,8 @@ public class ConnectorService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private MicrosoftOAuthService microsoftOAuthService;
 
-    @org.springframework.beans.factory.annotation.Value("${orynx.connectors.hitl.strict-action-hash-binding:false}")
-    private boolean strictActionHashBinding;
+    @org.springframework.beans.factory.annotation.Value("${orynx.connectors.hitl.strict-action-hash-binding:true}")
+    private boolean strictActionHashBinding = true;
 
     void setStrictActionHashBinding(boolean strictActionHashBinding) {
         this.strictActionHashBinding = strictActionHashBinding;
@@ -261,18 +261,44 @@ public class ConnectorService {
             return executeMicrosoftOperation(userId, connection, operation, parameters, executionId);
         }
 
+        Map<String, Object> params = parameters != null ? parameters : Map.of();
+        String auditProvider = null;
         if ("GMAIL_SEND_MESSAGE".equals(operation) || "GMAIL_REPLY_MESSAGE".equals(operation)) {
             if (connection.getProvider() != ConnectorProviderType.GMAIL) {
                 throw new ConnectorValidationException("Connection " + connectionId + " is not a GMAIL connection");
             }
             verifyGmailSendScope(connection);
-            verifyHumanApprovalForOutboundAction(userId, executionId, operation, connectionId, parameters);
+            verifyHumanApprovalForOutboundAction(userId, executionId, operation, connectionId, params);
+            auditProvider = "GMAIL";
+        } else if ("GOOGLE_SHEETS_CREATE_SPREADSHEET".equals(operation) || "GOOGLE_SHEETS_UPDATE_VALUES".equals(operation)) {
+            if (connection.getProvider() != ConnectorProviderType.GOOGLE_SHEETS) {
+                throw new ConnectorValidationException("Connection " + connectionId + " is not a GOOGLE_SHEETS connection");
+            }
+            if ("GOOGLE_SHEETS_CREATE_SPREADSHEET".equals(operation)) {
+                if (Objects.toString(params.get("title"), "").trim().isBlank()) {
+                    throw new ConnectorValidationException("title is required");
+                }
+            } else {
+                if (Objects.toString(params.get("spreadsheetId"), "").trim().isBlank()
+                        || Objects.toString(params.get("range"), "").trim().isBlank()) {
+                    throw new ConnectorValidationException("spreadsheetId and range are required");
+                }
+            }
+            verifyHumanApprovalForOutboundAction(userId, executionId, operation, connectionId, params);
+            auditProvider = "GOOGLE_SHEETS";
+        } else if ("GOOGLE_DRIVE_CREATE_TEXT_FILE".equals(operation)) {
+            if (connection.getProvider() != ConnectorProviderType.GOOGLE_DRIVE) {
+                throw new ConnectorValidationException("Connection " + connectionId + " is not a GOOGLE_DRIVE connection");
+            }
+            if (Objects.toString(params.get("name"), "").trim().isBlank()) {
+                throw new ConnectorValidationException("name is required");
+            }
+            verifyHumanApprovalForOutboundAction(userId, executionId, operation, connectionId, params);
+            auditProvider = "GOOGLE_DRIVE";
         }
 
         String accessToken = googleOAuthService.getValidAccessToken(connection);
-        Map<String, Object> params = parameters != null ? parameters : Map.of();
         long startMs = System.currentTimeMillis();
-        boolean auditGmail = "GMAIL_SEND_MESSAGE".equals(operation) || "GMAIL_REPLY_MESSAGE".equals(operation);
         try {
             Map<String, Object> result = switch (operation) {
                 case "GMAIL_LIST_MESSAGES" -> {
@@ -336,13 +362,13 @@ public class ConnectorService {
                 }
                 default -> throw new ConnectorValidationException("Unsupported Google connector operation: " + operation);
             };
-            if (auditGmail) {
-                recordConnectorAudit(executionId, "GMAIL", operation, connectionId, params, "SUCCESS", System.currentTimeMillis() - startMs, null);
+            if (auditProvider != null) {
+                recordConnectorAudit(executionId, auditProvider, operation, connectionId, params, "SUCCESS", System.currentTimeMillis() - startMs, null);
             }
             return result;
         } catch (RuntimeException ex) {
-            if (auditGmail) {
-                recordConnectorAudit(executionId, "GMAIL", operation, connectionId, params, "FAILURE", System.currentTimeMillis() - startMs, ex.getMessage());
+            if (auditProvider != null) {
+                recordConnectorAudit(executionId, auditProvider, operation, connectionId, params, "FAILURE", System.currentTimeMillis() - startMs, ex.getMessage());
             }
             throw ex;
         }
@@ -548,8 +574,15 @@ public class ConnectorService {
             throw new ConnectorConflictException(
                     operation + " requires an APPROVED human-in-the-loop approval for execution " + executionId);
         }
+        long nowMs = System.currentTimeMillis();
         for (com.orynx.orchestrator.hitl.HumanWait wait : approvals) {
-            Map<String, Object> decision = parseMap(wait.getDecisionPayloadJson());
+            if (wait.getExpiresAt() != null && wait.getExpiresAt() < nowMs) {
+                continue;
+            }
+            Map<String, Object> decision = new LinkedHashMap<>(parseMap(wait.getDecisionPayloadJson()));
+            if (decision.get("consumedAt") != null) {
+                continue;
+            }
             Object approvedOp = decision.get("approvedOperation");
             Object approvedHash = decision.get("approvedActionHash");
             boolean hasOp = approvedOp != null && !String.valueOf(approvedOp).isBlank();
@@ -567,7 +600,17 @@ public class ConnectorService {
                 log.warn("Accepted legacy HITL approval without full action-hash binding: waitId={}, executionId={}, operation={}, hasOp={}, hasHash={}",
                         wait.getId(), executionId, operation, hasOp, hasHash);
             }
-            return;
+            decision.put("consumedAt", nowMs);
+            decision.put("consumedOperation", operation);
+            decision.put("consumedActionHash", expectedHash);
+            Long expectedVersion = wait.getVersion() != null ? wait.getVersion() : 0L;
+            int updated = humanWaitRepository.consumeApprovedWaitAtomically(
+                    wait.getId(), userId, expectedVersion, writeJson(decision), nowMs);
+            if (updated == 1) {
+                return;
+            }
+            throw new ConnectorConflictException(
+                    "Approval " + wait.getId() + " has already been consumed or modified concurrently for " + operation);
         }
         throw new ConnectorConflictException(
                 "Approval does not match requested operation/parameters for " + operation + " (execution " + executionId + ")");

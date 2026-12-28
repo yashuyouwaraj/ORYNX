@@ -504,7 +504,7 @@ Executed through `POST /api/v1/internal/ownership/connectors/connections/{connec
   - `400`/`422` → `ConnectorValidationException` (non-retryable).
   - Primary/secondary rate limits (`403` with `X-RateLimit-Remaining: 0`, `Retry-After`, or `"rate limit"` body, and `429`) and `5xx` → transient `RuntimeException` (retryable; includes `Retry-After`).
 - **Known limitations:**
-  - Approval binding verifies `(executionId, userId, status=APPROVED, waitType=APPROVAL)` and checks `approvedOperation` and SHA-256 `approvedActionHash` when present in `decisionPayloadJson` (legacy approvals without those fields remain accepted for backward compatibility).
+  - Approval binding strictly enforces `(executionId, userId, status=APPROVED, waitType=APPROVAL)`, non-expired `expiresAt`, exact `approvedOperation`, SHA-256 `approvedActionHash` (`orynx.connectors.hitl.strict-action-hash-binding=true` default), and atomic single-use consumption (`consumedAt` CAS on `human_waits.version`). Applies to all mutating actions across Gmail, Slack, GitHub, Google Sheets (`CREATE_SPREADSHEET`, `UPDATE_VALUES`), Google Drive (`CREATE_TEXT_FILE`), and Microsoft OneDrive/Excel. Because approval consumption commits before the external provider HTTP call, ambiguous network timeouts guarantee at-most-once authorization (requiring re-approval before retry) rather than claiming distributed exactly-once external delivery.
   - GitHub REST API does not offer a server-side idempotency key on issue/comment creation (at-least-once on ambiguous network timeout).
   - Live GitHub acceptance requires an authorized disposable test repository and token.
 

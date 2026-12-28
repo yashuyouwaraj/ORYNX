@@ -179,8 +179,10 @@ class GitHubOutboundActionsTest {
                 7L, 30L, "GITHUB_COMMENT_ISSUE", Map.of("owner", "o", "repo", "r", "issueNumber", 1, "body", "x"), 77L))
                 .isInstanceOf(ConnectorConflictException.class);
 
+        when(humanWaitRepository.consumeApprovedWaitAtomically(anyLong(), anyLong(), anyLong(), anyString(), anyLong()))
+                .thenReturn(1);
         when(humanWaitRepository.findByExecutionIdAndStatus(77L, HumanWaitStatus.APPROVED))
-                .thenReturn(List.of(approvedWait(7L, 77L)));
+                .thenReturn(List.of(boundWait(7L, 77L, "GITHUB_CREATE_ISSUE", 30L, Map.of("owner", "o", "repo", "r", "title", "Approved"))));
         when(credentialService.decryptCredentials(active)).thenReturn(Map.of("accessToken", "ghp-live"));
         githubHandler.setHttpExecutor(req -> mockResp(201, "{\"id\":99,\"number\":5,\"state\":\"open\",\"html_url\":\"https://github.com/o/r/issues/5\"}"));
 
@@ -188,5 +190,15 @@ class GitHubOutboundActionsTest {
                 7L, 30L, "GITHUB_CREATE_ISSUE", Map.of("owner", "o", "repo", "r", "title", "Approved"), 77L);
         assertThat(out).containsEntry("issueNumber", 5);
         assertThat(out.toString()).doesNotContain("ghp-live");
+    }
+
+    private HumanWait boundWait(Long userId, Long execId, String op, Long connId, Map<String, Object> params) {
+        String hash = ConnectorService.computeActionHash(op, connId, params);
+        return HumanWait.builder()
+                .id(3L).userId(userId).workflowId(5L).executionId(execId)
+                .waitType(HumanWaitType.APPROVAL).status(HumanWaitStatus.APPROVED)
+                .decisionPayloadJson("{\"approvedOperation\":\"" + op + "\",\"approvedActionHash\":\"" + hash + "\"}")
+                .version(0L)
+                .prompt("Approve GitHub write").build();
     }
 }

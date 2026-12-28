@@ -198,14 +198,23 @@ class SlackOutboundActionsTest {
                 7L, 20L, "SLACK_POST_MESSAGE", Map.of("channel", "C01234567", "text", "hi"), 88L))
                 .isInstanceOf(ConnectorConflictException.class);
 
-        // Owner approved -> succeeds
+        // Owner approved -> succeeds (bound action hash + atomic consume)
+        Map<String, Object> approvedParams = Map.of("channel", "C01234567", "text", "Approved!");
+        String hash = ConnectorService.computeActionHash("SLACK_POST_MESSAGE", 20L, approvedParams);
         when(humanWaitRepository.findByExecutionIdAndStatus(88L, HumanWaitStatus.APPROVED))
-                .thenReturn(List.of(approvedWait(7L, 88L)));
+                .thenReturn(List.of(HumanWait.builder()
+                        .id(2L).userId(7L).workflowId(5L).executionId(88L)
+                        .waitType(HumanWaitType.APPROVAL).status(HumanWaitStatus.APPROVED)
+                        .decisionPayloadJson("{\"approvedOperation\":\"SLACK_POST_MESSAGE\",\"approvedActionHash\":\"" + hash + "\"}")
+                        .version(0L)
+                        .prompt("Approve Slack message").build()));
+        when(humanWaitRepository.consumeApprovedWaitAtomically(anyLong(), anyLong(), anyLong(), anyString(), anyLong()))
+                .thenReturn(1);
         when(credentialService.decryptCredentials(activeConn)).thenReturn(Map.of("botToken", "xoxb-real"));
         slackHandler.setHttpExecutor(req -> mockResp(200, "{\"ok\":true,\"channel\":\"C01234567\",\"ts\":\"1700000001.000100\"}"));
 
         Map<String, Object> out = connectorService.executeGoogleOperation(
-                7L, 20L, "SLACK_POST_MESSAGE", Map.of("channel", "C01234567", "text", "Approved!"), 88L);
+                7L, 20L, "SLACK_POST_MESSAGE", approvedParams, 88L);
         assertThat(out).containsEntry("ts", "1700000001.000100");
         assertThat(out.toString()).doesNotContain("xoxb-real");
     }

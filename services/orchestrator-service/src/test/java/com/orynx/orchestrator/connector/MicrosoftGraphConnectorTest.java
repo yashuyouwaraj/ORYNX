@@ -211,6 +211,8 @@ class MicrosoftGraphConnectorTest {
                 .isInstanceOf(ConnectorConflictException.class);
 
         // Exact approved parameters -> succeeds + audit emitted without token
+        when(humanWaitRepository.consumeApprovedWaitAtomically(anyLong(), anyLong(), anyLong(), anyString(), anyLong()))
+                .thenReturn(1);
         when(microsoftOAuthService.getValidAccessToken(rw)).thenReturn("ms-secret-tok");
         handler.setHttpExecutor(req -> mockResp(200, "{\"address\":\"S1!A1:A1\"}"));
         Map<String, Object> out = connectorService.executeGoogleOperation(
@@ -218,6 +220,21 @@ class MicrosoftGraphConnectorTest {
         assertThat(out).containsEntry("address", "S1!A1:A1");
         assertThat(out.toString()).doesNotContain("ms-secret-tok");
         verify(eventRecorder).record(any());
+    }
+
+    @Test
+    void oauthState_requiresSharedReplayStoreInProductionStagingOrDocker() {
+        for (String profile : List.of("production", "staging", "docker")) {
+            MicrosoftOAuthService oauth = new MicrosoftOAuthService(
+                    "cid", "csec", "tenant-1", "http://localhost/cb", "state-secret-123456",
+                    credentialService, connectionRepository
+            );
+            oauth.setReplayStoreConfig(false, profile);
+            String state = oauth.signState(7L, "tenant-1", (System.currentTimeMillis() / 1000) + 300);
+            assertThatThrownBy(() -> oauth.verifyAndConsumeState(state))
+                    .isInstanceOf(ConnectorUnauthorizedException.class)
+                    .hasMessageContaining("Shared Microsoft OAuth state replay store is required");
+        }
     }
 
     @Test
