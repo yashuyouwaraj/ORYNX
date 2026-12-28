@@ -99,6 +99,7 @@ public class HttpCallTaskHandler implements TaskHandler {
     private final HttpExecutionProperties properties;
     private final SecretResolver secretResolver;
     private final SocketConnector socketConnector;
+    private final HttpHostResilienceRegistry resilienceRegistry;
     private final Semaphore connectionLimiter = new Semaphore(MAX_CONCURRENT_HTTP_CALLS);
 
     @Autowired(required = false)
@@ -110,7 +111,7 @@ public class HttpCallTaskHandler implements TaskHandler {
             HttpExecutionProperties properties,
             @Autowired(required = false) SecretResolver secretResolver
     ) {
-        this(ssrfValidator, properties, secretResolver, DEFAULT_SOCKET_CONNECTOR);
+        this(ssrfValidator, properties, secretResolver, DEFAULT_SOCKET_CONNECTOR, null);
     }
 
     HttpCallTaskHandler(
@@ -119,10 +120,23 @@ public class HttpCallTaskHandler implements TaskHandler {
             SecretResolver secretResolver,
             SocketConnector socketConnector
     ) {
+        this(ssrfValidator, properties, secretResolver, socketConnector, null);
+    }
+
+    HttpCallTaskHandler(
+            SsrfProtectionValidator ssrfValidator,
+            HttpExecutionProperties properties,
+            SecretResolver secretResolver,
+            SocketConnector socketConnector,
+            HttpHostResilienceRegistry resilienceRegistry
+    ) {
         this.ssrfValidator = ssrfValidator;
         this.properties = properties != null ? properties : new HttpExecutionProperties();
         this.secretResolver = secretResolver;
         this.socketConnector = socketConnector != null ? socketConnector : DEFAULT_SOCKET_CONNECTOR;
+        this.resilienceRegistry = resilienceRegistry != null
+                ? resilienceRegistry
+                : new HttpHostResilienceRegistry(this.properties);
     }
 
     @Override
@@ -171,6 +185,11 @@ public class HttpCallTaskHandler implements TaskHandler {
                 ? context.getAgentMemory()
                 : Map.of();
 
+        long startNanos = System.nanoTime();
+        AtomicBoolean requestDispatched = new AtomicBoolean(false);
+        boolean idempotentSafe = Boolean.TRUE.equals(cfg.get("idempotentSafe"));
+        String currentHost = null;
+        String effectiveMethod = method;
         try {
             // Single-pass resolution for URL (dataflow only; secrets forbidden in URLs; control chars rejected)
             String resolvedUrl = resolveUrl(rawUrl, allowedAncestors, upstreamOutputs, executionInput, executionMemory, agentProfile, agentMemory);
@@ -189,39 +208,95 @@ public class HttpCallTaskHandler implements TaskHandler {
             }
 
             if (!connectionLimiter.tryAcquire()) {
-                return TaskHandlerResult.failed("HTTP_CALL outbound concurrency pool saturated");
+                recordBulkheadRejection("GLOBAL_POOL", method, startNanos);
+                return failureResult(HttpOutcome.NOT_DISPATCHED, "BULKHEAD", method, null, true,
+                        "HTTP_CALL outbound concurrency pool saturated");
             }
 
             try {
                 return executeWithRedirects(
-                        method, resolvedUrl, headers, secretBearingHeaders, body, bodyContainsSecret.get(), context, resolvedSecrets);
+                        method, resolvedUrl, headers, secretBearingHeaders, body, bodyContainsSecret.get(),
+                        idempotentSafe, context, resolvedSecrets, requestDispatched, startNanos);
             } finally {
                 connectionLimiter.release();
             }
         } catch (DagDataflowResolver.DataflowResolutionException dre) {
-            return TaskHandlerResult.nonRetryableFailed("HTTP_CALL dataflow error: " + redactSecrets(dre.getMessage(), resolvedSecrets));
+            recordOutcomeAndError(effectiveMethod, HttpOutcome.NOT_DISPATCHED, "VALIDATION", startNanos, false);
+            return failureResult(HttpOutcome.NOT_DISPATCHED, "VALIDATION", effectiveMethod, null, false,
+                    "HTTP_CALL dataflow error: " + redactSecrets(dre.getMessage(), resolvedSecrets));
         } catch (SsrfViolationException ssrf) {
             if (executionMetrics != null) {
                 executionMetrics.recordHttpSsrfBlocked();
             }
-            return TaskHandlerResult.nonRetryableFailed("SSRF policy violation: " + redactSecrets(ssrf.getMessage(), resolvedSecrets));
+            recordOutcomeAndError(effectiveMethod, HttpOutcome.NOT_DISPATCHED, "SSRF", startNanos, false);
+            return failureResult(HttpOutcome.NOT_DISPATCHED, "SSRF", effectiveMethod, null, false,
+                    "SSRF policy violation: " + redactSecrets(ssrf.getMessage(), resolvedSecrets));
         } catch (SecretResolutionException sre) {
-            return TaskHandlerResult.nonRetryableFailed(redactSecrets(sre.getMessage(), resolvedSecrets));
+            recordOutcomeAndError(effectiveMethod, HttpOutcome.NOT_DISPATCHED, "SECRET", startNanos, false);
+            return failureResult(HttpOutcome.NOT_DISPATCHED, "SECRET", effectiveMethod, null, false,
+                    redactSecrets(sre.getMessage(), resolvedSecrets));
+        } catch (HttpHostResilienceRegistry.CircuitOpenException coe) {
+            if (executionMetrics != null) {
+                executionMetrics.recordHttpCircuitBreakerRejected(coe.getReason());
+            }
+            recordOutcomeAndError(effectiveMethod, HttpOutcome.NOT_DISPATCHED, "CIRCUIT_OPEN", startNanos, false);
+            return failureResult(HttpOutcome.NOT_DISPATCHED, "CIRCUIT_OPEN", effectiveMethod, null, false,
+                    "Destination circuit breaker rejected request");
+        } catch (HttpHostResilienceRegistry.BulkheadRejectedException bre) {
+            recordBulkheadRejection(bre.getReason(), effectiveMethod, startNanos);
+            return failureResult(HttpOutcome.NOT_DISPATCHED, "BULKHEAD", effectiveMethod, null, true,
+                    "Per-host HTTP_CALL bulkhead rejected request");
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+            recordBulkheadRejection("INTERRUPTED", effectiveMethod, startNanos);
+            return failureResult(HttpOutcome.NOT_DISPATCHED, "BULKHEAD", effectiveMethod, null, false,
+                    "HTTP_CALL interrupted before dispatch");
+        } catch (ResponseTooLargeException rtle) {
+            recordOutcomeAndError(effectiveMethod, HttpOutcome.PROVIDER_REJECTED, "SIZE_CAP", startNanos, false);
+            return failureResult(HttpOutcome.PROVIDER_REJECTED, "SIZE_CAP", effectiveMethod, null, false,
+                    redactSecrets(rtle.getMessage(), resolvedSecrets));
         } catch (SocketTimeoutException ste) {
             if (executionMetrics != null) {
-                executionMetrics.recordHttpRequest(method, "ERROR");
+                executionMetrics.recordHttpRequest(effectiveMethod, "ERROR");
             }
-            return TaskHandlerResult.failed("HTTP_CALL timed out");
+            boolean dispatched = requestDispatched.get();
+            HttpOutcome outcome = dispatched ? HttpOutcome.OUTCOME_UNKNOWN : HttpOutcome.NOT_DISPATCHED;
+            boolean retryEligible = dispatched
+                    ? isUnknownOutcomeRetryEligible(effectiveMethod, idempotentSafe)
+                    : true;
+            recordOutcomeAndError(effectiveMethod, outcome, "TIMEOUT", startNanos, retryEligible);
+            return failureResult(outcome, "TIMEOUT", effectiveMethod, null, retryEligible,
+                    dispatched ? "HTTP_CALL timed out after request transmission" : "HTTP_CALL timed out before dispatch");
         } catch (IOException ioe) {
             if (executionMetrics != null) {
-                executionMetrics.recordHttpRequest(method, "ERROR");
+                executionMetrics.recordHttpRequest(effectiveMethod, "ERROR");
             }
-            return TaskHandlerResult.failed("HTTP_CALL network error: " + redactSecrets(ioe.getMessage(), resolvedSecrets));
+            boolean dispatched = requestDispatched.get();
+            HttpOutcome outcome = dispatched ? HttpOutcome.OUTCOME_UNKNOWN : HttpOutcome.NOT_DISPATCHED;
+            String category = dispatched ? "NETWORK" : "CONNECT";
+            boolean retryEligible = dispatched
+                    ? isUnknownOutcomeRetryEligible(effectiveMethod, idempotentSafe)
+                    : true;
+            recordOutcomeAndError(effectiveMethod, outcome, category, startNanos, retryEligible);
+            String msg = dispatched
+                    ? "HTTP_CALL network error after request transmission: "
+                    : "HTTP_CALL network error before dispatch: ";
+            return failureResult(outcome, category, effectiveMethod, null, retryEligible,
+                    msg + redactSecrets(ioe.getMessage(), resolvedSecrets));
+        } catch (IllegalArgumentException iae) {
+            HttpOutcome outcome = requestDispatched.get() ? HttpOutcome.OUTCOME_UNKNOWN : HttpOutcome.NOT_DISPATCHED;
+            boolean retryEligible = false;
+            recordOutcomeAndError(effectiveMethod, outcome, "VALIDATION", startNanos, retryEligible);
+            return failureResult(outcome, "VALIDATION", effectiveMethod, null, retryEligible,
+                    redactSecrets(iae.getMessage(), resolvedSecrets));
         } catch (Exception ex) {
             if (executionMetrics != null) {
-                executionMetrics.recordHttpRequest(method, "ERROR");
+                executionMetrics.recordHttpRequest(effectiveMethod, "ERROR");
             }
-            return TaskHandlerResult.nonRetryableFailed(redactSecrets(ex.getMessage(), resolvedSecrets));
+            HttpOutcome outcome = requestDispatched.get() ? HttpOutcome.OUTCOME_UNKNOWN : HttpOutcome.NOT_DISPATCHED;
+            recordOutcomeAndError(effectiveMethod, outcome, "INTERNAL", startNanos, false);
+            return failureResult(outcome, "INTERNAL", effectiveMethod, null, false,
+                    redactSecrets(ex.getMessage(), resolvedSecrets));
         }
     }
 
@@ -232,9 +307,12 @@ public class HttpCallTaskHandler implements TaskHandler {
             Set<String> secretBearingHeaders,
             String body,
             boolean bodyContainsSecret,
+            boolean idempotentSafe,
             TaskHandlerContext context,
-            List<String> resolvedSecrets
-    ) throws IOException {
+            List<String> resolvedSecrets,
+            AtomicBoolean requestDispatched,
+            long startNanos
+    ) throws IOException, InterruptedException {
         int maxRedirects = Math.max(0, properties.getMaxRedirects());
         SsrfProtectionValidator.ValidatedTarget target = ssrfValidator.validateUrl(initialUrl);
         Map<String, String> currentHeaders = new LinkedHashMap<>(originalHeaders);
@@ -246,16 +324,36 @@ public class HttpCallTaskHandler implements TaskHandler {
         for (int hop = 0; hop <= maxRedirects; hop++) {
             long remainingMs = deadlineMs - System.currentTimeMillis();
             if (remainingMs <= 0) {
+                requestDispatched.set(false);
                 throw new SocketTimeoutException("Total HTTP_CALL execution deadline exceeded");
             }
 
-            HttpResponseData response = sendPinnedRequest(target, currentMethod, currentHeaders, currentBody, remainingMs);
+            // Reset dispatch marker for this hop (previous hop returned a definitive 3xx)
+            requestDispatched.set(false);
+            String host = target.originalHost();
+            HttpHostResilienceRegistry.PermitLease lease = resilienceRegistry.acquire(host);
+            HttpResponseData response;
+            try {
+                response = sendPinnedRequest(target, currentMethod, currentHeaders, currentBody, remainingMs, requestDispatched);
+            } catch (ResponseTooLargeException rtle) {
+                // Definitive oversized response received; do not trip availability breaker
+                throw rtle;
+            } catch (IOException ioe) {
+                resilienceRegistry.recordAvailabilityFailure(host);
+                throw ioe;
+            } finally {
+                resilienceRegistry.release(lease);
+            }
+
             int status = response.statusCode();
-            recordSpanAndMetrics(currentMethod, target.originalHost(), status);
+            recordSpanAndMetrics(currentMethod, host, status);
 
             if (isRedirect(status)) {
+                resilienceRegistry.recordSuccess(host);
                 if (hop == maxRedirects) {
-                    return TaskHandlerResult.nonRetryableFailed("HTTP_CALL exceeded maximum redirect limit of " + maxRedirects);
+                    recordOutcomeAndError(currentMethod, HttpOutcome.PROVIDER_REJECTED, "REDIRECT", startNanos, false);
+                    return failureResult(HttpOutcome.PROVIDER_REJECTED, "REDIRECT", currentMethod, status, false,
+                            "HTTP_CALL exceeded maximum redirect limit of " + maxRedirects);
                 }
                 String location = response.headers().get("location");
                 SsrfProtectionValidator.ValidatedTarget nextTarget = ssrfValidator.validateRedirect(target.uri(), location);
@@ -264,7 +362,8 @@ public class HttpCallTaskHandler implements TaskHandler {
                 // and strip standard auth headers plus all secret-bearing custom headers.
                 if (!sameOrigin(target, nextTarget)) {
                     if (bodyContainsSecret && currentBody != null && !currentBody.isEmpty()) {
-                        return TaskHandlerResult.nonRetryableFailed(
+                        recordOutcomeAndError(currentMethod, HttpOutcome.NOT_DISPATCHED, "REDIRECT", startNanos, false);
+                        return failureResult(HttpOutcome.NOT_DISPATCHED, "REDIRECT", currentMethod, status, false,
                                 "HTTP_CALL cross-origin redirect refused for request containing resolved secrets in body");
                     }
                     currentHeaders.entrySet().removeIf(e -> {
@@ -291,10 +390,21 @@ public class HttpCallTaskHandler implements TaskHandler {
                 continue;
             }
 
-            return classifyResponse(status, response.body(), response.headers(), resolvedSecrets);
+            if (status >= 200 && status < 300) {
+                resilienceRegistry.recordSuccess(host);
+            } else if (status == 500 || status == 502 || status == 503 || status == 504) {
+                resilienceRegistry.recordAvailabilityFailure(host);
+            } else if (status >= 400 && status < 500) {
+                // Permanent 4xx / 429 are NOT host availability outages for circuit-breaker tripping
+                resilienceRegistry.recordSuccess(host);
+            }
+
+            return classifyResponse(currentMethod, status, response.body(), response.headers(), resolvedSecrets, idempotentSafe, startNanos);
         }
 
-        return TaskHandlerResult.nonRetryableFailed("HTTP_CALL exceeded maximum redirect limit");
+        recordOutcomeAndError(currentMethod, HttpOutcome.PROVIDER_REJECTED, "REDIRECT", startNanos, false);
+        return failureResult(HttpOutcome.PROVIDER_REJECTED, "REDIRECT", currentMethod, null, false,
+                "HTTP_CALL exceeded maximum redirect limit");
     }
 
     private HttpResponseData sendPinnedRequest(
@@ -302,7 +412,8 @@ public class HttpCallTaskHandler implements TaskHandler {
             String method,
             Map<String, String> headers,
             String body,
-            long remainingMs
+            long remainingMs,
+            AtomicBoolean requestDispatched
     ) throws IOException {
         int connectTimeout = (int) Math.min(properties.getConnectTimeoutMs(), remainingMs);
         int readTimeout = (int) Math.min(properties.getReadTimeoutMs(), remainingMs);
@@ -364,7 +475,10 @@ public class HttpCallTaskHandler implements TaskHandler {
             }
             req.append("\r\n");
 
+            // Conservative dispatch boundary (WS-4B): flip BEFORE writing any request byte.
+            // Any failure during/after write (partial write, reset, read timeout, truncation) -> OUTCOME_UNKNOWN.
             OutputStream out = socket.getOutputStream();
+            requestDispatched.set(true);
             out.write(req.toString().getBytes(StandardCharsets.ISO_8859_1));
             if (bodyBytes.length > 0) {
                 out.write(bodyBytes);
@@ -708,15 +822,23 @@ public class HttpCallTaskHandler implements TaskHandler {
     }
 
     private TaskHandlerResult classifyResponse(
+            String method,
             int statusCode,
             String body,
             Map<String, String> responseHeaders,
-            List<String> resolvedSecrets
+            List<String> resolvedSecrets,
+            boolean idempotentSafe,
+            long startNanos
     ) {
         if (statusCode >= 200 && statusCode < 300) {
+            if (executionMetrics != null) {
+                executionMetrics.recordHttpOutcome(method, HttpOutcome.PROVIDER_ACCEPTED.name());
+                executionMetrics.recordHttpDuration(method, HttpOutcome.PROVIDER_ACCEPTED.name(), elapsedMs(startNanos));
+            }
             String safeBody = redactSecrets(body, resolvedSecrets);
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("statusCode", statusCode);
+            out.put("outcome", HttpOutcome.PROVIDER_ACCEPTED.name());
             out.put("body", safeBody);
 
             // Parse structured JSON ONLY from the already-redacted body (bounded depth, non-fatal on non-JSON)
@@ -732,7 +854,7 @@ public class HttpCallTaskHandler implements TaskHandler {
             }
             return TaskHandlerResult.ok(out);
         }
-        if (statusCode == 408 || statusCode == 429 || statusCode == 500 || statusCode == 502 || statusCode == 503 || statusCode == 504) {
+        if (statusCode == 408 || statusCode == 429 || statusCode == 503) {
             Long retryAfterMs = null;
             if ((statusCode == 429 || statusCode == 503) && responseHeaders != null) {
                 retryAfterMs = parseBoundedRetryAfterMs(
@@ -741,9 +863,104 @@ public class HttpCallTaskHandler implements TaskHandler {
                         RetryBackoffCalculator.MAX_ALLOWED_BACKOFF_MS
                 );
             }
-            return TaskHandlerResult.failed("HTTP_CALL failed with retryable status " + statusCode, retryAfterMs);
+            String cat = statusCode >= 500 ? "HTTP_5XX" : "HTTP_4XX";
+            recordOutcomeAndError(method, HttpOutcome.RETRYABLE_PROVIDER_RESPONSE, cat, startNanos, true);
+            return failureResult(HttpOutcome.RETRYABLE_PROVIDER_RESPONSE, cat, method, statusCode, true,
+                    retryAfterMs, "HTTP_CALL failed with retryable status " + statusCode);
         }
-        return TaskHandlerResult.nonRetryableFailed("HTTP_CALL failed with non-retryable status " + statusCode);
+        if (statusCode == 502 || statusCode == 504) {
+            boolean retryEligible = isUnknownOutcomeRetryEligible(method, idempotentSafe);
+            recordOutcomeAndError(method, HttpOutcome.OUTCOME_UNKNOWN, "HTTP_5XX", startNanos, retryEligible);
+            return failureResult(HttpOutcome.OUTCOME_UNKNOWN, "HTTP_5XX", method, statusCode, retryEligible,
+                    "HTTP_CALL outcome unknown after status " + statusCode);
+        }
+        if (statusCode == 500) {
+            boolean isNonIdempotent = "POST".equals(method) || "PATCH".equals(method);
+            HttpOutcome outcome = isNonIdempotent && !idempotentSafe
+                    ? HttpOutcome.OUTCOME_UNKNOWN
+                    : HttpOutcome.RETRYABLE_PROVIDER_RESPONSE;
+            boolean retryEligible = outcome == HttpOutcome.RETRYABLE_PROVIDER_RESPONSE
+                    || isUnknownOutcomeRetryEligible(method, idempotentSafe);
+            recordOutcomeAndError(method, outcome, "HTTP_5XX", startNanos, retryEligible);
+            return failureResult(outcome, "HTTP_5XX", method, statusCode, retryEligible,
+                    "HTTP_CALL failed with status " + statusCode);
+        }
+        String cat = statusCode >= 500 ? "HTTP_5XX" : "HTTP_4XX";
+        recordOutcomeAndError(method, HttpOutcome.PROVIDER_REJECTED, cat, startNanos, false);
+        return failureResult(HttpOutcome.PROVIDER_REJECTED, cat, method, statusCode, false,
+                "HTTP_CALL failed with non-retryable status " + statusCode);
+    }
+
+    private boolean isUnknownOutcomeRetryEligible(String method, boolean idempotentSafe) {
+        if ("POST".equals(method) || "PATCH".equals(method)) {
+            return false;
+        }
+        if ("PUT".equals(method) || "DELETE".equals(method)) {
+            return idempotentSafe;
+        }
+        // GET, HEAD, OPTIONS: only retry unknown post-dispatch when explicitly configured safe
+        return idempotentSafe || properties.isRetryUnknownOnSafeMethods();
+    }
+
+    private TaskHandlerResult failureResult(
+            HttpOutcome outcome,
+            String errorCategory,
+            String method,
+            Integer statusCode,
+            boolean retryEligible,
+            String message
+    ) {
+        return failureResult(outcome, errorCategory, method, statusCode, retryEligible, null, message);
+    }
+
+    private TaskHandlerResult failureResult(
+            HttpOutcome outcome,
+            String errorCategory,
+            String method,
+            Integer statusCode,
+            boolean retryEligible,
+            Long retryAfterMs,
+            String message
+    ) {
+        String diag = "HTTP_CALL [outcome=" + outcome.name()
+                + " category=" + errorCategory
+                + " method=" + method
+                + " status=" + (statusCode != null ? statusCode : "none")
+                + " retryEligible=" + retryEligible
+                + "]: " + message;
+        return retryEligible
+                ? TaskHandlerResult.failed(diag, retryAfterMs)
+                : TaskHandlerResult.nonRetryableFailed(diag);
+    }
+
+    private void recordOutcomeAndError(
+            String method,
+            HttpOutcome outcome,
+            String errorCategory,
+            long startNanos,
+            boolean retryEligible
+    ) {
+        if (executionMetrics == null) {
+            return;
+        }
+        executionMetrics.recordHttpOutcome(method, outcome.name());
+        executionMetrics.recordHttpError(method, errorCategory);
+        executionMetrics.recordHttpDuration(method, outcome.name(), elapsedMs(startNanos));
+        if (retryEligible) {
+            executionMetrics.recordHttpRetry(method, outcome.name());
+        }
+    }
+
+    private void recordBulkheadRejection(String reason, String method, long startNanos) {
+        if (executionMetrics != null) {
+            executionMetrics.recordHttpBulkheadRejected(reason);
+        }
+        recordOutcomeAndError(method, HttpOutcome.NOT_DISPATCHED, "BULKHEAD", startNanos,
+                !"INTERRUPTED".equalsIgnoreCase(reason));
+    }
+
+    private long elapsedMs(long startNanos) {
+        return Math.max(0L, (System.nanoTime() - startNanos) / 1_000_000L);
     }
 
     /**

@@ -175,6 +175,108 @@ public class ExecutionMetrics {
         httpSsrfBlocked.increment();
     }
 
+    public void recordHttpDuration(String method, String outcome, long durationMs) {
+        String safeMethod = normalizeHttpMethodTag(method);
+        String safeOutcome = normalizeHttpOutcomeTag(outcome);
+        Timer.builder("orynx.dag.http.duration")
+                .tag("method", safeMethod)
+                .tag("outcome", safeOutcome)
+                .description("Duration of outbound HTTP_CALL executions by method and bounded outcome")
+                .publishPercentileHistogram(true)
+                .register(registry)
+                .record(Math.max(0L, durationMs), TimeUnit.MILLISECONDS);
+    }
+
+    public void recordHttpOutcome(String method, String outcome) {
+        String safeMethod = normalizeHttpMethodTag(method);
+        String safeOutcome = normalizeHttpOutcomeTag(outcome);
+        Counter.builder("orynx.dag.http.outcomes")
+                .tag("method", safeMethod)
+                .tag("outcome", safeOutcome)
+                .description("Outbound HTTP_CALL requests by method and explicit outcome classification")
+                .register(registry)
+                .increment();
+        if ("OUTCOME_UNKNOWN".equals(safeOutcome)) {
+            Counter.builder("orynx.dag.http.outcome_unknown")
+                    .tag("method", safeMethod)
+                    .description("Outbound HTTP_CALL requests with ambiguous post-dispatch outcome")
+                    .register(registry)
+                    .increment();
+        }
+    }
+
+    public void recordHttpError(String method, String errorCategory) {
+        String safeMethod = normalizeHttpMethodTag(method);
+        String safeCategory = normalizeHttpErrorCategoryTag(errorCategory);
+        Counter.builder("orynx.dag.http.errors")
+                .tag("method", safeMethod)
+                .tag("error_category", safeCategory)
+                .description("Outbound HTTP_CALL errors by method and bounded error category")
+                .register(registry)
+                .increment();
+    }
+
+    public void recordHttpBulkheadRejected(String reason) {
+        String safeReason = switch (reason == null ? "" : reason.trim().toUpperCase(Locale.ROOT)) {
+            case "GLOBAL_POOL", "HOST_LIMIT", "ACQUIRE_TIMEOUT", "REGISTRY_FULL", "INTERRUPTED" ->
+                    reason.trim().toUpperCase(Locale.ROOT);
+            default -> "OTHER";
+        };
+        Counter.builder("orynx.dag.http.bulkhead.rejected")
+                .tag("reason", safeReason)
+                .description("Outbound HTTP_CALL requests rejected by global or per-host bulkheads")
+                .register(registry)
+                .increment();
+    }
+
+    public void recordHttpCircuitBreakerRejected(String state) {
+        String safeState = switch (state == null ? "" : state.trim().toUpperCase(Locale.ROOT)) {
+            case "OPEN", "HALF_OPEN_LIMIT", "REGISTRY_FULL" -> state.trim().toUpperCase(Locale.ROOT);
+            default -> "OTHER";
+        };
+        Counter.builder("orynx.dag.http.circuit_breaker.rejected")
+                .tag("state", safeState)
+                .description("Outbound HTTP_CALL requests rejected by per-host circuit breakers")
+                .register(registry)
+                .increment();
+    }
+
+    public void recordHttpRetry(String method, String outcome) {
+        String safeMethod = normalizeHttpMethodTag(method);
+        String safeOutcome = normalizeHttpOutcomeTag(outcome);
+        Counter.builder("orynx.dag.http.retries")
+                .tag("method", safeMethod)
+                .tag("outcome", safeOutcome)
+                .description("Outbound HTTP_CALL attempts eligible for bounded retry by method and outcome")
+                .register(registry)
+                .increment();
+    }
+
+    private String normalizeHttpOutcomeTag(String outcome) {
+        if (outcome == null) {
+            return "OTHER";
+        }
+        String norm = outcome.trim().toUpperCase(Locale.ROOT);
+        return switch (norm) {
+            case "NOT_DISPATCHED", "PROVIDER_ACCEPTED", "PROVIDER_REJECTED",
+                 "RETRYABLE_PROVIDER_RESPONSE", "OUTCOME_UNKNOWN" -> norm;
+            default -> "OTHER";
+        };
+    }
+
+    private String normalizeHttpErrorCategoryTag(String category) {
+        if (category == null) {
+            return "OTHER";
+        }
+        String norm = category.trim().toUpperCase(Locale.ROOT);
+        return switch (norm) {
+            case "DNS", "SSRF", "SECRET", "VALIDATION", "CONNECT", "TIMEOUT", "NETWORK",
+                 "FRAMING", "SIZE_CAP", "REDIRECT", "BULKHEAD", "CIRCUIT_OPEN",
+                 "HTTP_4XX", "HTTP_5XX", "INTERNAL" -> norm;
+            default -> "OTHER";
+        };
+    }
+
     public void recordDagTaskRetryDelay(String taskType, long delayMs, boolean retryAfterUsed) {
         String safeType = normalizeTaskTypeTag(taskType);
         String source = retryAfterUsed ? "RETRY_AFTER" : "BACKOFF";
@@ -226,7 +328,7 @@ public class ExecutionMetrics {
             return "OTHER";
         }
         return switch (method.trim().toUpperCase()) {
-            case "GET", "POST", "PUT", "PATCH", "DELETE" -> method.trim().toUpperCase();
+            case "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS" -> method.trim().toUpperCase();
             default -> "OTHER";
         };
     }
