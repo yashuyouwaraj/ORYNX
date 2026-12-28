@@ -31,6 +31,13 @@ export interface EnterprisePolicy {
   dailyTokenBudget: number;
   requireApprovalExternalComms: boolean;
   requireApprovalProdDeploy: boolean;
+  httpAllowedDomains?: string[];
+  httpBlockedDomains?: string[];
+  httpAllowedPorts?: number[];
+  httpAllowedMethods?: string[];
+  httpRequireApprovalMutating?: boolean;
+  httpApprovalExemptDomains?: string[];
+  policyVersion?: number;
   updatedAt: number;
 }
 

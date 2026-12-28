@@ -84,6 +84,14 @@ public class EnterpriseController {
         return ResponseEntity.ok(enterpriseService.evaluateModelPolicy(requireUserId(), orgKey, request));
     }
 
+    @PostMapping("/orgs/{orgKey}/policy/check-http")
+    public ResponseEntity<HttpPolicyCheckResponse> checkHttpPolicy(
+            @PathVariable String orgKey,
+            @RequestBody HttpPolicyCheckRequest request
+    ) {
+        return ResponseEntity.ok(enterpriseService.evaluateHttpPolicy(requireUserId(), orgKey, request));
+    }
+
     @PostMapping("/orgs/{orgKey}/usage")
     public ResponseEntity<Map<String, Boolean>> recordUsage(
             @PathVariable String orgKey,

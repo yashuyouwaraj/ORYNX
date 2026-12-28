@@ -37,6 +37,30 @@ public class EnterprisePolicyEntity {
     @Builder.Default
     private Boolean requireApprovalProdDeploy = true;
 
+    @Column(name = "http_allowed_domains_json", nullable = false, columnDefinition = "TEXT")
+    @Builder.Default
+    private String httpAllowedDomainsJson = "[]";
+
+    @Column(name = "http_blocked_domains_json", nullable = false, columnDefinition = "TEXT")
+    @Builder.Default
+    private String httpBlockedDomainsJson = "[]";
+
+    @Column(name = "http_allowed_ports_json", nullable = false, columnDefinition = "TEXT")
+    @Builder.Default
+    private String httpAllowedPortsJson = "[443]";
+
+    @Column(name = "http_allowed_methods_json", nullable = false, columnDefinition = "TEXT")
+    @Builder.Default
+    private String httpAllowedMethodsJson = "[\"GET\",\"HEAD\",\"OPTIONS\",\"POST\",\"PUT\",\"PATCH\",\"DELETE\"]";
+
+    @Column(name = "http_require_approval_mutating", nullable = false)
+    @Builder.Default
+    private Boolean httpRequireApprovalMutating = true;
+
+    @Column(name = "http_approval_exempt_domains_json", nullable = false, columnDefinition = "TEXT")
+    @Builder.Default
+    private String httpApprovalExemptDomainsJson = "[]";
+
     @Version
     @Column(name = "version", nullable = false)
     @Builder.Default

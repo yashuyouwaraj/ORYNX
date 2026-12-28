@@ -109,8 +109,27 @@ public final class EnterpriseDtos {
             Long dailyTokenBudget,
             Boolean requireApprovalExternalComms,
             Boolean requireApprovalProdDeploy,
+            List<String> httpAllowedDomains,
+            List<String> httpBlockedDomains,
+            List<Integer> httpAllowedPorts,
+            List<String> httpAllowedMethods,
+            Boolean httpRequireApprovalMutating,
+            List<String> httpApprovalExemptDomains,
             String correlationId
     ) {
+        public UpdatePolicyRequest(
+                List<String> allowedProviders,
+                List<String> allowedModels,
+                Integer maxContextTokens,
+                Long dailyTokenBudget,
+                Boolean requireApprovalExternalComms,
+                Boolean requireApprovalProdDeploy,
+                String correlationId
+        ) {
+            this(allowedProviders, allowedModels, maxContextTokens, dailyTokenBudget,
+                    requireApprovalExternalComms, requireApprovalProdDeploy,
+                    null, null, null, null, null, null, correlationId);
+        }
     }
 
     public record PolicyResponse(
@@ -121,7 +140,31 @@ public final class EnterpriseDtos {
             long dailyTokenBudget,
             boolean requireApprovalExternalComms,
             boolean requireApprovalProdDeploy,
+            List<String> httpAllowedDomains,
+            List<String> httpBlockedDomains,
+            List<Integer> httpAllowedPorts,
+            List<String> httpAllowedMethods,
+            boolean httpRequireApprovalMutating,
+            List<String> httpApprovalExemptDomains,
+            long policyVersion,
             long updatedAt
+    ) {
+    }
+
+    public record HttpPolicyCheckRequest(
+            String method,
+            String url
+    ) {
+    }
+
+    public record HttpPolicyCheckResponse(
+            boolean allowed,
+            boolean approvalRequired,
+            String decision,
+            String reason,
+            String normalizedHost,
+            Integer effectivePort,
+            long policyVersion
     ) {
     }
 

@@ -233,11 +233,268 @@ public class EnterpriseService {
         if (req.dailyTokenBudget() != null && req.dailyTokenBudget() > 0) policy.setDailyTokenBudget(req.dailyTokenBudget());
         if (req.requireApprovalExternalComms() != null) policy.setRequireApprovalExternalComms(req.requireApprovalExternalComms());
         if (req.requireApprovalProdDeploy() != null) policy.setRequireApprovalProdDeploy(req.requireApprovalProdDeploy());
+        if (req.httpAllowedDomains() != null) policy.setHttpAllowedDomainsJson(toNormalizedDomainJson(req.httpAllowedDomains()));
+        if (req.httpBlockedDomains() != null) policy.setHttpBlockedDomainsJson(toNormalizedDomainJson(req.httpBlockedDomains()));
+        if (req.httpAllowedPorts() != null) policy.setHttpAllowedPortsJson(toValidatedPortJson(req.httpAllowedPorts()));
+        if (req.httpAllowedMethods() != null) policy.setHttpAllowedMethodsJson(toValidatedMethodJson(req.httpAllowedMethods()));
+        if (req.httpRequireApprovalMutating() != null) policy.setHttpRequireApprovalMutating(req.httpRequireApprovalMutating());
+        if (req.httpApprovalExemptDomains() != null) policy.setHttpApprovalExemptDomainsJson(toNormalizedDomainJson(req.httpApprovalExemptDomains()));
         policy.setUpdatedAt(System.currentTimeMillis());
         policy = policyRepo.save(policy);
         appendAudit(org.getId(), userId, actor.getRole(),
                 "POLICY_UPDATED", "POLICY", org.getOrgKey(), "SUCCESS", "ALLOWED", req.correlationId());
         return toPolicyResponse(org.getOrgKey(), policy);
+    }
+
+    @Transactional
+    public HttpPolicyCheckResponse evaluateHttpPolicy(Long userId, String orgKey, HttpPolicyCheckRequest req) {
+        return evaluateHttpPolicyInternal(userId, orgKey, req, null, null, null, null, null, false);
+    }
+
+    HttpPolicyCheckResponse evaluateHttpPolicyInternal(
+            Long userId,
+            String orgKey,
+            HttpPolicyCheckRequest req,
+            Long missionId,
+            Long workflowId,
+            Long executionId,
+            String taskKey,
+            String actionHash,
+            boolean requireExplicitAllowlist
+    ) {
+        EnterpriseOrganizationEntity org = requireOrg(orgKey);
+        EnterpriseMembershipEntity actor = requirePermission(org, userId, EnterprisePermission.VIEW_ORG, false);
+        if (req == null || isBlank(req.method()) || isBlank(req.url())) {
+            appendMandatoryHttpAudit(org.getId(), userId, actor.getRole(),
+                    "HTTP_POLICY_EVALUATED", taskKey, "DENY", "DENY_INVALID_REQUEST",
+                    null, null, null, 0L, actionHash, null, missionId, workflowId, executionId, List.of());
+            return new HttpPolicyCheckResponse(false, false, "DENY_INVALID_REQUEST",
+                    "HTTP method and url are required", null, null, 0L);
+        }
+
+        EnterprisePolicyEntity policy = policyRepo.findByOrgRefId(org.getId()).orElse(null);
+        long policyVersion = policy != null && policy.getVersion() != null ? policy.getVersion() : 0L;
+
+        HttpActionCanonicalizer.CanonicalHttpAction parsed;
+        try {
+            parsed = HttpActionCanonicalizer.canonicalize(new HttpActionCanonicalizer.HttpActionInput(
+                    org.getId(), userId, missionId, workflowId, executionId, taskKey,
+                    req.method(), req.url(), null, List.of(), policyVersion
+            ));
+        } catch (IllegalArgumentException ex) {
+            appendMandatoryHttpAudit(org.getId(), userId, actor.getRole(),
+                    "HTTP_POLICY_EVALUATED", taskKey, "DENY", "DENY_INVALID_URL_OR_METHOD",
+                    req.method(), null, null, policyVersion, actionHash, null, missionId, workflowId, executionId, List.of());
+            return new HttpPolicyCheckResponse(false, false, "DENY_INVALID_URL_OR_METHOD",
+                    ex.getMessage(), null, null, policyVersion);
+        }
+
+        String host = parsed.normalizedHost();
+        int port = parsed.effectivePort();
+        String method = parsed.method();
+
+        // 1. Suspended org denies unconditionally
+        if (org.getStatus() == OrgStatus.SUSPENDED) {
+            appendMandatoryHttpAudit(org.getId(), userId, actor.getRole(),
+                    "HTTP_POLICY_EVALUATED", taskKey, "DENY", "DENY_ORG_SUSPENDED",
+                    method, host, port, policyVersion, actionHash, null, missionId, workflowId, executionId, List.of());
+            return new HttpPolicyCheckResponse(false, false, "DENY_ORG_SUSPENDED",
+                    "Organization is suspended", host, port, policyVersion);
+        }
+
+        // Fail-closed: missing enterprise policy never silently authorizes mutating HTTP calls
+        if (policy == null) {
+            boolean mutating = HttpActionCanonicalizer.isMutatingMethod(method);
+            String decision = mutating ? "DENY_MISSING_POLICY" : (requireExplicitAllowlist ? "DENY_ALLOWLIST_REQUIRED" : "ALLOW");
+            boolean allowed = "ALLOW".equals(decision);
+            appendMandatoryHttpAudit(org.getId(), userId, actor.getRole(),
+                    "HTTP_POLICY_EVALUATED", taskKey, allowed ? "ALLOW" : "DENY", decision,
+                    method, host, port, policyVersion, actionHash, null, missionId, workflowId, executionId, List.of());
+            return new HttpPolicyCheckResponse(allowed, false, decision,
+                    allowed ? "Read-only HTTP permitted under default policy" : "Enterprise policy is required for this HTTP operation",
+                    host, port, policyVersion);
+        }
+
+        // 2. Explicit deny always overrides allow and approval exemptions
+        List<String> blockedDomains = fromJsonList(policy.getHttpBlockedDomainsJson());
+        if (matchesAnyDomain(host, blockedDomains)) {
+            appendMandatoryHttpAudit(org.getId(), userId, actor.getRole(),
+                    "HTTP_POLICY_EVALUATED", taskKey, "DENY", "DENY_BLOCKED_DOMAIN",
+                    method, host, port, policyVersion, actionHash, null, missionId, workflowId, executionId, List.of());
+            return new HttpPolicyCheckResponse(false, false, "DENY_BLOCKED_DOMAIN",
+                    "Destination domain is explicitly blocked by org policy", host, port, policyVersion);
+        }
+
+        // 3. Allowed ports check (cannot bypass WS-1 SSRF/port safety checks)
+        List<Integer> allowedPorts = fromJsonIntList(policy.getHttpAllowedPortsJson());
+        if (allowedPorts.isEmpty() || !allowedPorts.contains(port)) {
+            appendMandatoryHttpAudit(org.getId(), userId, actor.getRole(),
+                    "HTTP_POLICY_EVALUATED", taskKey, "DENY", "DENY_PORT",
+                    method, host, port, policyVersion, actionHash, null, missionId, workflowId, executionId, List.of());
+            return new HttpPolicyCheckResponse(false, false, "DENY_PORT",
+                    "Port " + port + " is not permitted by org HTTP policy", host, port, policyVersion);
+        }
+
+        // 4. Allowed methods check
+        List<String> allowedMethods = fromJsonList(policy.getHttpAllowedMethodsJson()).stream()
+                .map(s -> s.toUpperCase(Locale.ROOT)).toList();
+        if (allowedMethods.isEmpty() || !allowedMethods.contains(method)) {
+            appendMandatoryHttpAudit(org.getId(), userId, actor.getRole(),
+                    "HTTP_POLICY_EVALUATED", taskKey, "DENY", "DENY_METHOD",
+                    method, host, port, policyVersion, actionHash, null, missionId, workflowId, executionId, List.of());
+            return new HttpPolicyCheckResponse(false, false, "DENY_METHOD",
+                    "HTTP method " + method + " is not permitted by org HTTP policy", host, port, policyVersion);
+        }
+
+        // 5. Explicit allowlist check (empty fails closed in prod/staging)
+        List<String> allowedDomains = fromJsonList(policy.getHttpAllowedDomainsJson());
+        if (allowedDomains.isEmpty()) {
+            if (requireExplicitAllowlist) {
+                appendMandatoryHttpAudit(org.getId(), userId, actor.getRole(),
+                        "HTTP_POLICY_EVALUATED", taskKey, "DENY", "DENY_ALLOWLIST_REQUIRED",
+                        method, host, port, policyVersion, actionHash, null, missionId, workflowId, executionId, List.of());
+                return new HttpPolicyCheckResponse(false, false, "DENY_ALLOWLIST_REQUIRED",
+                        "Explicit HTTP domain allowlist is required in production/staging", host, port, policyVersion);
+            }
+        } else if (!matchesAnyDomain(host, allowedDomains)) {
+            appendMandatoryHttpAudit(org.getId(), userId, actor.getRole(),
+                    "HTTP_POLICY_EVALUATED", taskKey, "DENY", "DENY_DOMAIN_NOT_ALLOWED",
+                    method, host, port, policyVersion, actionHash, null, missionId, workflowId, executionId, List.of());
+            return new HttpPolicyCheckResponse(false, false, "DENY_DOMAIN_NOT_ALLOWED",
+                    "Destination domain is not in org HTTP allowlist", host, port, policyVersion);
+        }
+
+        // 6. Mutating operation approval requirement (POST/PUT/PATCH/DELETE)
+        boolean mutating = HttpActionCanonicalizer.isMutatingMethod(method);
+        boolean requireApproval = Boolean.TRUE.equals(policy.getHttpRequireApprovalMutating());
+        List<String> exemptDomains = fromJsonList(policy.getHttpApprovalExemptDomainsJson());
+        boolean approvalRequired = mutating && requireApproval && !matchesAnyDomain(host, exemptDomains);
+
+        String decision = approvalRequired ? "APPROVAL_REQUIRED" : "ALLOW";
+        appendMandatoryHttpAudit(org.getId(), userId, actor.getRole(),
+                "HTTP_POLICY_EVALUATED", taskKey, "ALLOW", decision,
+                method, host, port, policyVersion, actionHash, null, missionId, workflowId, executionId, List.of());
+        return new HttpPolicyCheckResponse(true, approvalRequired, decision,
+                approvalRequired ? "Human approval required for mutating HTTP operation" : "HTTP request permitted by org policy",
+                host, port, policyVersion);
+    }
+
+    /**
+     * Mandatory fail-closed audit write for HTTP governance decisions.
+     * Never writes plaintext secrets, auth headers, full URLs, query strings, or bodies.
+     */
+    void appendMandatoryHttpAudit(
+            Long orgRefId, Long userId, EnterpriseRole role, String action,
+            String taskKey, String outcome, String decision,
+            String method, String host, Integer port, long policyVersion,
+            String actionHash, Long approvalId,
+            Long missionId, Long workflowId, Long executionId, List<String> secretRefs
+    ) {
+        Map<String, Object> details = new LinkedHashMap<>();
+        if (method != null) details.put("method", method);
+        if (host != null) details.put("host", redactAuditText(host));
+        if (port != null) details.put("port", port);
+        details.put("policyVersion", policyVersion);
+        if (actionHash != null) details.put("actionHash", actionHash);
+        if (approvalId != null) details.put("approvalId", approvalId);
+        if (missionId != null) details.put("missionId", missionId);
+        if (workflowId != null) details.put("workflowId", workflowId);
+        if (executionId != null) details.put("executionId", executionId);
+        if (secretRefs != null && !secretRefs.isEmpty()) details.put("secretKeys", secretRefs);
+
+        String detailsJson;
+        try {
+            detailsJson = MAPPER.writeValueAsString(details);
+        } catch (Exception ex) {
+            throw new HttpGovernanceException("AUDIT_SERIALIZATION_FAILED", "Failed to serialize mandatory HTTP governance audit", ex);
+        }
+        try {
+            auditRepo.save(EnterpriseAuditEventEntity.builder()
+                    .orgRefId(orgRefId)
+                    .userId(userId)
+                    .actorRole(role != null ? role.name() : null)
+                    .action(action)
+                    .resourceType("HTTP_CALL")
+                    .resourceId(taskKey != null ? redactAuditText(taskKey) : null)
+                    .outcome(outcome)
+                    .policyDecision(decision)
+                    .detailsJson(detailsJson)
+                    .createdAt(System.currentTimeMillis())
+                    .build());
+        } catch (Exception ex) {
+            throw new HttpGovernanceException("AUDIT_WRITE_FAILED", "Mandatory HTTP governance audit failed; execution blocked", ex);
+        }
+    }
+
+    long getPolicyVersionForOrg(Long orgRefId) {
+        return policyRepo.findByOrgRefId(orgRefId)
+                .map(p -> p.getVersion() != null ? p.getVersion() : 0L)
+                .orElse(0L);
+    }
+
+    private boolean matchesAnyDomain(String normalizedHost, List<String> rules) {
+        for (String rule : rules) {
+            if (isBlank(rule)) continue;
+            String r = rule.trim().toLowerCase(Locale.ROOT);
+            if (r.startsWith("*.")) {
+                String suffix = r.substring(1);
+                if (normalizedHost.endsWith(suffix) && normalizedHost.length() > suffix.length()) {
+                    return true;
+                }
+            } else if (normalizedHost.equals(r)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private String toNormalizedDomainJson(List<String> items) {
+        List<String> clean = items.stream()
+                .filter(Objects::nonNull)
+                .map(s -> s.trim().toLowerCase(Locale.ROOT))
+                .filter(s -> !s.isBlank())
+                .toList();
+        return toJson(clean);
+    }
+
+    private String toValidatedPortJson(List<Integer> ports) {
+        List<Integer> clean = new ArrayList<>();
+        for (Integer p : ports) {
+            if (p == null || p < 1 || p > 65535) {
+                throw new AgentValidationException("Invalid HTTP policy port: must be 1..65535");
+            }
+            if (!clean.contains(p)) clean.add(p);
+        }
+        try {
+            return MAPPER.writeValueAsString(clean);
+        } catch (Exception ex) {
+            throw new AgentValidationException("Failed to serialize allowed HTTP ports");
+        }
+    }
+
+    private String toValidatedMethodJson(List<String> methods) {
+        List<String> clean = new ArrayList<>();
+        for (String m : methods) {
+            String norm = HttpActionCanonicalizer.normalizeMethod(m);
+            if (!clean.contains(norm)) clean.add(norm);
+        }
+        return toJson(clean);
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<Integer> fromJsonIntList(String json) {
+        if (isBlank(json)) return List.of();
+        try {
+            List<Object> raw = MAPPER.readValue(json, List.class);
+            List<Integer> out = new ArrayList<>();
+            for (Object o : raw) {
+                if (o instanceof Number n) out.add(n.intValue());
+                else if (o != null) out.add(Integer.parseInt(o.toString().trim()));
+            }
+            return out;
+        } catch (Exception ex) {
+            return List.of();
+        }
     }
 
     @Transactional
@@ -413,7 +670,15 @@ public class EnterpriseService {
         return new PolicyResponse(orgKey, fromJsonList(p.getAllowedProvidersJson()), fromJsonList(p.getAllowedModelsJson()),
                 p.getMaxContextTokens(), p.getDailyTokenBudget(),
                 Boolean.TRUE.equals(p.getRequireApprovalExternalComms()),
-                Boolean.TRUE.equals(p.getRequireApprovalProdDeploy()), p.getUpdatedAt());
+                Boolean.TRUE.equals(p.getRequireApprovalProdDeploy()),
+                fromJsonList(p.getHttpAllowedDomainsJson()),
+                fromJsonList(p.getHttpBlockedDomainsJson()),
+                fromJsonIntList(p.getHttpAllowedPortsJson()),
+                fromJsonList(p.getHttpAllowedMethodsJson()),
+                !Boolean.FALSE.equals(p.getHttpRequireApprovalMutating()),
+                fromJsonList(p.getHttpApprovalExemptDomainsJson()),
+                p.getVersion() != null ? p.getVersion() : 0L,
+                p.getUpdatedAt());
     }
 
     private String toJson(List<String> items) {

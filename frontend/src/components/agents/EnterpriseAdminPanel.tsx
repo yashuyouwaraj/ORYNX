@@ -87,6 +87,22 @@ export default function EnterpriseAdminPanel({
               <span className="rounded border border-zinc-700 bg-zinc-900 px-2 py-0.5">
                 Daily Budget: {policy.dailyTokenBudget} tokens
               </span>
+              {policy.httpAllowedPorts && (
+                <span className="rounded border border-zinc-700 bg-zinc-900 px-2 py-0.5">
+                  HTTP Ports: {policy.httpAllowedPorts.join(", ") || "none"}
+                </span>
+              )}
+              {typeof policy.httpRequireApprovalMutating === "boolean" && (
+                <span className="rounded border border-zinc-700 bg-zinc-900 px-2 py-0.5">
+                  HTTP Mutating Approval:{" "}
+                  {policy.httpRequireApprovalMutating ? "Required" : "Exempt"}
+                </span>
+              )}
+              {policy.httpAllowedDomains && policy.httpAllowedDomains.length > 0 && (
+                <span className="rounded border border-zinc-700 bg-zinc-900 px-2 py-0.5">
+                  HTTP Domains: {policy.httpAllowedDomains.join(", ")}
+                </span>
+              )}
             </div>
           )}
 
