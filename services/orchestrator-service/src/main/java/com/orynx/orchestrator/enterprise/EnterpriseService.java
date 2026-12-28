@@ -246,6 +246,51 @@ public class EnterpriseService {
         return toPolicyResponse(org.getOrgKey(), policy);
     }
 
+    /**
+     * Derives authoritative single-organization identity from persisted ACTIVE memberships (WS-3R.2).
+     * Never trusts user-supplied orgKey as authority; treats assertedOrgKey solely as an assertion
+     * checked against the authoritative org. Fails closed on missing, ambiguous, inactive, or suspended orgs.
+     */
+    @Transactional(readOnly = true)
+    public EnterpriseOrganizationEntity resolveAuthoritativeOrgForUser(
+            Long userId,
+            String assertedOrgKey,
+            Long existingBoundOrgId
+    ) {
+        if (userId == null || userId <= 0) {
+            throw new HttpGovernanceException("DENY_INVALID_CONTEXT", "Authenticated principal is required");
+        }
+        List<EnterpriseMembershipEntity> activeMemberships =
+                memberRepo.findByUserIdAndStatus(userId, MembershipStatus.ACTIVE);
+        if (activeMemberships == null || activeMemberships.isEmpty()) {
+            throw new HttpGovernanceException("DENY_MISSING_ORG",
+                    "Principal has no active organization membership");
+        }
+        if (activeMemberships.size() > 1) {
+            throw new HttpGovernanceException("DENY_AMBIGUOUS_ORG",
+                    "Principal belongs to multiple active organizations; unambiguous workflow org binding required");
+        }
+
+        Long authoritativeOrgId = activeMemberships.get(0).getOrgRefId();
+        if (existingBoundOrgId != null && !Objects.equals(authoritativeOrgId, existingBoundOrgId)) {
+            throw new HttpGovernanceException("DENY_APPROVAL_ORG_MISMATCH",
+                    "Authoritative organization no longer matches approval organization binding");
+        }
+
+        EnterpriseOrganizationEntity org = orgRepo.findById(authoritativeOrgId)
+                .orElseThrow(() -> new HttpGovernanceException("DENY_ORG_NOT_FOUND",
+                        "Authoritative organization record not found"));
+        if (org.getStatus() != OrgStatus.ACTIVE) {
+            throw new HttpGovernanceException("DENY_ORG_SUSPENDED",
+                    "Organization is suspended");
+        }
+        if (!isBlank(assertedOrgKey) && !org.getOrgKey().equalsIgnoreCase(assertedOrgKey.trim())) {
+            throw new HttpGovernanceException("DENY_ORG_MISMATCH",
+                    "Asserted orgKey does not match authoritative organization");
+        }
+        return org;
+    }
+
     @Transactional
     public HttpPolicyCheckResponse evaluateHttpPolicy(Long userId, String orgKey, HttpPolicyCheckRequest req) {
         return evaluateHttpPolicyInternal(userId, orgKey, req, null, null, null, null, null, false);

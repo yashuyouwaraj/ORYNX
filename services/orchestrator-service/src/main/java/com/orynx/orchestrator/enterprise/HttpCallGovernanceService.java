@@ -88,7 +88,9 @@ public class HttpCallGovernanceService {
     @Transactional
     public GovernancePreparationResult prepareOrRequestApproval(HttpGovernanceContext ctx) {
         validateContext(ctx);
-        EnterpriseOrganizationEntity org = requireOrg(ctx.orgKey());
+        Long existingPendingOrgId = findExistingBoundOrgId(ctx.executionId(), ctx.taskKey(), HumanWaitStatus.PENDING);
+        EnterpriseOrganizationEntity org = enterpriseService.resolveAuthoritativeOrgForUser(
+                ctx.userId(), ctx.orgKey(), existingPendingOrgId);
         validateSecretsOwnedAndActive(ctx.userId(), ctx.secretRefs());
 
         long policyVersion = enterpriseService.getPolicyVersionForOrg(org.getId());
@@ -102,7 +104,7 @@ public class HttpCallGovernanceService {
         String safeSummary = HttpActionCanonicalizer.buildSafeSummary(canonical, ctx.workflowId(), ctx.taskKey());
 
         HttpPolicyCheckResponse policyRes = enterpriseService.evaluateHttpPolicyInternal(
-                ctx.userId(), ctx.orgKey(),
+                ctx.userId(), org.getOrgKey(),
                 new HttpPolicyCheckRequest(canonical.method(), ctx.url()),
                 ctx.missionId(), ctx.workflowId(), ctx.executionId(), ctx.taskKey(),
                 canonical.actionHash(), isProductionLike()
@@ -192,7 +194,8 @@ public class HttpCallGovernanceService {
                     "Stale execution generation cannot execute governed HTTP_CALL");
         }
 
-        EnterpriseOrganizationEntity org = requireOrg(ctx.orgKey());
+        EnterpriseOrganizationEntity org = enterpriseService.resolveAuthoritativeOrgForUser(
+                ctx.userId(), ctx.orgKey(), null);
         validateSecretsOwnedAndActive(ctx.userId(), ctx.secretRefs());
 
         long policyVersion = enterpriseService.getPolicyVersionForOrg(org.getId());
@@ -205,7 +208,7 @@ public class HttpCallGovernanceService {
         );
 
         HttpPolicyCheckResponse policyRes = enterpriseService.evaluateHttpPolicyInternal(
-                ctx.userId(), ctx.orgKey(),
+                ctx.userId(), org.getOrgKey(),
                 new HttpPolicyCheckRequest(canonical.method(), ctx.url()),
                 ctx.missionId(), ctx.workflowId(), ctx.executionId(), ctx.taskKey(),
                 canonical.actionHash(), isProductionLike()
@@ -363,12 +366,27 @@ public class HttpCallGovernanceService {
         return new HttpGovernanceException(code, msg);
     }
 
-    private EnterpriseOrganizationEntity requireOrg(String orgKey) {
-        if (orgKey == null || orgKey.isBlank()) {
-            throw new HttpGovernanceException("DENY_MISSING_ORG", "Organization context is required");
+    private Long findExistingBoundOrgId(Long executionId, String taskKey, HumanWaitStatus status) {
+        if (executionId == null || taskKey == null) {
+            return null;
         }
-        return orgRepository.findByOrgKey(orgKey.trim().toLowerCase(Locale.ROOT))
-                .orElseThrow(() -> new HttpGovernanceException("DENY_ORG_NOT_FOUND", "Organization not found"));
+        HumanWait existing = humanWaitRepository
+                .findByExecutionIdAndTaskKeyAndStatus(executionId, taskKey, status)
+                .orElse(null);
+        if (existing == null || existing.getDecisionPayloadJson() == null || existing.getDecisionPayloadJson().isBlank()) {
+            return null;
+        }
+        Map<String, Object> parsed = parseJsonMap(existing.getDecisionPayloadJson());
+        Object rawOrgId = parsed.get("approvedOrgId");
+        if (rawOrgId == null) {
+            return null;
+        }
+        try {
+            return Long.parseLong(String.valueOf(rawOrgId));
+        } catch (NumberFormatException nfe) {
+            throw new HttpGovernanceException("DENY_CORRUPT_APPROVAL_PAYLOAD",
+                    "Invalid approvedOrgId binding in pending approval payload");
+        }
     }
 
     private void validateContext(HttpGovernanceContext ctx) {

@@ -144,11 +144,12 @@ class Ws3r1ApprovalLifecycleIntegrationTest {
         waitRepo = statefulWaitRepo();
 
         when(orgRepo.findByOrgKey("acme")).thenReturn(Optional.of(org));
-        when(memberRepo.findByOrgRefIdAndUserId(10L, 7L)).thenReturn(Optional.of(
-                EnterpriseMembershipEntity.builder()
-                        .orgRefId(10L).userId(7L).role(EnterpriseRole.ORGANIZATION_OWNER)
-                        .status(MembershipStatus.ACTIVE).build()
-        ));
+        when(orgRepo.findById(10L)).thenReturn(Optional.of(org));
+        EnterpriseMembershipEntity ownerMembership = EnterpriseMembershipEntity.builder()
+                .orgRefId(10L).userId(7L).role(EnterpriseRole.ORGANIZATION_OWNER)
+                .status(MembershipStatus.ACTIVE).build();
+        when(memberRepo.findByOrgRefIdAndUserId(10L, 7L)).thenReturn(Optional.of(ownerMembership));
+        when(memberRepo.findByUserIdAndStatus(7L, MembershipStatus.ACTIVE)).thenReturn(List.of(ownerMembership));
         when(policyRepo.findByOrgRefId(10L)).thenReturn(Optional.of(policy));
         when(secretService.existsForUser(7L, "API_KEY")).thenReturn(true);
         when(auditRepo.save(any(EnterpriseAuditEventEntity.class))).thenAnswer(inv -> {
