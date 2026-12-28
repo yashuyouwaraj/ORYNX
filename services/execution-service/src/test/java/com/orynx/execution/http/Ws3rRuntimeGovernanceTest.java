@@ -323,4 +323,55 @@ class Ws3rRuntimeGovernanceTest {
             }
         }
     }
+
+    @Test
+    void prodProfileForcesGovernanceAndFailsClosedOnBlankOrLocalhostBaseUrlAndTimeout() throws Exception {
+        HttpExecutionProperties props = new HttpExecutionProperties();
+        props.setGovernanceEnabled(false); // Attempted opt-out ignored in prod/staging
+        props.setGovernanceTimeoutMs(500);
+
+        // 1. Blank orchestrator base URL fails closed
+        OrchestratorHttpGovernanceClient blankUrlClient =
+                new OrchestratorHttpGovernanceClient("   ", SERVICE_TOKEN, props);
+        blankUrlClient.setStrictBaseUrlRequired(true);
+        HttpCallTaskHandler prodHandler = newHandler(blankUrlClient, false, null);
+        prodHandler.setGovernanceProdProfile(true);
+        Map<String, Object> bareCfg = new LinkedHashMap<>();
+        bareCfg.put("url", "http://api.trusted.mock/v1/orders");
+        bareCfg.put("method", "POST");
+        TaskHandlerContext bareCtx = TaskHandlerContext.builder()
+                .workflowId(50L).runExecutionId(100L).userId(7L).generation(1L)
+                .taskKey("call-1").taskType("HTTP_CALL").timeoutMs(5_000L).config(bareCfg).build();
+
+        TaskHandlerResult blankRes = prodHandler.execute(bareCtx);
+        assertThat(blankRes.isSuccess()).isFalse();
+        assertThat(blankRes.getErrorMessage()).contains("NOT_DISPATCHED").contains("GOVERNANCE");
+        assertThat(govHits.get()).isZero();
+        assertThat(providerHits.get()).isZero();
+        assertThat(secretLookups.get()).isZero();
+
+        // 2. Localhost orchestrator base URL rejected in strict prod/staging mode
+        OrchestratorHttpGovernanceClient localhostClient =
+                new OrchestratorHttpGovernanceClient("http://localhost:8082", SERVICE_TOKEN, props);
+        localhostClient.setStrictBaseUrlRequired(true);
+        prodHandler.setGovernanceClient(localhostClient);
+        TaskHandlerResult localhostRes = prodHandler.execute(bareCtx);
+        assertThat(localhostRes.isSuccess()).isFalse();
+        assertThat(localhostRes.getErrorMessage()).contains("NOT_DISPATCHED").contains("GOVERNANCE");
+        assertThat(providerHits.get()).isZero();
+
+        // 3. Governance RPC timeout fails closed without dispatch
+        OrchestratorHttpGovernanceClient timeoutClient =
+                new OrchestratorHttpGovernanceClient(orchestratorBaseUrl, SERVICE_TOKEN, props);
+        timeoutClient.setHttpExecutor(req -> {
+            throw new java.net.http.HttpTimeoutException("governance timed out");
+        });
+        prodHandler.setGovernanceClient(timeoutClient);
+        TaskHandlerResult timeoutRes = prodHandler.execute(bareCtx);
+        assertThat(timeoutRes.isSuccess()).isFalse();
+        assertThat(timeoutRes.isRetryable()).isFalse();
+        assertThat(timeoutRes.getErrorMessage()).contains("NOT_DISPATCHED").contains("GOVERNANCE");
+        assertThat(providerHits.get()).isZero();
+        assertThat(secretLookups.get()).isZero();
+    }
 }

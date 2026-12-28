@@ -374,8 +374,13 @@ public class HumanWaitService {
                 targetStatus = HumanWaitStatus.SIGNALLED;
             }
 
+            Map<String, Object> existingBinding = extractServerHttpBinding(wait.getDecisionPayloadJson());
+            String finalPayloadJson = existingBinding != null
+                    ? mergeDecisionWithServerBinding(existingBinding, request.getPayload(), targetStatus, request.getDecision())
+                    : serializedPayload;
+
             wait.setStatus(targetStatus);
-            wait.setDecisionPayloadJson(serializedPayload);
+            wait.setDecisionPayloadJson(finalPayloadJson);
             wait.setDecisionComment(comment);
             wait.setRespondedByUserId(userId);
             wait.setRespondedByEmail(userEmail);
@@ -383,9 +388,14 @@ public class HumanWaitService {
             wait.setUpdatedAt(now);
             HumanWait persisted = humanWaitRepository.saveAndFlush(wait);
             if (targetStatus == HumanWaitStatus.APPROVED || targetStatus == HumanWaitStatus.SIGNALLED) {
-                String taskOutputJson = buildTaskOutputJson(
-                        persisted, targetStatus, request.getDecision(), request.getPayload(), comment, userId, userEmail);
-                markExecutionTaskCompleted(persisted.getExecutionId(), persisted.getTaskKey(), taskOutputJson, now);
+                if (existingBinding == null) {
+                    String taskOutputJson = buildTaskOutputJson(
+                            persisted, targetStatus, request.getDecision(), request.getPayload(), comment, userId, userEmail);
+                    markExecutionTaskCompleted(persisted.getExecutionId(), persisted.getTaskKey(), taskOutputJson, now);
+                } else {
+                    log.info("Preserved server-bound HTTP_CALL approval without marking task COMPLETED: waitId={}, executionId={}, taskKey={}",
+                            persisted.getId(), persisted.getExecutionId(), persisted.getTaskKey());
+                }
             } else if (targetStatus == HumanWaitStatus.REJECTED) {
                 String reason = comment != null ? "Human wait rejected: " + comment : "Human wait rejected";
                 markExecutionTaskCancelled(persisted.getExecutionId(), persisted.getTaskKey(), reason, now);
@@ -639,6 +649,67 @@ public class HumanWaitService {
         } catch (Exception ex) {
             log.warn("Failed to serialize human wait task output for waitId={}: {}", wait.getId(), ex.getMessage());
             return wait.getDecisionPayloadJson();
+        }
+    }
+
+    private Map<String, Object> extractServerHttpBinding(String existingPayloadJson) {
+        if (existingPayloadJson == null || existingPayloadJson.isBlank()) {
+            return null;
+        }
+        try {
+            @SuppressWarnings("unchecked")
+            Map<String, Object> map = objectMapper.readValue(existingPayloadJson, Map.class);
+            if ("HTTP_CALL".equals(String.valueOf(map.get("approvedOperation")))
+                    && map.get("approvedActionHash") != null
+                    && !String.valueOf(map.get("approvedActionHash")).isBlank()) {
+                return map;
+            }
+            return null;
+        } catch (Exception ex) {
+            return null;
+        }
+    }
+
+    private static final Set<String> RESERVED_HTTP_GOVERNANCE_KEYS = Set.of(
+            "approvedOperation", "approvedActionHash", "approvedPolicyVersion",
+            "approvedOrgId", "requestedGeneration", "approvalBindingSource",
+            "consumedAt", "consumedOperation", "consumedActionHash", "consumedPolicyVersion"
+    );
+
+    private String mergeDecisionWithServerBinding(
+            Map<String, Object> serverBinding,
+            Map<String, Object> userPayload,
+            HumanWaitStatus targetStatus,
+            ApprovalDecision decision
+    ) {
+        Map<String, Object> merged = new LinkedHashMap<>();
+        // Server-issued binding fields are immutable — user payload cannot overwrite or spoof them.
+        for (String key : List.of(
+                "approvedOperation", "approvedActionHash", "approvedPolicyVersion",
+                "approvedOrgId", "requestedGeneration", "approvalBindingSource")) {
+            if (serverBinding.containsKey(key)) {
+                merged.put(key, serverBinding.get(key));
+            }
+        }
+        if (userPayload != null && !userPayload.isEmpty()) {
+            Map<String, Object> sanitizedDetails = new LinkedHashMap<>();
+            for (Map.Entry<String, Object> entry : userPayload.entrySet()) {
+                if (entry.getKey() != null && !RESERVED_HTTP_GOVERNANCE_KEYS.contains(entry.getKey())) {
+                    sanitizedDetails.put(entry.getKey(), entry.getValue());
+                }
+            }
+            if (!sanitizedDetails.isEmpty()) {
+                merged.put("decisionDetails", sanitizedDetails);
+            }
+        }
+        merged.put("decisionStatus", targetStatus.name());
+        if (decision != null) {
+            merged.put("decision", decision.name());
+        }
+        try {
+            return objectMapper.writeValueAsString(merged);
+        } catch (Exception ex) {
+            throw new HumanWaitValidationException("Failed to preserve HTTP_CALL approval binding payload");
         }
     }
 

@@ -113,7 +113,7 @@ public class HttpCallGovernanceService {
 
         if (policyRes.approvalRequired()) {
             long nowMs = clock.millis();
-            humanWaitRepository.insertPendingIfAbsent(
+            int inserted = humanWaitRepository.insertPendingIfAbsent(
                     ctx.userId(),
                     ctx.workflowId(),
                     ctx.executionId(),
@@ -124,8 +124,34 @@ public class HttpCallGovernanceService {
                     nowMs + DEFAULT_APPROVAL_TTL_MS,
                     nowMs
             );
+            String pendingBindingJson = buildPendingBindingJson(
+                    org.getId(), canonical.actionHash(), policyRes.policyVersion(), ctx.currentGeneration()
+            );
+            humanWaitRepository.findByExecutionIdAndTaskKeyAndStatus(
+                    ctx.executionId(), ctx.taskKey(), HumanWaitStatus.PENDING
+            ).ifPresent(pendingWait -> {
+                String existingJson = pendingWait.getDecisionPayloadJson();
+                if (inserted > 0 || existingJson == null || existingJson.isBlank()) {
+                    pendingWait.setDecisionPayloadJson(pendingBindingJson);
+                    pendingWait.setUpdatedAt(nowMs);
+                    humanWaitRepository.saveAndFlush(pendingWait);
+                } else {
+                    Map<String, Object> existing = parseJsonMap(existingJson);
+                    Object prevHash = existing.get("approvedActionHash");
+                    Object prevPolicy = existing.get("approvedPolicyVersion");
+                    if (prevHash != null && !canonical.actionHash().equals(String.valueOf(prevHash))) {
+                        throw new HttpGovernanceException("DENY_PENDING_ACTION_CONFLICT",
+                                "Pending approval is bound to a different HTTP_CALL action");
+                    }
+                    if (prevPolicy != null && !String.valueOf(policyRes.policyVersion()).equals(String.valueOf(prevPolicy))) {
+                        throw new HttpGovernanceException("DENY_PENDING_POLICY_CONFLICT",
+                                "Enterprise policy changed while approval was pending");
+                    }
+                }
+            });
             enterpriseService.appendMandatoryHttpAudit(
-                    org.getId(), ctx.userId(), null, "HTTP_APPROVAL_REQUESTED",
+                    org.getId(), ctx.userId(), null,
+                    inserted > 0 ? "HTTP_APPROVAL_REQUESTED" : "HTTP_APPROVAL_REUSED_PENDING",
                     ctx.taskKey(), "PENDING", "APPROVAL_REQUIRED",
                     canonical.method(), canonical.normalizedHost(), canonical.effectivePort(),
                     policyRes.policyVersion(), canonical.actionHash(), null,
@@ -251,10 +277,28 @@ public class HttpCallGovernanceService {
         Object approvedOp = decision.get("approvedOperation");
         Object approvedHash = decision.get("approvedActionHash");
         Object approvedPolicyVer = decision.get("approvedPolicyVersion");
+        Object approvedOrgId = decision.get("approvedOrgId");
+        Object requestedGen = decision.get("requestedGeneration");
         if (approvedOp == null || !OPERATION_HTTP_CALL.equals(String.valueOf(approvedOp))
                 || approvedHash == null || String.valueOf(approvedHash).isBlank()) {
             throw blockWithAudit(org.getId(), ctx, canonical, approvalWaitId, "DENY_APPROVAL_UNBOUND",
                     "Strict action-hash binding rejected unbound approval");
+        }
+        if (approvedOrgId != null && !String.valueOf(org.getId()).equals(String.valueOf(approvedOrgId))) {
+            throw blockWithAudit(org.getId(), ctx, canonical, approvalWaitId, "DENY_APPROVAL_ORG_MISMATCH",
+                    "Approval organization does not match current HTTP_CALL organization");
+        }
+        if (requestedGen != null && ctx.currentGeneration() != null) {
+            try {
+                long reqGen = Long.parseLong(String.valueOf(requestedGen));
+                if (ctx.currentGeneration() < reqGen) {
+                    throw blockWithAudit(org.getId(), ctx, canonical, approvalWaitId, "DENY_STALE_GENERATION",
+                            "Execution generation predates the approved HTTP_CALL request");
+                }
+            } catch (NumberFormatException nfe) {
+                throw blockWithAudit(org.getId(), ctx, canonical, approvalWaitId, "DENY_CORRUPT_APPROVAL_PAYLOAD",
+                        "Invalid requestedGeneration binding in approval payload");
+            }
         }
         if (approvedPolicyVer == null || !String.valueOf(policyRes.policyVersion()).equals(String.valueOf(approvedPolicyVer))) {
             throw blockWithAudit(org.getId(), ctx, canonical, approvalWaitId, "DENY_POLICY_VERSION_CHANGED",
@@ -350,6 +394,19 @@ public class HttpCallGovernanceService {
         } catch (Exception ex) {
             throw new HttpGovernanceException("DENY_CORRUPT_APPROVAL_PAYLOAD", "Approval payload could not be parsed");
         }
+    }
+
+    private String buildPendingBindingJson(Long orgId, String actionHash, long policyVersion, Long requestedGeneration) {
+        Map<String, Object> binding = new LinkedHashMap<>();
+        binding.put("approvedOperation", OPERATION_HTTP_CALL);
+        binding.put("approvedActionHash", actionHash);
+        binding.put("approvedPolicyVersion", policyVersion);
+        binding.put("approvedOrgId", orgId);
+        if (requestedGeneration != null) {
+            binding.put("requestedGeneration", requestedGeneration);
+        }
+        binding.put("approvalBindingSource", "SERVER_GOVERNANCE");
+        return writeJson(binding);
     }
 
     private String writeJson(Map<String, Object> map) {

@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 
 import java.net.URI;
@@ -13,8 +14,11 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * Authenticated internal HTTP client calling orchestrator-service's
@@ -37,6 +41,7 @@ public class OrchestratorHttpGovernanceClient implements HttpGovernanceClient {
     private final String orchestratorBaseUrl;
     private final String internalServiceAuthToken;
     private final int timeoutMs;
+    private boolean strictBaseUrlRequired = false;
     private HttpExecutor httpExecutor;
 
     @Autowired
@@ -46,8 +51,8 @@ public class OrchestratorHttpGovernanceClient implements HttpGovernanceClient {
             HttpExecutionProperties properties
     ) {
         this.orchestratorBaseUrl = orchestratorBaseUrl != null
-                ? orchestratorBaseUrl.replaceAll("/+$", "")
-                : "http://localhost:8082";
+                ? orchestratorBaseUrl.trim().replaceAll("/+$", "")
+                : "";
         this.internalServiceAuthToken = internalServiceAuthToken != null
                 ? internalServiceAuthToken.trim()
                 : "";
@@ -59,6 +64,21 @@ public class OrchestratorHttpGovernanceClient implements HttpGovernanceClient {
         this.httpExecutor = req -> client.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
     }
 
+    @Autowired(required = false)
+    void applyEnvironment(Environment env) {
+        if (env == null) {
+            return;
+        }
+        this.strictBaseUrlRequired = Arrays.stream(env.getActiveProfiles())
+                .filter(Objects::nonNull)
+                .map(p -> p.trim().toLowerCase(Locale.ROOT))
+                .anyMatch(p -> p.equals("prod") || p.equals("production") || p.equals("staging"));
+    }
+
+    void setStrictBaseUrlRequired(boolean strictBaseUrlRequired) {
+        this.strictBaseUrlRequired = strictBaseUrlRequired;
+    }
+
     void setHttpExecutor(HttpExecutor httpExecutor) {
         this.httpExecutor = httpExecutor;
     }
@@ -67,6 +87,10 @@ public class OrchestratorHttpGovernanceClient implements HttpGovernanceClient {
     public GovernanceDecision authorize(GovernanceRequest request) {
         if (request == null || request.userId() == null || request.userId() <= 0) {
             return denied("DENY_INVALID_CONTEXT", "Missing authenticated principal context");
+        }
+        if (orchestratorBaseUrl.isBlank() || (strictBaseUrlRequired && orchestratorBaseUrl.contains("localhost"))) {
+            return unavailable("GOVERNANCE_URL_UNCONFIGURED",
+                    "Orchestrator base URL is missing or invalid for this environment; refusing governed HTTP_CALL");
         }
         if (internalServiceAuthToken.isBlank()) {
             return unavailable("GOVERNANCE_AUTH_UNCONFIGURED",
