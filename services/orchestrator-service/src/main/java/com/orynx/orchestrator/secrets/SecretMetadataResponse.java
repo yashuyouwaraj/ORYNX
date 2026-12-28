@@ -15,8 +15,13 @@ import java.time.Instant;
 public class SecretMetadataResponse {
 
     private Long id;
+    private Long orgId;
     private String secretKey;
     private Integer keyVersion;
+    private Instant expiresAt;
+    private Instant revokedAt;
+    private Instant lastUsedAt;
+    private boolean active;
     private Instant createdAt;
     private Instant updatedAt;
 }

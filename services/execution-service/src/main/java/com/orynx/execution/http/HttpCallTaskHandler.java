@@ -22,6 +22,7 @@ import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.net.URI;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.ZonedDateTime;
@@ -277,6 +278,14 @@ public class HttpCallTaskHandler implements TaskHandler {
                 if (status == 303 || ((status == 301 || status == 302) && "POST".equals(currentMethod))) {
                     currentMethod = "GET";
                     currentBody = null;
+                    currentHeaders.entrySet().removeIf(e -> {
+                        String lower = e.getKey().toLowerCase(Locale.ROOT);
+                        return lower.equals("content-type")
+                                || lower.equals("content-length")
+                                || lower.equals("content-encoding")
+                                || lower.equals("content-language")
+                                || lower.equals("content-location");
+                    });
                 }
                 target = nextTarget;
                 continue;
@@ -879,7 +888,7 @@ public class HttpCallTaskHandler implements TaskHandler {
         Map<String, String> headers = new LinkedHashMap<>();
         if (rawHeaders instanceof Map<?, ?> map) {
             for (Map.Entry<?, ?> entry : map.entrySet()) {
-                String key = String.valueOf(entry.getKey()).trim();
+                String key = entry.getKey() != null ? String.valueOf(entry.getKey()) : "";
                 String val = entry.getValue() != null ? String.valueOf(entry.getValue()) : "";
                 String resolvedVal = DagDataflowResolver.resolveTemplateString(
                         val,
@@ -947,11 +956,73 @@ public class HttpCallTaskHandler implements TaskHandler {
         }
         String safe = text;
         for (String secret : resolvedSecrets) {
-            if (secret != null && !secret.isEmpty()) {
-                safe = safe.replace(secret, "[REDACTED]");
+            if (secret == null || secret.isEmpty()) {
+                continue;
+            }
+            // Literal secret match (always)
+            safe = safe.replace(secret, "[REDACTED]");
+            if (secret.length() >= 4) {
+                // URL-encoded variants (+ and %20 spaces, upper and lower percent-hex)
+                String urlPlus = URLEncoder.encode(secret, StandardCharsets.UTF_8);
+                String urlPct20 = urlPlus.replace("+", "%20");
+                safe = replaceIfDistinct(safe, urlPlus);
+                safe = replaceIfDistinct(safe, urlPct20);
+                safe = replacePercentHexCaseInsensitive(safe, urlPlus);
+                safe = replacePercentHexCaseInsensitive(safe, urlPct20);
+
+                // Base64 / Base64URL variants (padded and unpadded)
+                byte[] bytes = secret.getBytes(StandardCharsets.UTF_8);
+                String b64 = Base64.getEncoder().encodeToString(bytes);
+                String b64NoPad = Base64.getEncoder().withoutPadding().encodeToString(bytes);
+                String b64Url = Base64.getUrlEncoder().encodeToString(bytes);
+                String b64UrlNoPad = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+                safe = replaceIfDistinct(safe, b64);
+                safe = replaceIfDistinct(safe, b64NoPad);
+                safe = replaceIfDistinct(safe, b64Url);
+                safe = replaceIfDistinct(safe, b64UrlNoPad);
+
+                // JSON-escaped variants (quotes, backslashes, control chars, optional \/ slash escape)
+                try {
+                    String jsonQuoted = JSON_MAPPER.writeValueAsString(secret);
+                    if (jsonQuoted.length() >= 2) {
+                        String jsonEscaped = jsonQuoted.substring(1, jsonQuoted.length() - 1);
+                        safe = replaceIfDistinct(safe, jsonEscaped);
+                        if (jsonEscaped.contains("/")) {
+                            safe = replaceIfDistinct(safe, jsonEscaped.replace("/", "\\/"));
+                        }
+                    }
+                } catch (Exception ignored) {
+                    // Never fail redaction on unexpected serialization issue
+                }
             }
         }
         return ExecutionObservabilitySanitizer.redactSensitiveText(safe);
+    }
+
+    private String replaceIfDistinct(String input, String needle) {
+        if (needle == null || needle.length() < 4 || !input.contains(needle)) {
+            return input;
+        }
+        return input.replace(needle, "[REDACTED]");
+    }
+
+    private String replacePercentHexCaseInsensitive(String input, String urlEncoded) {
+        if (urlEncoded == null || !urlEncoded.contains("%")) {
+            return input;
+        }
+        String lowerHex = lowercasePercentHex(urlEncoded);
+        return replaceIfDistinct(input, lowerHex);
+    }
+
+    private String lowercasePercentHex(String encoded) {
+        char[] chars = encoded.toCharArray();
+        for (int i = 0; i + 2 < chars.length; i++) {
+            if (chars[i] == '%') {
+                chars[i + 1] = Character.toLowerCase(chars[i + 1]);
+                chars[i + 2] = Character.toLowerCase(chars[i + 2]);
+            }
+        }
+        return new String(chars);
     }
 
     private void recordSpanAndMetrics(String method, String host, int statusCode) {
@@ -1010,23 +1081,48 @@ public class HttpCallTaskHandler implements TaskHandler {
     }
 
     private String formatHostHeader(SsrfProtectionValidator.ValidatedTarget target) {
+        String host = target.originalHost();
+        if (host == null || host.isBlank()) {
+            throw new IllegalArgumentException("Invalid HTTP Host header");
+        }
+        for (int i = 0; i < host.length(); i++) {
+            char c = host.charAt(i);
+            if (c <= 0x20 || c == 0x7F) {
+                throw new IllegalArgumentException("Invalid character in HTTP Host header");
+            }
+        }
+        String formattedHost = (host.contains(":") && !(host.startsWith("[") && host.endsWith("]")))
+                ? "[" + host + "]"
+                : host;
         boolean defaultPort = (target.https() && target.port() == 443) || (!target.https() && target.port() == 80);
-        return defaultPort ? target.originalHost() : target.originalHost() + ":" + target.port();
+        return defaultPort ? formattedHost : formattedHost + ":" + target.port();
     }
 
     private String sanitizeHeaderToken(String raw) {
-        if (raw == null || raw.contains("\r") || raw.contains("\n") || raw.contains(":")) {
+        if (raw == null || raw.isEmpty()) {
             throw new IllegalArgumentException("Invalid HTTP header name");
         }
-        return raw.trim();
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            if (c <= 0x20 || c == 0x7F || c == ':') {
+                throw new IllegalArgumentException("Invalid HTTP header name");
+            }
+        }
+        if (!HTTP_TOKEN_PATTERN.matcher(raw).matches()) {
+            throw new IllegalArgumentException("Invalid HTTP header name token");
+        }
+        return raw;
     }
 
     private String sanitizeHeaderValue(String raw) {
         if (raw == null) {
             return "";
         }
-        if (raw.contains("\r") || raw.contains("\n")) {
-            throw new IllegalArgumentException("Invalid HTTP header value (CRLF injection blocked)");
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            if ((c < 0x20 && c != '\t') || c == 0x7F) {
+                throw new IllegalArgumentException("Invalid HTTP header value (control/CRLF injection blocked)");
+            }
         }
         return raw;
     }

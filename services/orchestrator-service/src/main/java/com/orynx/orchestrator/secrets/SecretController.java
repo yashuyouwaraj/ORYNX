@@ -25,14 +25,30 @@ public class SecretController {
     }
 
     @GetMapping
-    public List<SecretMetadataResponse> listSecrets() {
-        return secretService.listSecrets(UserContext.getUserId());
+    public List<SecretMetadataResponse> listSecrets(@RequestParam(value = "orgId", required = false) Long orgId) {
+        return orgId != null
+                ? secretService.listSecrets(UserContext.getUserId(), orgId)
+                : secretService.listSecrets(UserContext.getUserId());
+    }
+
+    @PostMapping("/{id}/revoke")
+    public ResponseEntity<SecretMetadataResponse> revokeSecret(@PathVariable Long id) {
+        return ResponseEntity.ok(secretService.revokeSecret(id, UserContext.getUserId()));
     }
 
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> deleteSecret(@PathVariable Long id) {
         secretService.deleteSecret(id, UserContext.getUserId());
         return ResponseEntity.noContent().build();
+    }
+
+    @ExceptionHandler(SecretAccessDeniedException.class)
+    public ResponseEntity<Map<String, Object>> handleAccessDenied(SecretAccessDeniedException ex) {
+        return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of(
+                "status", 403,
+                "error", "Forbidden",
+                "message", "Access denied for organization scope"
+        ));
     }
 
     @ExceptionHandler(SecretNotFoundException.class)

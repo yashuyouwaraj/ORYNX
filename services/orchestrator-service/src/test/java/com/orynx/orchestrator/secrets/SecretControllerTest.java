@@ -147,4 +147,39 @@ class SecretControllerTest {
         assertThat(body).doesNotContain("super-secret-value");
         assertThat(body).doesNotContain("crypto failure details");
     }
+
+    @Test
+    void revokeEndpointAndOrgScopeAccessDeniedReturnExpectedStatusesWithoutLeakage() throws Exception {
+        SecretMetadataResponse revoked = SecretMetadataResponse.builder()
+                .id(10L)
+                .secretKey("STRIPE_KEY")
+                .keyVersion(1)
+                .active(false)
+                .revokedAt(Instant.parse("2026-12-28T12:00:00Z"))
+                .createdAt(Instant.parse("2026-01-01T00:00:00Z"))
+                .updatedAt(Instant.parse("2026-12-28T12:00:00Z"))
+                .build();
+
+        when(secretService.revokeSecret(10L, 7L)).thenReturn(revoked);
+        MvcResult revRes = mockMvc.perform(post("/api/v1/secrets/10/revoke"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(10))
+                .andExpect(jsonPath("$.active").value(false))
+                .andExpect(jsonPath("$.revokedAt").exists())
+                .andReturn();
+        assertThat(revRes.getResponse().getContentAsString())
+                .doesNotContain("encryptedValue")
+                .doesNotContain("\"iv\"");
+
+        when(secretService.revokeSecret(42L, 7L)).thenThrow(new SecretNotFoundException("Secret not found"));
+        mockMvc.perform(post("/api/v1/secrets/42/revoke"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.message").value("Secret not found"));
+
+        when(secretService.listSecrets(7L, 99L)).thenThrow(new SecretAccessDeniedException("Access denied"));
+        mockMvc.perform(get("/api/v1/secrets").param("orgId", "99"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.status").value(403))
+                .andExpect(jsonPath("$.message").value("Access denied for organization scope"));
+    }
 }

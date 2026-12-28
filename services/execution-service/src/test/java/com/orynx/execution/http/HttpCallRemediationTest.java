@@ -770,4 +770,188 @@ class HttpCallRemediationTest {
             assertThat(originABody.get()).isEqualTo("{\"apiKey\":\"sk-secret-value-123\"}");
         }
     }
+
+    @Test
+    void ws1_postToGetRedirectRemovesStaleContentTypeAndMetadataHeaders() throws Exception {
+        HttpCallTaskHandler handler = newHandler(0, false, null);
+        for (int statusCode : new int[]{301, 302, 303}) {
+            originBHeaders.set(null);
+            TaskHandlerResult res = handler.execute(TaskHandlerContext.builder()
+                    .workflowId(94L).runExecutionId(601L).userId(7L).generation(1L)
+                    .taskKey("redir-ct-" + statusCode)
+                    .taskType("HTTP_CALL").timeoutMs(5000L)
+                    .config(Map.of(
+                            "method", "POST",
+                            "url", "http://origin-a.mock.local:" + portA + "/redirect-cross/" + statusCode,
+                            "headers", Map.of(
+                                    "Content-Type", "application/json",
+                                    "Content-Encoding", "gzip",
+                                    "Content-Language", "en-US",
+                                    "X-Trace-Note", "keep-me"
+                            ),
+                            "body", "{\"event\":\"public\"}"
+                    )).build());
+
+            assertThat(res.isSuccess()).as("Redirect %d should succeed", statusCode).isTrue();
+            assertThat(originBMethod.get()).isEqualTo("GET");
+            Map<String, String> seen = new LinkedHashMap<>();
+            originBHeaders.get().forEach((k, v) -> seen.put(k.toLowerCase(java.util.Locale.ROOT), v));
+            assertThat(seen).doesNotContainKeys("content-type", "content-encoding", "content-language", "content-location");
+            assertThat(seen.get("x-trace-note")).isEqualTo("keep-me");
+        }
+    }
+
+    @Test
+    void ws1_formatsIpv6HostHeaderWithBracketsAndStripsCallerHost() throws Exception {
+        AtomicReference<String> seenHost = new AtomicReference<>();
+        try (ServerSocket serverSocket = new ServerSocket(0, 10, InetAddress.getLoopbackAddress())) {
+            int rawPort = serverSocket.getLocalPort();
+            rawServerPool.submit(() -> {
+                try (Socket client = serverSocket.accept()) {
+                    java.io.BufferedReader br = new java.io.BufferedReader(
+                            new java.io.InputStreamReader(client.getInputStream(), StandardCharsets.ISO_8859_1));
+                    String line;
+                    while ((line = br.readLine()) != null && !line.isEmpty()) {
+                        if (line.toLowerCase(java.util.Locale.ROOT).startsWith("host:")) {
+                            seenHost.set(line.substring(5).trim());
+                        }
+                    }
+                    String resp = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
+                    client.getOutputStream().write(resp.getBytes(StandardCharsets.ISO_8859_1));
+                    client.getOutputStream().flush();
+                } catch (IOException ignored) {
+                }
+            });
+
+            HttpExecutionProperties props = new HttpExecutionProperties();
+            SsrfProtectionValidator v6Validator = new SsrfProtectionValidator(props) {
+                @Override
+                public ValidatedTarget validateUrl(String rawUrl) {
+                    URI u = URI.create(rawUrl);
+                    return new ValidatedTarget(u, "2606:2800:220:1:248:1893:25c8:1946", rawPort, InetAddress.getLoopbackAddress(), false);
+                }
+            };
+            HttpCallTaskHandler handler = new HttpCallTaskHandler(v6Validator, props, null);
+            TaskHandlerResult res = handler.execute(TaskHandlerContext.builder()
+                    .workflowId(95L).runExecutionId(602L).userId(7L).generation(1L)
+                    .taskKey("ipv6-host").taskType("HTTP_CALL").timeoutMs(5000L)
+                    .config(Map.of(
+                            "method", "GET",
+                            "url", "http://[2606:2800:220:1:248:1893:25c8:1946]:" + rawPort + "/",
+                            "headers", Map.of("Host", "evil.spoofed.example")
+                    )).build());
+
+            assertThat(res.isSuccess()).isTrue();
+            assertThat(seenHost.get()).isEqualTo("[2606:2800:220:1:248:1893:25c8:1946]:" + rawPort);
+        }
+    }
+
+    @Test
+    void ws1_rejectsInvalidHeaderTokensAndControlChars() throws Exception {
+        HttpCallTaskHandler handler = newHandler(0, false, null);
+        String[] badNames = {"X-Bad Header", "X-Bad\r\n", "X-Bad\0", "X-Bad:foo", "X-Bad\tName", " X-Leading"};
+        for (String name : badNames) {
+            TaskHandlerResult res = handler.execute(TaskHandlerContext.builder()
+                    .workflowId(96L).runExecutionId(603L).userId(7L).generation(1L)
+                    .taskKey("bad-hdr").taskType("HTTP_CALL").timeoutMs(5000L)
+                    .config(Map.of(
+                            "method", "GET",
+                            "url", "http://origin-a.mock.local:" + portA + "/echo",
+                            "headers", Map.of(name, "value")
+                    )).build());
+            assertThat(res.isSuccess()).as("Header name '%s' must be rejected", name).isFalse();
+            assertThat(res.isRetryable()).isFalse();
+        }
+
+        String[] badValues = {"val\0ue", "val\rue", "val\nue", "val\u007fue"};
+        for (String val : badValues) {
+            TaskHandlerResult res = handler.execute(TaskHandlerContext.builder()
+                    .workflowId(96L).runExecutionId(604L).userId(7L).generation(1L)
+                    .taskKey("bad-val").taskType("HTTP_CALL").timeoutMs(5000L)
+                    .config(Map.of(
+                            "method", "GET",
+                            "url", "http://origin-a.mock.local:" + portA + "/echo",
+                            "headers", Map.of("X-Ok", val)
+                    )).build());
+            assertThat(res.isSuccess()).as("Control char header value must be rejected").isFalse();
+            assertThat(res.isRetryable()).isFalse();
+        }
+    }
+
+    @Test
+    void ws1_redactsUrlBase64AndJsonEscapedSecretEchoesWithoutCorruptingOutput() throws Exception {
+        String complexSecret = "sk/test+\"a=b\"&c 1";
+        String urlPlus = java.net.URLEncoder.encode(complexSecret, StandardCharsets.UTF_8);
+        StringBuilder lowerBuilder = new StringBuilder();
+        char[] chars = urlPlus.replace("+", "%20").toCharArray();
+        for (int i = 0; i < chars.length; i++) {
+            if (chars[i] == '%' && i + 2 < chars.length) {
+                lowerBuilder.append('%')
+                        .append(Character.toLowerCase(chars[i + 1]))
+                        .append(Character.toLowerCase(chars[i + 2]));
+                i += 2;
+            } else {
+                lowerBuilder.append(chars[i]);
+            }
+        }
+        String urlPct20Lower = lowerBuilder.toString();
+        String b64 = java.util.Base64.getEncoder().encodeToString(complexSecret.getBytes(StandardCharsets.UTF_8));
+        String b64NoPad = java.util.Base64.getEncoder().withoutPadding().encodeToString(complexSecret.getBytes(StandardCharsets.UTF_8));
+        String jsonEsc = new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(complexSecret);
+        jsonEsc = jsonEsc.substring(1, jsonEsc.length() - 1);
+        String jsonSlashEsc = jsonEsc.replace("/", "\\/");
+
+        String responsePayload = String.format(
+                "{\"ok\":true,\"lit\":\"%s\",\"u1\":\"%s\",\"u2\":\"%s\",\"b1\":\"%s\",\"b2\":\"%s\",\"j1\":\"%s\",\"j2\":\"%s\"}",
+                "keep-safe-data",
+                urlPlus,
+                urlPct20Lower,
+                b64,
+                b64NoPad,
+                jsonEsc,
+                jsonSlashEsc
+        );
+
+        originAServer.createContext("/echo-encoded", ex -> {
+            byte[] resp = responsePayload.getBytes(StandardCharsets.UTF_8);
+            ex.sendResponseHeaders(200, resp.length);
+            try (OutputStream os = ex.getResponseBody()) {
+                os.write(resp);
+            }
+        });
+
+        HttpExecutionProperties props = new HttpExecutionProperties();
+        SsrfProtectionValidator validator = new SsrfProtectionValidator(props) {
+            @Override
+            public ValidatedTarget validateUri(URI u) {
+                return new ValidatedTarget(u, "origin-a.mock.local", portA, InetAddress.getLoopbackAddress(), false);
+            }
+        };
+        HttpCallTaskHandler handler = new HttpCallTaskHandler(
+                validator,
+                props,
+                (uid, key) -> Optional.of(complexSecret)
+        );
+
+        TaskHandlerResult res = handler.execute(TaskHandlerContext.builder()
+                .workflowId(97L).runExecutionId(605L).userId(7L).generation(1L)
+                .taskKey("redact-enc").taskType("HTTP_CALL").timeoutMs(5000L)
+                .config(Map.of(
+                        "method", "GET",
+                        "url", "http://origin-a.mock.local:" + portA + "/echo-encoded",
+                        "headers", Map.of("X-Secret", "{{secret:COMPLEX}}")
+                )).build());
+
+        assertThat(res.isSuccess()).isTrue();
+        String body = String.valueOf(res.getOutput().get("body"));
+        assertThat(body).contains("keep-safe-data");
+        assertThat(body).contains("[REDACTED]");
+        assertThat(body).doesNotContain(complexSecret);
+        assertThat(body).doesNotContain(urlPlus);
+        assertThat(body).doesNotContain(urlPct20Lower);
+        assertThat(body).doesNotContain(b64);
+        assertThat(body).doesNotContain(b64NoPad);
+        assertThat(body).doesNotContain(jsonEsc);
+        assertThat(body).doesNotContain(jsonSlashEsc);
+    }
 }

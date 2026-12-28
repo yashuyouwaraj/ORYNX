@@ -732,6 +732,11 @@ public class DagValidator {
         if (!(rawUrl instanceof String urlStr) || urlStr.isBlank()) {
             throw new IllegalArgumentException("HTTP_CALL task '" + key + "' requires a non-blank 'url'");
         }
+        if (containsSecretPlaceholderInUrl(urlStr)) {
+            throw new IllegalArgumentException(
+                    "HTTP_CALL task '" + key + "' URL must not contain secret placeholders"
+            );
+        }
         String urlForStaticCheck = urlStr.trim()
                 .replaceAll("\\{\\{tasks\\.[^}]+\\}\\}", "placeholder")
                 .replaceAll("\\{\\{input\\.[^}]+\\}\\}", "placeholder")
@@ -1088,6 +1093,35 @@ public class DagValidator {
                 if (containsSecretPlaceholderSyntax(item)) {
                     return true;
                 }
+            }
+        }
+        return false;
+    }
+
+    private static boolean containsSecretPlaceholderInUrl(String rawUrl) {
+        if (rawUrl == null || rawUrl.isEmpty()) {
+            return false;
+        }
+        String candidate = rawUrl;
+        for (int pass = 0; pass <= 2; pass++) {
+            String lower = candidate.toLowerCase(Locale.ROOT);
+            if (lower.contains("{{secret:") || lower.contains("{{secret%3a")) {
+                return true;
+            }
+            if (!candidate.contains("%")) {
+                break;
+            }
+            try {
+                String decoded = java.net.URLDecoder.decode(
+                        candidate.replace("+", "%2B"),
+                        StandardCharsets.UTF_8
+                );
+                if (decoded.equals(candidate)) {
+                    break;
+                }
+                candidate = decoded;
+            } catch (IllegalArgumentException ignored) {
+                break;
             }
         }
         return false;

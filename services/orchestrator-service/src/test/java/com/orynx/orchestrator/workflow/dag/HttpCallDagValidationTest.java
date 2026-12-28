@@ -64,6 +64,29 @@ class HttpCallDagValidationTest {
     }
 
     @Test
+    void rejectsSecretPlaceholdersInUrlIncludingEncodedAndMalformedVariants() {
+        String[] badUrls = {
+                "https://{{secret:API_HOST}}/v1/items",
+                "https://api.example.com/v1/{{secret:API_KEY}}",
+                "https://api.example.com/v1/items?token={{secret:API_KEY}}",
+                "https://api.example.com/v1/items?token=%7B%7Bsecret%3AAPI_KEY%7D%7D",
+                "https://api.example.com/v1/items?token=%7b%7BSeCrEt:API_KEY%7d%7D",
+                "https://api.example.com/v1/items?token=%257b%257bsecret%253aAPI_KEY%257d%257d",
+                "https://api.example.com/v1/items?token={{secret:API_KEY",
+                "https://api.example.com/v1/items?token={{secret:bad key!}}"
+        };
+        for (String url : badUrls) {
+            assertThatThrownBy(() -> validator.validateAndNormalize(List.of(
+                    CreateWorkflowTaskRequest.builder().taskKey("hs").name("SecretUrl").taskType("HTTP_CALL")
+                            .dependsOn(List.of()).config(Map.of("url", url)).build()
+            )))
+                    .as("Expected URL secret placeholder rejection for %s", url)
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("URL must not contain secret placeholders");
+        }
+    }
+
+    @Test
     void startWorkflowPropagatesUserIdWithoutPlaintextSecrets() {
         WorkflowRepository wfRepo = mock(WorkflowRepository.class);
         WorkflowTaskRepository taskRepo = mock(WorkflowTaskRepository.class);

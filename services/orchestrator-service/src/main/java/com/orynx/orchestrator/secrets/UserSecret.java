@@ -32,6 +32,9 @@ public class UserSecret {
     @Column(name = "user_id", nullable = false)
     private Long userId;
 
+    @Column(name = "org_id")
+    private Long orgId;
+
     @Column(name = "secret_key", nullable = false, length = 64)
     private String secretKey;
 
@@ -44,6 +47,15 @@ public class UserSecret {
     @Column(name = "key_version", nullable = false)
     @Builder.Default
     private Integer keyVersion = 1;
+
+    @Column(name = "expires_at")
+    private Instant expiresAt;
+
+    @Column(name = "revoked_at")
+    private Instant revokedAt;
+
+    @Column(name = "last_used_at")
+    private Instant lastUsedAt;
 
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;

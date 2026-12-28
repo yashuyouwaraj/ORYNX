@@ -20,4 +20,16 @@ public class HttpExecutionProperties {
     private String allowedHosts = "";
 
     private String blockedHosts = "";
+
+    /**
+     * Comma-separated allowed destination TCP ports (1..65535).
+     * Defaults to "80,443" in docker/development; production/staging profiles default to "443".
+     */
+    private String allowedPorts = "80,443";
+
+    /**
+     * When true (forced on in prod/staging profiles), an empty allowedHosts list fails closed
+     * instead of allowing unrestricted public egress.
+     */
+    private boolean failClosedEmptyAllowlist = false;
 }

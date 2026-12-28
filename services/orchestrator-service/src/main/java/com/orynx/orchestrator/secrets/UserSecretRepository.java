@@ -11,6 +11,8 @@ public interface UserSecretRepository extends JpaRepository<UserSecret, Long> {
 
     List<UserSecret> findByUserIdOrderBySecretKeyAsc(Long userId);
 
+    List<UserSecret> findByOrgIdOrderBySecretKeyAsc(Long orgId);
+
     Optional<UserSecret> findByUserIdAndSecretKey(Long userId, String secretKey);
 
     Optional<UserSecret> findByIdAndUserId(Long id, Long userId);
