@@ -219,4 +219,34 @@ class MicrosoftGraphConnectorTest {
         assertThat(out.toString()).doesNotContain("ms-secret-tok");
         verify(eventRecorder).record(any());
     }
+
+    @Test
+    void oauthState_usesRedisAtomicallyFailsClosedAndRejectsMalformedBase64() {
+        MicrosoftOAuthService oauth = new MicrosoftOAuthService(
+                "cid", "csec", "tenant-1", "http://localhost/cb", "state-secret-123456",
+                credentialService, connectionRepository
+        );
+        assertThatThrownBy(() -> oauth.verifyState("!!!bad-b64!!!.deadbeef"))
+                .isInstanceOf(ConnectorUnauthorizedException.class);
+
+        org.springframework.data.redis.core.StringRedisTemplate redis = mock(org.springframework.data.redis.core.StringRedisTemplate.class);
+        @SuppressWarnings("unchecked")
+        org.springframework.data.redis.core.ValueOperations<String, String> ops = mock(org.springframework.data.redis.core.ValueOperations.class);
+        when(redis.opsForValue()).thenReturn(ops);
+        oauth.setRedisTemplate(redis);
+
+        String state = oauth.signState(7L, "tenant-1", (System.currentTimeMillis() / 1000) + 300);
+        when(ops.setIfAbsent(startsWith("orynx:oauth:state:nonce:microsoft:"), eq("1"), any(java.time.Duration.class)))
+                .thenReturn(Boolean.TRUE)
+                .thenReturn(Boolean.FALSE)
+                .thenThrow(new RuntimeException("redis down"));
+
+        assertThat(oauth.verifyAndConsumeState(state).userId()).isEqualTo(7L);
+        assertThatThrownBy(() -> oauth.verifyAndConsumeState(state))
+                .isInstanceOf(ConnectorUnauthorizedException.class)
+                .hasMessageContaining("already been used");
+        assertThatThrownBy(() -> oauth.verifyAndConsumeState(state))
+                .isInstanceOf(ConnectorUnauthorizedException.class)
+                .hasMessageContaining("unavailable");
+    }
 }

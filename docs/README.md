@@ -40,6 +40,7 @@ Central navigation for ORYNX architecture, APIs, environment setup, security, op
 | --- | --- |
 | [API_ENDPOINTS.md](./API_ENDPOINTS.md) | REST and WebSocket API reference across gateway and backend services |
 | [IDENTITY_AND_ACCESS_SECURITY.md](./IDENTITY_AND_ACCESS_SECURITY.md) | RS256 JWT authentication, JWKS, RBAC, and tenant isolation |
+| [SECURITY_REMEDIATION_AND_ROTATION_PLAN.md](./SECURITY_REMEDIATION_AND_ROTATION_PLAN.md) | Redis/PostgreSQL credential rotation and Git-history cleanup plan (awaiting authorization) |
 
 ---
 

@@ -43,6 +43,13 @@ public class ConnectorService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private MicrosoftOAuthService microsoftOAuthService;
 
+    @org.springframework.beans.factory.annotation.Value("${orynx.connectors.hitl.strict-action-hash-binding:false}")
+    private boolean strictActionHashBinding;
+
+    void setStrictActionHashBinding(boolean strictActionHashBinding) {
+        this.strictActionHashBinding = strictActionHashBinding;
+    }
+
     void setHumanWaitRepository(com.orynx.orchestrator.hitl.HumanWaitRepository humanWaitRepository) {
         this.humanWaitRepository = humanWaitRepository;
     }
@@ -183,7 +190,7 @@ public class ConnectorService {
 
     @Transactional
     public ConnectorDtos.ConnectionResponse completeGoogleOAuthCallback(String code, String state) {
-        GoogleOAuthService.OAuthStatePayload statePayload = googleOAuthService.verifyState(state);
+        GoogleOAuthService.OAuthStatePayload statePayload = googleOAuthService.verifyAndConsumeState(state);
         GoogleOAuthService.OAuthTokenResult tokens = googleOAuthService.exchangeAuthorizationCode(code, statePayload.provider());
 
         ConnectorConnection conn = connectionRepository
@@ -545,11 +552,20 @@ public class ConnectorService {
             Map<String, Object> decision = parseMap(wait.getDecisionPayloadJson());
             Object approvedOp = decision.get("approvedOperation");
             Object approvedHash = decision.get("approvedActionHash");
+            boolean hasOp = approvedOp != null && !String.valueOf(approvedOp).isBlank();
+            boolean hasHash = approvedHash != null && !String.valueOf(approvedHash).isBlank();
+            if (strictActionHashBinding && (!hasOp || !hasHash)) {
+                continue;
+            }
             if (approvedOp != null && !operation.equals(String.valueOf(approvedOp))) {
                 continue;
             }
             if (approvedHash != null && !expectedHash.equals(String.valueOf(approvedHash))) {
                 continue;
+            }
+            if (!hasOp || !hasHash) {
+                log.warn("Accepted legacy HITL approval without full action-hash binding: waitId={}, executionId={}, operation={}, hasOp={}, hasHash={}",
+                        wait.getId(), executionId, operation, hasOp, hasHash);
             }
             return;
         }

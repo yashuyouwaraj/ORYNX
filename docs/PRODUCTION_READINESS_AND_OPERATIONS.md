@@ -123,3 +123,12 @@ All services in `docker-compose.yml` declare parameterized `mem_limit` and `cpus
 | Service outage | [ServiceUnavailable.md](./runbooks/ServiceUnavailable.md) |
 | Telemetry pipeline, Collector & cardinality | [ObservabilityTelemetryPipelineFailure.md](./runbooks/ObservabilityTelemetryPipelineFailure.md), [ObservabilityCardinalityAndVolume.md](./runbooks/ObservabilityCardinalityAndVolume.md), [ObservabilityTraceInvestigation.md](./runbooks/ObservabilityTraceInvestigation.md) |
 | Resilience experiment cleanup failure & quarantine | [ResilienceExperimentCleanupFailed.md](./runbooks/ResilienceExperimentCleanupFailed.md) |
+
+---
+
+## 6. Phase 12 Maturity & External Dependency Status
+
+- **Security & Alerting:** Prometheus loads `42` alert rules (including `CircuitBreakerOpen`, `JwtValidationFailureSpike`, `AuthLoginFailureSpike`) and `81` SLI recording rules. Google and Microsoft OAuth flows enforce single-use HMAC-signed CSRF state nonces with malformed-state rejection.
+- **Pending Security Operations:** Live rotation of `REDIS_PASSWORD`, `POSTGRES_PASSWORD`, and `POSTGRES_MONITOR_PASSWORD` plus Git-history cleanup on `origin` remain documented in [SECURITY_REMEDIATION_AND_ROTATION_PLAN.md](./SECURITY_REMEDIATION_AND_ROTATION_PLAN.md) (`AWAITING AUTHORIZATION`).
+- **Optional Exporters:** `postgres-exporter`, `redis-exporter`, and `kafka-exporter` remain stopped on memory-constrained local hosts (`< 2.5 GB` free RAM). Enable in staging/production.
+- **Microsoft Graph / OneDrive:** Status: `DEVELOPMENT` | Implementation: `PRESENT` | Live integration: `DEFERRED` (no Microsoft subscription or Entra application credentials are available).

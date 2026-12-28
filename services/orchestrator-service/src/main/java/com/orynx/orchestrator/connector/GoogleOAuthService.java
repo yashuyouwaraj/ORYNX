@@ -67,7 +67,14 @@ public class GoogleOAuthService {
     private final String frontendRedirectBase;
     private final ConnectorCredentialService credentialService;
     private final ConnectorConnectionRepository connectionRepository;
+    private final java.util.concurrent.ConcurrentHashMap<String, Long> consumedNonces = new java.util.concurrent.ConcurrentHashMap<>();
+    private org.springframework.data.redis.core.StringRedisTemplate redisTemplate;
     private HttpExecutor httpExecutor;
+
+    @Autowired(required = false)
+    void setRedisTemplate(org.springframework.data.redis.core.StringRedisTemplate redisTemplate) {
+        this.redisTemplate = redisTemplate;
+    }
 
     @Autowired
     public GoogleOAuthService(
@@ -178,18 +185,72 @@ public class GoogleOAuthService {
                 expectedSig.getBytes(StandardCharsets.UTF_8))) {
             throw new ConnectorUnauthorizedException("Invalid OAuth state signature");
         }
-        String decoded = new String(Base64.getUrlDecoder().decode(encodedPayload), StandardCharsets.UTF_8);
-        String[] fields = decoded.split(":", 4);
-        if (fields.length != 4) {
+        String decoded;
+        Long userId;
+        ConnectorProviderType provider;
+        long expiresAt;
+        String nonce;
+        try {
+            decoded = new String(Base64.getUrlDecoder().decode(encodedPayload), StandardCharsets.UTF_8);
+            String[] fields = decoded.split(":", 4);
+            if (fields.length != 4) {
+                throw new ConnectorUnauthorizedException("Malformed OAuth state payload");
+            }
+            userId = Long.parseLong(fields[0]);
+            provider = ConnectorProviderType.valueOf(fields[1]);
+            expiresAt = Long.parseLong(fields[2]);
+            nonce = fields[3];
+        } catch (ConnectorUnauthorizedException e) {
+            throw e;
+        } catch (IllegalArgumentException e) {
             throw new ConnectorUnauthorizedException("Malformed OAuth state payload");
         }
-        Long userId = Long.parseLong(fields[0]);
-        ConnectorProviderType provider = ConnectorProviderType.valueOf(fields[1]);
-        long expiresAt = Long.parseLong(fields[2]);
         if (Instant.now().getEpochSecond() > expiresAt) {
             throw new ConnectorUnauthorizedException("OAuth state has expired");
         }
-        return new OAuthStatePayload(userId, provider, expiresAt, fields[3]);
+        return new OAuthStatePayload(userId, provider, expiresAt, nonce);
+    }
+
+    /**
+     * Verifies signature, expiry, and consumes the nonce so a Google OAuth callback state cannot be replayed.
+     * Uses atomic Redis SET NX EX when Redis is available for multi-instance replay protection (fail-closed on Redis error).
+     */
+    public OAuthStatePayload verifyAndConsumeState(String state) {
+        OAuthStatePayload payload = verifyState(state);
+        long now = Instant.now().getEpochSecond();
+        if (redisTemplate != null) {
+            long ttlSec = Math.max(1L, payload.expiresAtEpochSec() - now);
+            String key = "orynx:oauth:state:nonce:google:" + sha256Hex(payload.nonce());
+            try {
+                Boolean acquired = redisTemplate.opsForValue().setIfAbsent(key, "1", Duration.ofSeconds(ttlSec));
+                if (!Boolean.TRUE.equals(acquired)) {
+                    throw new ConnectorUnauthorizedException("OAuth state has already been used");
+                }
+                return payload;
+            } catch (ConnectorUnauthorizedException e) {
+                throw e;
+            } catch (Exception e) {
+                log.error("Failed to check Google OAuth state nonce in Redis: {}", sanitizeError(e.getMessage()));
+                throw new ConnectorUnauthorizedException("OAuth state replay protection unavailable");
+            }
+        }
+        consumedNonces.entrySet().removeIf(e -> e.getValue() < now);
+        if (consumedNonces.size() >= 10_000) {
+            throw new ConnectorUnauthorizedException("Google OAuth state replay cache saturated");
+        }
+        if (consumedNonces.putIfAbsent(payload.nonce(), payload.expiresAtEpochSec()) != null) {
+            throw new ConnectorUnauthorizedException("OAuth state has already been used");
+        }
+        return payload;
+    }
+
+    private static String sha256Hex(String value) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            return HexFormat.of().formatHex(md.digest(value.getBytes(StandardCharsets.UTF_8)));
+        } catch (Exception e) {
+            throw new IllegalStateException("SHA-256 unavailable", e);
+        }
     }
 
     public OAuthTokenResult exchangeAuthorizationCode(String code, ConnectorProviderType provider) {

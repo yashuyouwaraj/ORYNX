@@ -266,7 +266,7 @@ aware HA implementations.
   - Monitoring endpoints bind exclusively to host loopback (`127.0.0.1`): Grafana on `http://127.0.0.1:3001`, Prometheus on `http://127.0.0.1:9090`, Alertmanager on `http://127.0.0.1:9093`, and Tempo on `http://127.0.0.1:3200`.
   - Alertmanager defaults `ALERTMANAGER_WEBHOOK_URL` to empty (`""`), running in local UI/API mode without external webhook delivery until an explicit `http://` or `https://` URL is configured (whitespace-only or malformed URLs fail fast on startup). Resource limits are configurable via `ALERTMANAGER_MEM_LIMIT` (`128m`) and `ALERTMANAGER_CPU_LIMIT` (`0.25`), and Prometheus retention defaults to `PROMETHEUS_RETENTION_TIME=35d` / `PROMETHEUS_RETENTION_SIZE=10GB`.
   - Backend services expose Prometheus metrics on port `9100` (`/metrics`) bound strictly to their `orynx-monitoring` (`172.29.22.0/24`) interface IP (unreachable from `frontend` on `orynx-edge`), preserving Actuator `health`-only boundaries on ports `8080`–`8084`.
-  - `postgres-exporter` authenticates using the least-privilege `orynx_monitor` role (`pg_monitor`, `NOSUPERUSER`) provisioned via `monitoring/postgres/ensure-monitoring-user.sh`.
+  - `postgres-exporter` authenticates using the least-privilege `orynx_monitor` role (`pg_monitor`, `NOSUPERUSER`) provisioned via `monitoring/postgres/ensure-monitoring-user.sh`. `POSTGRES_MONITOR_PASSWORD` must be a strong CSPRNG secret distinct from the username/default.
   - OpenTelemetry Java Agent (`v2.11.0`, SHA-256 verified at image build time) is controlled via `OTEL_JAVAAGENT_ENABLED` (default `true`) and `OTEL_TRACES_SAMPLER_ARG` (default `1.0`).
   - See [docs/OBSERVABILITY.md](./OBSERVABILITY.md), [docs/SLO.md](./SLO.md), [docs/ALERTING.md](./ALERTING.md), and [docs/runbooks/](./runbooks/) for full architecture, SLO/error-budget formulas, alert routing, and incident runbooks.
 
@@ -276,6 +276,7 @@ aware HA implementations.
 - **NEVER** commit `.env` or any file containing real passwords or keys to Git.
 - Root `.gitignore` automatically ignores `.env`, `.env.*`, and `*.env`.
 - Any missing required variable will cause services to fail fast on startup with an explicit placeholder resolution error.
+- See [SECURITY_REMEDIATION_AND_ROTATION_PLAN.md](./SECURITY_REMEDIATION_AND_ROTATION_PLAN.md) for pending Redis/PostgreSQL credential rotation and Git-history cleanup procedures (awaiting explicit operator authorization).
 
 ---
 
@@ -293,3 +294,10 @@ Configure these environment variables on `orchestrator-service` when enabling li
 | `orynx.connectors.poller.enabled` | `true` | Enables durable `connector_deliveries` crash-recovery poller |
 | `orynx.connectors.polling.enabled` | `true` | Enables lease-based polling coordinator for Gmail/Sheets/Drive |
 | `orynx.secrets.master-key` | required | Base64 AES-256-GCM master key encrypting all connector tokens & signing secrets |
+
+### Microsoft Graph / OneDrive Connector Status
+
+- **Status:** `DEVELOPMENT`
+- **Implementation:** `PRESENT` (`MicrosoftOAuthService`, `MicrosoftGraphConnectorHandler`, automated unit tests)
+- **Live integration:** `DEFERRED`
+- **Reason:** No Microsoft subscription or Entra application credentials are available (`ORYNX_MICROSOFT_CLIENT_ID`, `ORYNX_MICROSOFT_CLIENT_SECRET`, `ORYNX_MICROSOFT_REDIRECT_URI` optional until enabled).

@@ -185,4 +185,58 @@ class CrossConnectorOrchestrationTest {
                 userId, 2L, "SLACK_POST_MESSAGE", approvedParams, execId);
         assertThat(out).containsEntry("ts", "1700000009.000001");
     }
+
+    @Test
+    void strictActionHashBinding_rejectsUnboundAndPartiallyBoundLegacyApprovals() throws Exception {
+        Long userId = 7L;
+        Long execId = 701L;
+        Map<String, Object> params = Map.of("channel", "C01234567", "text", "Hello");
+        String hash = ConnectorService.computeActionHash("SLACK_POST_MESSAGE", 2L, params);
+
+        ConnectorConnection slack = ConnectorConnection.builder()
+                .id(2L).userId(userId).provider(ConnectorProviderType.SLACK)
+                .externalAccountId("T123").displayName("Slack")
+                .authType(ConnectorAuthType.BOT_TOKEN)
+                .scopes("[\"chat:write\"]")
+                .status(ConnectorConnectionStatus.ACTIVE).build();
+        when(connectionRepository.findByIdAndUserId(2L, userId)).thenReturn(Optional.of(slack));
+        connectorService.setStrictActionHashBinding(true);
+
+        // Unbound legacy approval -> rejected
+        when(humanWaitRepository.findByExecutionIdAndStatus(execId, HumanWaitStatus.APPROVED))
+                .thenReturn(List.of(HumanWait.builder()
+                        .id(201L).userId(userId).workflowId(10L).executionId(execId)
+                        .waitType(HumanWaitType.APPROVAL).status(HumanWaitStatus.APPROVED)
+                        .prompt("Legacy unbound").build()));
+        assertThatThrownBy(() -> connectorService.executeGoogleOperation(
+                userId, 2L, "SLACK_POST_MESSAGE", params, execId))
+                .isInstanceOf(ConnectorConflictException.class);
+
+        // Partial approval (missing approvedActionHash) -> rejected
+        when(humanWaitRepository.findByExecutionIdAndStatus(execId, HumanWaitStatus.APPROVED))
+                .thenReturn(List.of(HumanWait.builder()
+                        .id(202L).userId(userId).workflowId(10L).executionId(execId)
+                        .waitType(HumanWaitType.APPROVAL).status(HumanWaitStatus.APPROVED)
+                        .decisionPayloadJson(JSON.writeValueAsString(Map.of("approvedOperation", "SLACK_POST_MESSAGE")))
+                        .prompt("Partial approval").build()));
+        assertThatThrownBy(() -> connectorService.executeGoogleOperation(
+                userId, 2L, "SLACK_POST_MESSAGE", params, execId))
+                .isInstanceOf(ConnectorConflictException.class);
+
+        // Fully bound approval -> accepted
+        when(humanWaitRepository.findByExecutionIdAndStatus(execId, HumanWaitStatus.APPROVED))
+                .thenReturn(List.of(HumanWait.builder()
+                        .id(203L).userId(userId).workflowId(10L).executionId(execId)
+                        .waitType(HumanWaitType.APPROVAL).status(HumanWaitStatus.APPROVED)
+                        .decisionPayloadJson(JSON.writeValueAsString(Map.of(
+                                "approvedOperation", "SLACK_POST_MESSAGE",
+                                "approvedActionHash", hash
+                        )))
+                        .prompt("Bound approval").build()));
+        when(credentialService.decryptCredentials(slack)).thenReturn(Map.of("botToken", "xoxb-ok"));
+        slackHandler.setHttpExecutor(req -> mockResp(200, "{\"ok\":true,\"channel\":\"C01234567\",\"ts\":\"1700000010.000001\"}"));
+        Map<String, Object> out = connectorService.executeGoogleOperation(
+                userId, 2L, "SLACK_POST_MESSAGE", params, execId);
+        assertThat(out).containsEntry("ts", "1700000010.000001");
+    }
 }

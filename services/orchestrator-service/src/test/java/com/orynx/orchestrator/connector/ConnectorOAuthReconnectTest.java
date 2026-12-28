@@ -35,7 +35,7 @@ class ConnectorOAuthReconnectTest {
                 .authType(ConnectorAuthType.OAUTH2)
                 .build();
 
-        when(googleOAuthService.verifyState("state"))
+        when(googleOAuthService.verifyAndConsumeState("state"))
                 .thenReturn(new GoogleOAuthService.OAuthStatePayload(
                         42L, ConnectorProviderType.GOOGLE_SHEETS, Instant.now().plusSeconds(300).getEpochSecond(), "nonce"));
         when(googleOAuthService.exchangeAuthorizationCode("code", ConnectorProviderType.GOOGLE_SHEETS))

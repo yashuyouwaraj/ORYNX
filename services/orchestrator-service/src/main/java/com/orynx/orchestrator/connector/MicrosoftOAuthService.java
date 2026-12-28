@@ -71,7 +71,13 @@ public class MicrosoftOAuthService {
     private final ConnectorCredentialService credentialService;
     private final ConnectorConnectionRepository connectionRepository;
     private final java.util.concurrent.ConcurrentHashMap<String, Long> consumedNonces = new java.util.concurrent.ConcurrentHashMap<>();
+    private org.springframework.data.redis.core.StringRedisTemplate redisTemplate;
     private HttpExecutor httpExecutor;
+
+    @Autowired(required = false)
+    void setRedisTemplate(org.springframework.data.redis.core.StringRedisTemplate redisTemplate) {
+        this.redisTemplate = redisTemplate;
+    }
 
     public MicrosoftOAuthService(
             String clientId,
@@ -144,7 +150,9 @@ public class MicrosoftOAuthService {
     }
 
     public String signState(Long userId, String tid, long expiresAtEpochSec) {
-        String nonce = Long.toHexString(SECURE_RANDOM.nextLong());
+        byte[] nonceBytes = new byte[12];
+        SECURE_RANDOM.nextBytes(nonceBytes);
+        String nonce = HexFormat.of().formatHex(nonceBytes);
         String raw = userId + "|" + tid + "|" + expiresAtEpochSec + "|" + nonce;
         String payload = Base64.getUrlEncoder().withoutPadding().encodeToString(raw.getBytes(StandardCharsets.UTF_8));
         String sig = hmac(payload);
@@ -160,32 +168,71 @@ public class MicrosoftOAuthService {
         if (!MessageDigest.isEqual(expected.getBytes(StandardCharsets.UTF_8), parts[1].getBytes(StandardCharsets.UTF_8))) {
             throw new ConnectorUnauthorizedException("Invalid Microsoft OAuth state signature");
         }
-        String decoded = new String(Base64.getUrlDecoder().decode(parts[0]), StandardCharsets.UTF_8);
-        String[] fields = decoded.split("\\|", 4);
-        if (fields.length != 4) {
+        Long userId;
+        String tid;
+        long exp;
+        String nonce;
+        try {
+            String decoded = new String(Base64.getUrlDecoder().decode(parts[0]), StandardCharsets.UTF_8);
+            String[] fields = decoded.split("\\|", 4);
+            if (fields.length != 4) {
+                throw new ConnectorUnauthorizedException("Malformed Microsoft OAuth state payload");
+            }
+            userId = Long.parseLong(fields[0]);
+            tid = fields[1];
+            exp = Long.parseLong(fields[2]);
+            nonce = fields[3];
+        } catch (ConnectorUnauthorizedException e) {
+            throw e;
+        } catch (IllegalArgumentException e) {
             throw new ConnectorUnauthorizedException("Malformed Microsoft OAuth state payload");
         }
-        long exp = Long.parseLong(fields[2]);
         if (Instant.now().getEpochSecond() > exp) {
             throw new ConnectorUnauthorizedException("Microsoft OAuth state has expired");
         }
-        return new OAuthStatePayload(Long.parseLong(fields[0]), fields[1], exp, fields[3]);
+        return new OAuthStatePayload(userId, tid, exp, nonce);
     }
 
     /**
      * Verifies signature, expiry, and consumes the nonce so a callback state cannot be replayed.
+     * Uses atomic Redis SET NX EX when Redis is available for multi-instance replay protection (fail-closed on Redis error).
      */
     public OAuthStatePayload verifyAndConsumeState(String state) {
         OAuthStatePayload payload = verifyState(state);
         long now = Instant.now().getEpochSecond();
+        if (redisTemplate != null) {
+            long ttlSec = Math.max(1L, payload.expiresAtEpochSec() - now);
+            String key = "orynx:oauth:state:nonce:microsoft:" + sha256Hex(payload.nonce());
+            try {
+                Boolean acquired = redisTemplate.opsForValue().setIfAbsent(key, "1", Duration.ofSeconds(ttlSec));
+                if (!Boolean.TRUE.equals(acquired)) {
+                    throw new ConnectorUnauthorizedException("Microsoft OAuth state has already been used");
+                }
+                return payload;
+            } catch (ConnectorUnauthorizedException e) {
+                throw e;
+            } catch (Exception e) {
+                log.error("Failed to check Microsoft OAuth state nonce in Redis: {}", sanitizeError(e.getMessage()));
+                throw new ConnectorUnauthorizedException("Microsoft OAuth state replay protection unavailable");
+            }
+        }
         consumedNonces.entrySet().removeIf(e -> e.getValue() < now);
-        if (consumedNonces.size() > 10_000) {
+        if (consumedNonces.size() >= 10_000) {
             throw new ConnectorUnauthorizedException("Microsoft OAuth state replay cache saturated");
         }
         if (consumedNonces.putIfAbsent(payload.nonce(), payload.expiresAtEpochSec()) != null) {
             throw new ConnectorUnauthorizedException("Microsoft OAuth state has already been used");
         }
         return payload;
+    }
+
+    private static String sha256Hex(String value) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            return HexFormat.of().formatHex(md.digest(value.getBytes(StandardCharsets.UTF_8)));
+        } catch (Exception e) {
+            throw new IllegalStateException("SHA-256 unavailable", e);
+        }
     }
 
     public OAuthTokenResult exchangeAuthorizationCode(String code) {
@@ -280,5 +327,11 @@ public class MicrosoftOAuthService {
 
     private static String enc(String val) {
         return URLEncoder.encode(val, StandardCharsets.UTF_8);
+    }
+
+    private static String sanitizeError(String msg) {
+        if (msg == null) return "unknown";
+        String single = msg.replaceAll("[\\r\\n]+", " ");
+        return single.length() <= 200 ? single : single.substring(0, 200);
     }
 }

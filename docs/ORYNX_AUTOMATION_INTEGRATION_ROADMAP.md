@@ -64,8 +64,11 @@ Start with a focused set:
 -   **GitHub:** selected issue, pull-request, push, or workflow-run
     events.
 -   **Slack or Telegram:** incoming message or command.
--   **Microsoft Excel / OneDrive:** new or updated row/file, after the
-    first connector set is stable.
+-   **Microsoft Excel / OneDrive (Microsoft Graph):**
+    -   Status: `DEVELOPMENT`
+    -   Implementation: `PRESENT` (Entra ID OAuth 2.0, CSRF replay-protected state, AES-256-GCM token storage, refresh logic, 10 OneDrive/Excel actions, HITL action-hash checks, and automated tests)
+    -   Live integration: `DEFERRED`
+    -   Reason: No Microsoft subscription or Entra application credentials are available.
 
 Choose webhook subscriptions or polling per provider and event type. Do
 not promise every event or operation from a provider at launch.
@@ -89,8 +92,9 @@ HTML Extraction** step.
 
 ### Phase 4 --- Broader connector catalog
 
-Expand based on user demand to Microsoft 365, databases, CRM/project
-tools, storage, and additional app-specific events. Avoid a large
+Expand based on user demand to additional databases, CRM/project
+tools, storage, and app-specific events (Microsoft Graph / OneDrive remains
+`DEVELOPMENT` with live integration `DEFERRED` pending Entra credentials). Avoid a large
 shallow catalog of nonfunctional integrations.
 
 ## Initial recommended use cases

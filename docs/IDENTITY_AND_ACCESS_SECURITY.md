@@ -59,7 +59,8 @@ Bounded Micrometer counters in `AuthSecurityMetrics` (zero email/userId/IP/JWT l
 - `orynx.auth.authorization.failures{reason="invalid_token|revoked_token|forbidden"}`
 - `orynx.auth.security.infra.errors{component="abuse_protection|revocation"}`
 
-## 8. Limitations & Deferred Work
-1. **Gateway / Downstream Revocation Propagation**: Single-token (`jti`) and per-user (`tokens_valid_after`) revocations are enforced immediately and fail-closed in `auth-service`; downstream stateless JWT verification in `gateway-service`, `orchestrator-service`, and `execution-service` relies on short token TTL (`1h` default) until a dedicated low-latency distributed revocation cache (e.g., Redis/JWKS introspection) is added in a future step.
-2. **Asymmetric Signing & Refresh Tokens**: Asymmetric RS256/ES256 JWKS key rotation and refresh-token rotation are deferred to a future identity milestone to avoid breaking existing HS256 consumers.
-3. **Live Multi-Container Verification**: Step 36 is verified via PostgreSQL 17 Testcontainers, Spring Security MockMvc, Gateway WebFlux tests, and `docker compose config -q`.
+## 8. Limitations, Current Status & Deferred Work
+1. **Current State Note (Phase 12):** Above sections capture the Step 36 baseline. Current code has since implemented RS256 JWKS signing/rotation and fail-closed Redis JWT revocation propagation across services (`ORYNX_AUTH_REVOCATION_REDIS_FAIL_CLOSED=true`, `ORYNX_JWT_REVOCATION_FAIL_CLOSED=true`).
+2. **Historical Credential Exposure:** Previously exposed dev `REDIS_PASSWORD` / `POSTGRES_PASSWORD` values in Git history and weak local `POSTGRES_MONITOR_PASSWORD` are tracked for authorized rotation and history cleanup in [SECURITY_REMEDIATION_AND_ROTATION_PLAN.md](./SECURITY_REMEDIATION_AND_ROTATION_PLAN.md).
+3. **CI Secret Scanning:** `.github/workflows/security.yml` runs Gitleaks, Trivy, `npm audit`, and CodeQL (covering all 7 Java services) on `push` and `pull_request` to `main` as well as `workflow_dispatch`.
+4. **Live Multi-Container Verification:** Step 36 is verified via PostgreSQL 17 Testcontainers, Spring Security MockMvc, Gateway WebFlux tests, and `docker compose config -q`.

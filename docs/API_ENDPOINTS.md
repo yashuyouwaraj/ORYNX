@@ -348,7 +348,7 @@ All management endpoints under `/api/v1/connectors` require Bearer JWT authentic
 
 | Method | Path | Auth | Description |
 |--------|------|------|-------------|
-| `GET` | `/api/v1/connectors/providers` | Bearer JWT | List supported providers (`GITHUB`, `GMAIL`, `GOOGLE_SHEETS`, `GOOGLE_DRIVE`, `SLACK`) + architecture compatibility descriptors (`MICROSOFT_ONEDRIVE`) |
+| `GET` | `/api/v1/connectors/providers` | Bearer JWT | List supported providers (`GITHUB`, `GMAIL`, `GOOGLE_SHEETS`, `GOOGLE_DRIVE`, `SLACK`) and `MICROSOFT_ONEDRIVE` (Status: `DEVELOPMENT`, Implementation: `PRESENT`, Live integration: `DEFERRED`) |
 | `GET` | `/api/v1/connectors/connections` | Bearer JWT | List owner connections (optional `?provider=`) |
 | `POST` | `/api/v1/connectors/connections` | Bearer JWT | Create connection (credentials encrypted via AES-256-GCM; never returned in responses) |
 | `DELETE` | `/api/v1/connectors/connections/{id}` | Bearer JWT | Revoke OAuth tokens (where supported), cascade-delete subscriptions, and disconnect |
@@ -504,7 +504,7 @@ Executed through `POST /api/v1/internal/ownership/connectors/connections/{connec
   - `400`/`422` → `ConnectorValidationException` (non-retryable).
   - Primary/secondary rate limits (`403` with `X-RateLimit-Remaining: 0`, `Retry-After`, or `"rate limit"` body, and `429`) and `5xx` → transient `RuntimeException` (retryable; includes `Retry-After`).
 - **Known limitations:**
-  - Approval binding currently verifies `(executionId, userId, status=APPROVED, waitType=APPROVAL)` and does not yet cryptographically hash action parameters inside `HumanWait`.
+  - Approval binding verifies `(executionId, userId, status=APPROVED, waitType=APPROVAL)` and checks `approvedOperation` and SHA-256 `approvedActionHash` when present in `decisionPayloadJson` (legacy approvals without those fields remain accepted for backward compatibility).
   - GitHub REST API does not offer a server-side idempotency key on issue/comment creation (at-least-once on ambiguous network timeout).
   - Live GitHub acceptance requires an authorized disposable test repository and token.
 
@@ -521,4 +521,7 @@ Executed through `POST /api/v1/internal/ownership/connectors/connections/{connec
 - **Security & HITL:**
   - Read ops require `Files.Read` or `Files.ReadWrite`; mutating ops require `Files.ReadWrite` AND cryptographically bound `APPROVED` `HumanWait` (`approvedOperation`/`approvedActionHash` checked when present) + emit sanitized `CONNECTOR_ACTION_*` audit events.
 - **Error classification:** `401`/`403` → non-retryable auth/scope, `404` → non-retryable not found, `400` → non-retryable validation, `429` (`Retry-After` preserved) / `5xx` → retryable transient.
-- **Known limitations:** Live Microsoft Graph acceptance requires an authorized Entra ID app registration & test account.
+- **Status:** `DEVELOPMENT`
+- **Implementation:** `PRESENT` (OAuth 2.0, CSRF replay-protected state, AES-256-GCM encrypted token storage, refresh logic, 10 Graph actions, HITL action-hash binding, and automated unit tests)
+- **Live integration:** `DEFERRED`
+- **Reason:** No Microsoft subscription or Entra application credentials are available.

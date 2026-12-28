@@ -94,6 +94,15 @@ class GoogleOAuthServiceTest {
         String expiredState = service.signState(19L, ConnectorProviderType.GMAIL, Instant.now().minusSeconds(10).getEpochSecond());
         assertThatThrownBy(() -> service.verifyState(expiredState))
                 .isInstanceOf(ConnectorUnauthorizedException.class);
+
+        // Single-use nonce replay protection
+        assertThat(service.verifyAndConsumeState(validState).userId()).isEqualTo(19L);
+        assertThatThrownBy(() -> service.verifyAndConsumeState(validState))
+                .isInstanceOf(ConnectorUnauthorizedException.class)
+                .hasMessageContaining("already been used");
+
+        assertThatThrownBy(() -> service.verifyState("!!!not-base64!!!.deadbeef"))
+                .isInstanceOf(ConnectorUnauthorizedException.class);
     }
 
     @Test
@@ -156,6 +165,31 @@ class GoogleOAuthServiceTest {
                 .isInstanceOf(ConnectorUnauthorizedException.class);
         assertThat(rateLimitedConnection.getStatus()).isEqualTo(ConnectorConnectionStatus.ACTIVE);
         assertThat(rateLimitedConnection.getLastError()).contains("Temporary token refresh failure");
+    }
+
+    @Test
+    void verifyAndConsumeState_usesRedisAtomicallyAndFailsClosedOnRedisError() {
+        GoogleOAuthService service = newService("client-id", "client-secret");
+        org.springframework.data.redis.core.StringRedisTemplate redis = mock(org.springframework.data.redis.core.StringRedisTemplate.class);
+        @SuppressWarnings("unchecked")
+        org.springframework.data.redis.core.ValueOperations<String, String> ops = mock(org.springframework.data.redis.core.ValueOperations.class);
+        when(redis.opsForValue()).thenReturn(ops);
+        service.setRedisTemplate(redis);
+
+        String state = service.signState(19L, ConnectorProviderType.GMAIL, Instant.now().plusSeconds(300).getEpochSecond());
+
+        when(ops.setIfAbsent(org.mockito.ArgumentMatchers.startsWith("orynx:oauth:state:nonce:google:"), org.mockito.ArgumentMatchers.eq("1"), any(java.time.Duration.class)))
+                .thenReturn(Boolean.TRUE)
+                .thenReturn(Boolean.FALSE)
+                .thenThrow(new RuntimeException("redis unavailable"));
+
+        assertThat(service.verifyAndConsumeState(state).userId()).isEqualTo(19L);
+        assertThatThrownBy(() -> service.verifyAndConsumeState(state))
+                .isInstanceOf(ConnectorUnauthorizedException.class)
+                .hasMessageContaining("already been used");
+        assertThatThrownBy(() -> service.verifyAndConsumeState(state))
+                .isInstanceOf(ConnectorUnauthorizedException.class)
+                .hasMessageContaining("unavailable");
     }
 
     @SuppressWarnings("unchecked")
