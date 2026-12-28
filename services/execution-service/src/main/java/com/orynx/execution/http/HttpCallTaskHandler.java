@@ -3,6 +3,7 @@ package com.orynx.execution.http;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.orynx.execution.dag.DagDataflowResolver;
 import com.orynx.execution.dag.RetryBackoffCalculator;
+import com.orynx.execution.event.dto.WorkflowExecutionPausedEvent;
 import com.orynx.execution.observability.ExecutionMetrics;
 import com.orynx.execution.observability.ExecutionObservabilitySanitizer;
 import com.orynx.execution.secrets.SecretResolver;
@@ -11,6 +12,7 @@ import com.orynx.execution.handler.TaskHandlerContext;
 import com.orynx.execution.handler.TaskHandlerResult;
 import io.opentelemetry.api.trace.Span;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 
 import javax.net.ssl.SNIHostName;
@@ -105,6 +107,34 @@ public class HttpCallTaskHandler implements TaskHandler {
     @Autowired(required = false)
     private ExecutionMetrics executionMetrics;
 
+    @Autowired(required = false)
+    private HttpGovernanceClient governanceClient;
+
+    private boolean governanceProdProfile = false;
+
+    @Autowired(required = false)
+    void applyGovernanceEnvironment(Environment env) {
+        if (env == null) {
+            return;
+        }
+        this.governanceProdProfile = Arrays.stream(env.getActiveProfiles())
+                .filter(Objects::nonNull)
+                .map(p -> p.trim().toLowerCase(Locale.ROOT))
+                .anyMatch(p -> p.equals("prod") || p.equals("production") || p.equals("staging"));
+    }
+
+    void setExecutionMetrics(ExecutionMetrics executionMetrics) {
+        this.executionMetrics = executionMetrics;
+    }
+
+    void setGovernanceClient(HttpGovernanceClient governanceClient) {
+        this.governanceClient = governanceClient;
+    }
+
+    void setGovernanceProdProfile(boolean governanceProdProfile) {
+        this.governanceProdProfile = governanceProdProfile;
+    }
+
     @Autowired
     public HttpCallTaskHandler(
             SsrfProtectionValidator ssrfValidator,
@@ -193,6 +223,23 @@ public class HttpCallTaskHandler implements TaskHandler {
         try {
             // Single-pass resolution for URL (dataflow only; secrets forbidden in URLs; control chars rejected)
             String resolvedUrl = resolveUrl(rawUrl, allowedAncestors, upstreamOutputs, executionInput, executionMemory, agentProfile, agentMemory);
+
+            // WS-3R: Authorize with orchestrator BEFORE decrypting any secrets or opening any socket.
+            boolean requireGovernance = properties.isGovernanceEnabled()
+                    || governanceProdProfile
+                    || hasNonBlankText(cfg.get("orgKey"))
+                    || cfg.get("approvalWaitId") != null;
+            if (requireGovernance) {
+                TaskHandlerResult gateResult = enforceGovernance(
+                        cfg, context, method, resolvedUrl,
+                        allowedAncestors, upstreamOutputs, executionInput, executionMemory,
+                        agentProfile, agentMemory, startNanos
+                );
+                if (gateResult != null) {
+                    return gateResult;
+                }
+            }
+
             Map<String, String> headers = resolveHeaders(
                     cfg.get("headers"), context.getUserId(), allowedAncestors, upstreamOutputs, executionInput, executionMemory,
                     agentProfile, agentMemory, resolvedSecrets, secretBearingHeaders);
@@ -1068,6 +1115,146 @@ public class HttpCallTaskHandler implements TaskHandler {
             safe.put(lowerName, safeVal);
         }
         return safe;
+    }
+
+    private TaskHandlerResult enforceGovernance(
+            Map<String, Object> cfg,
+            TaskHandlerContext context,
+            String method,
+            String resolvedUrl,
+            Set<String> allowedAncestors,
+            Map<String, Map<String, Object>> upstreamOutputs,
+            Map<String, Object> executionInput,
+            Map<String, Object> executionMemory,
+            Map<String, Object> agentProfile,
+            Map<String, Object> agentMemory,
+            long startNanos
+    ) {
+        if (governanceClient == null) {
+            recordGovernanceMetric("UNAVAILABLE");
+            recordOutcomeAndError(method, HttpOutcome.NOT_DISPATCHED, "GOVERNANCE", startNanos, false);
+            return failureResult(HttpOutcome.NOT_DISPATCHED, "GOVERNANCE", method, null, false,
+                    "Governance client unavailable; refusing governed HTTP_CALL");
+        }
+
+        String orgKey = hasNonBlankText(cfg.get("orgKey")) ? String.valueOf(cfg.get("orgKey")).trim() : null;
+        Long missionId = parseOptionalPositiveLong(cfg.get("missionId"), "missionId");
+        Long approvalWaitId = parseOptionalPositiveLong(cfg.get("approvalWaitId"), "approvalWaitId");
+
+        // Pre-secret pass: collect sorted secretRefs and resolve dataflow-only body template
+        // without decrypting secrets or transmitting Authorization/header values to orchestrator.
+        Set<String> secretRefs = new TreeSet<>();
+        Object rawHeaders = cfg.get("headers");
+        if (rawHeaders instanceof Map<?, ?> map) {
+            for (Object valObj : map.values()) {
+                if (valObj != null) {
+                    DagDataflowResolver.resolveTemplateString(
+                            String.valueOf(valObj), allowedAncestors, upstreamOutputs,
+                            executionInput, executionMemory, agentProfile, agentMemory,
+                            secretKey -> {
+                                secretRefs.add(secretKey);
+                                return "{{secret:" + secretKey + "}}";
+                            }
+                    );
+                }
+            }
+        }
+        String preSecretBody = null;
+        Object rawBody = cfg.get("body");
+        if (rawBody != null) {
+            preSecretBody = DagDataflowResolver.resolveTemplateString(
+                    String.valueOf(rawBody), allowedAncestors, upstreamOutputs,
+                    executionInput, executionMemory, agentProfile, agentMemory,
+                    secretKey -> {
+                        secretRefs.add(secretKey);
+                        return "{{secret:" + secretKey + "}}";
+                    }
+            );
+        }
+
+        HttpGovernanceClient.GovernanceRequest govReq = new HttpGovernanceClient.GovernanceRequest(
+                orgKey,
+                context.getUserId(),
+                missionId,
+                context.getWorkflowId(),
+                context.getRunExecutionId(),
+                context.getTaskKey(),
+                context.getGeneration(),
+                approvalWaitId,
+                method,
+                resolvedUrl,
+                preSecretBody,
+                new ArrayList<>(secretRefs)
+        );
+
+        HttpGovernanceClient.GovernanceDecision decision = governanceClient.authorize(govReq);
+        if (decision == null) {
+            recordGovernanceMetric("ERROR");
+            recordOutcomeAndError(method, HttpOutcome.NOT_DISPATCHED, "GOVERNANCE", startNanos, false);
+            return failureResult(HttpOutcome.NOT_DISPATCHED, "GOVERNANCE", method, null, false,
+                    "Governance returned empty decision; refusing HTTP_CALL");
+        }
+        if (decision.approvalRequired()) {
+            recordGovernanceMetric("APPROVAL_REQUIRED");
+            String prompt = hasNonBlankText(decision.safeSummary())
+                    ? decision.safeSummary().trim()
+                    : "Approval required for HTTP_CALL " + method;
+            if (prompt.length() > 1000) {
+                prompt = prompt.substring(0, 1000);
+            }
+            WorkflowExecutionPausedEvent.HumanWaitSpec spec = WorkflowExecutionPausedEvent.HumanWaitSpec.builder()
+                    .taskKey(context.getTaskKey())
+                    .waitType("APPROVAL")
+                    .prompt(prompt)
+                    .build();
+            return TaskHandlerResult.pauseForHumanWait(spec);
+        }
+        if (!decision.authorized()) {
+            recordGovernanceMetric(decision.unavailable() ? "UNAVAILABLE" : "DENIED");
+            recordOutcomeAndError(method, HttpOutcome.NOT_DISPATCHED, "GOVERNANCE", startNanos, false);
+            String reason = hasNonBlankText(decision.reason())
+                    ? decision.reason()
+                    : "Denied by enterprise HTTP governance";
+            return failureResult(HttpOutcome.NOT_DISPATCHED, "GOVERNANCE", method, null, false, reason);
+        }
+        recordGovernanceMetric("AUTHORIZED");
+        return null;
+    }
+
+    private void recordGovernanceMetric(String outcome) {
+        if (executionMetrics != null) {
+            executionMetrics.recordHttpGovernance(outcome);
+        }
+    }
+
+    private static boolean hasNonBlankText(Object value) {
+        return value != null && !String.valueOf(value).trim().isEmpty();
+    }
+
+    private static Long parseOptionalPositiveLong(Object raw, String fieldName) {
+        if (raw == null) {
+            return null;
+        }
+        if (raw instanceof Number n) {
+            long val = n.longValue();
+            if (val <= 0) {
+                throw new IllegalArgumentException("HTTP_CALL '" + fieldName + "' must be positive");
+            }
+            return val;
+        }
+        String s = String.valueOf(raw).trim();
+        if (s.isEmpty()) {
+            return null;
+        }
+        try {
+            long val = Long.parseLong(s);
+            if (val <= 0) {
+                throw new IllegalArgumentException("HTTP_CALL '" + fieldName + "' must be positive");
+            }
+            return val;
+        } catch (NumberFormatException nfe) {
+            throw new IllegalArgumentException("HTTP_CALL '" + fieldName + "' must be a valid integer");
+        }
     }
 
     private String resolveUrl(

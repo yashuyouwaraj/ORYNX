@@ -252,6 +252,19 @@ public class ExecutionMetrics {
                 .increment();
     }
 
+    public void recordHttpGovernance(String outcome) {
+        String safeOutcome = switch (outcome == null ? "" : outcome.trim().toUpperCase(Locale.ROOT)) {
+            case "AUTHORIZED", "APPROVAL_REQUIRED", "DENIED", "UNAVAILABLE", "ERROR" ->
+                    outcome.trim().toUpperCase(Locale.ROOT);
+            default -> "OTHER";
+        };
+        Counter.builder("orynx.dag.http.governance")
+                .tag("outcome", safeOutcome)
+                .description("Outbound HTTP_CALL governance authorization decisions by bounded outcome")
+                .register(registry)
+                .increment();
+    }
+
     private String normalizeHttpOutcomeTag(String outcome) {
         if (outcome == null) {
             return "OTHER";
@@ -272,7 +285,7 @@ public class ExecutionMetrics {
         return switch (norm) {
             case "DNS", "SSRF", "SECRET", "VALIDATION", "CONNECT", "TIMEOUT", "NETWORK",
                  "FRAMING", "SIZE_CAP", "REDIRECT", "BULKHEAD", "CIRCUIT_OPEN",
-                 "HTTP_4XX", "HTTP_5XX", "INTERNAL" -> norm;
+                 "GOVERNANCE", "HTTP_4XX", "HTTP_5XX", "INTERNAL" -> norm;
             default -> "OTHER";
         };
     }

@@ -56,4 +56,10 @@ public class HttpExecutionProperties {
 
     /** WS-4C: Conservative default — do not auto-retry unknown post-dispatch GET/HEAD/OPTIONS unless opted in. */
     private boolean retryUnknownOnSafeMethods = false;
+
+    /** WS-3R: Enforce orchestrator-side HTTP governance before dispatch (forced on in prod/staging profiles). */
+    private boolean governanceEnabled = false;
+
+    /** WS-3R: Timeout (ms) for internal governance authorization RPC to orchestrator-service. */
+    private int governanceTimeoutMs = 5_000;
 }
