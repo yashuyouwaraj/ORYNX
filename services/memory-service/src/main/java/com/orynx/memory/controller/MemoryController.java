@@ -21,6 +21,9 @@ public class MemoryController {
 
     private final MemoryService memoryService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.orynx.memory.semantic.SemanticMemoryService semanticMemoryService;
+
     public MemoryController(MemoryService memoryService) {
         this.memoryService = memoryService;
     }
@@ -62,6 +65,34 @@ public class MemoryController {
     public ResponseEntity<Void> delete(@PathVariable Long id) {
         memoryService.delete(id);
         return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping("/search/semantic")
+    public ResponseEntity<com.orynx.memory.semantic.SemanticMemoryDtos.SemanticSearchResponse> searchSemantic(
+            @RequestBody com.orynx.memory.semantic.SemanticMemoryDtos.SemanticSearchRequest request
+    ) {
+        if (semanticMemoryService == null) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build();
+        }
+        return ResponseEntity.ok(semanticMemoryService.search(request));
+    }
+
+    @PostMapping("/reindex")
+    public ResponseEntity<com.orynx.memory.semantic.SemanticMemoryDtos.ReindexResponse> reindex(
+            @RequestParam(required = false) Long orgRefId
+    ) {
+        if (semanticMemoryService == null) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build();
+        }
+        return ResponseEntity.ok(semanticMemoryService.reindexCurrentUser(orgRefId));
+    }
+
+    @GetMapping("/semantic/status")
+    public ResponseEntity<com.orynx.memory.semantic.SemanticMemoryDtos.SemanticIndexStatusResponse> semanticStatus() {
+        if (semanticMemoryService == null) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build();
+        }
+        return ResponseEntity.ok(semanticMemoryService.getStatus());
     }
 
     @PostMapping("/internal/snapshots")

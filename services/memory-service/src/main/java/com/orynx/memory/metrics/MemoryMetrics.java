@@ -66,6 +66,66 @@ public class MemoryMetrics {
                 .record(totalEntries);
     }
 
+    public void recordEmbedding(String operation, long durationNanos, String errorCategory) {
+        if (meterRegistry == null) {
+            return;
+        }
+        String opTag = ("index".equals(operation) || "search".equals(operation)) ? operation : "other";
+        if (durationNanos >= 0L) {
+            Timer.builder("orynx.memory.embedding.latency")
+                    .tag("operation", opTag)
+                    .description("Latency of embedding provider calls")
+                    .register(meterRegistry)
+                    .record(durationNanos, TimeUnit.NANOSECONDS);
+        }
+        if (errorCategory != null && !errorCategory.isBlank()) {
+            Counter.builder("orynx.memory.embedding.errors.total")
+                    .tag("operation", opTag)
+                    .tag("category", errorCategory.length() > 32 ? "other" : errorCategory)
+                    .description("Embedding provider errors by bounded operation and category")
+                    .register(meterRegistry)
+                    .increment();
+        }
+    }
+
+    public void recordQdrant(String operation, long durationNanos) {
+        if (meterRegistry == null || durationNanos < 0L) {
+            return;
+        }
+        String opTag = Set.of("upsert", "delete", "orphan_delete", "search").contains(operation)
+                ? operation : "other";
+        Timer.builder("orynx.memory.qdrant.latency")
+                .tag("operation", opTag)
+                .description("Latency of Qdrant vector operations")
+                .register(meterRegistry)
+                .record(durationNanos, TimeUnit.NANOSECONDS);
+    }
+
+    public void recordSearchResults(int resultCount) {
+        if (meterRegistry == null || resultCount < 0) {
+            return;
+        }
+        DistributionSummary.builder("orynx.memory.semantic.search.results")
+                .description("Verified semantic memory search results returned per query")
+                .register(meterRegistry)
+                .record(resultCount);
+    }
+
+    public void recordIndexOutbox(String outcome, String operation) {
+        if (meterRegistry == null) {
+            return;
+        }
+        String outTag = Set.of("enqueued", "completed", "failed", "orphan_cleaned").contains(outcome)
+                ? outcome : "other";
+        String opTag = ("upsert".equals(operation) || "delete".equals(operation)) ? operation : "other";
+        Counter.builder("orynx.memory.index.outbox.total")
+                .tag("outcome", outTag)
+                .tag("operation", opTag)
+                .description("Semantic memory vector outbox events by bounded outcome and operation")
+                .register(meterRegistry)
+                .increment();
+    }
+
     private static String normalizeOperation(String raw) {
         if (raw == null) {
             return "error";

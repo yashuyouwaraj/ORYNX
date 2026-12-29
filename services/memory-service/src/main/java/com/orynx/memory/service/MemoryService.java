@@ -71,6 +71,9 @@ public class MemoryService {
     private final MemoryMetrics memoryMetrics;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
+    @Autowired(required = false)
+    private com.orynx.memory.semantic.SemanticMemoryService semanticMemoryService;
+
     public MemoryService(
             MemoryEntryRepository memoryRepository,
             ScopeOwnershipVerifier ownershipVerifier
@@ -198,6 +201,9 @@ public class MemoryService {
 
         try {
             MemoryEntry saved = memoryRepository.saveAndFlush(entry);
+            if (semanticMemoryService != null) {
+                semanticMemoryService.enqueueIndexOperation(saved, "UPSERT");
+            }
             log.info("Upserted memory entry: id={}, userId={}, scope={}, scopeKey={}, memoryKey={}, created={}",
                     saved.getId(), userId, scope, scopeKey, memoryKey, created);
             return new UpsertMemoryResult(MemoryEntryResponse.fromEntity(saved), created);
@@ -305,6 +311,9 @@ public class MemoryService {
             MemoryEntry entry = memoryRepository.findByIdAndUserId(id, userId)
                     .orElseThrow(() -> new MemoryNotFoundException("Memory entry not found: " + id));
             memoryRepository.delete(entry);
+            if (semanticMemoryService != null) {
+                semanticMemoryService.enqueueIndexOperation(entry, "DELETE");
+            }
             log.info("Deleted memory entry: id={}, userId={}, scope={}, memoryKey={}",
                     id, userId, entry.getScope(), entry.getMemoryKey());
             outcome = "success";

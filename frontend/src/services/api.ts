@@ -1921,6 +1921,30 @@ export const deleteMemoryEntry = async (
   );
 };
 
+export const searchSemanticMemory = async (
+  payload: import("@/types/memory").SemanticSearchRequest,
+  token?: string,
+): Promise<import("@/types/memory").SemanticSearchResponse> => {
+  return mutateWithCorrelation<import("@/types/memory").SemanticSearchResponse>(
+    `${API_BASE_URL}/api/v1/memory/search/semantic`,
+    "POST",
+    token,
+    payload,
+    "Semantic memory search failed",
+  );
+};
+
+export const getSemanticMemoryStatus = async (
+  token?: string,
+): Promise<import("@/types/memory").SemanticIndexStatus> => {
+  const response = await fetchWithCorrelation(
+    `${API_BASE_URL}/api/v1/memory/semantic/status`,
+    token,
+    "Failed to load semantic memory status",
+  );
+  return response.json();
+};
+
 // ============================================================
 // Phase 2: Native App Connectors API (/api/v1/connectors)
 // ============================================================

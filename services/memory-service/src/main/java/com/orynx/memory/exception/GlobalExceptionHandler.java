@@ -52,6 +52,17 @@ public class GlobalExceptionHandler {
         return buildError(HttpStatus.UNAUTHORIZED, ex.getMessage());
     }
 
+    @ExceptionHandler(com.orynx.memory.semantic.EmbeddingException.class)
+    public ResponseEntity<Map<String, Object>> handleEmbedding(com.orynx.memory.semantic.EmbeddingException ex) {
+        HttpStatus status = switch (ex.getCategory()) {
+            case RATE_LIMITED -> HttpStatus.TOO_MANY_REQUESTS;
+            case INPUT_TOO_LARGE -> HttpStatus.BAD_REQUEST;
+            case TIMEOUT -> HttpStatus.GATEWAY_TIMEOUT;
+            default -> HttpStatus.SERVICE_UNAVAILABLE;
+        };
+        return buildError(status, ex.getMessage());
+    }
+
     private ResponseEntity<Map<String, Object>> buildError(HttpStatus status, String message) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("status", status.value());

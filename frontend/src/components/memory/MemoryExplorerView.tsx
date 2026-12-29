@@ -17,6 +17,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
 import { PageHeader } from "@/components/ui/PageHeader";
+import SemanticMemorySearchPanel from "@/components/memory/SemanticMemorySearchPanel";
 import { EmptyState } from "@/components/ui/StateViews";
 import { AUTH_CHANGED_EVENT, getStoredAuthToken } from "@/lib/auth/session";
 import {
@@ -360,6 +361,8 @@ export default function MemoryExplorerView() {
           </div>
         }
       />
+
+      <SemanticMemorySearchPanel authToken={authToken} />
 
       {actionSuccess && (
         <div className="flex items-center justify-between rounded-md border border-emerald-500/35 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-300">

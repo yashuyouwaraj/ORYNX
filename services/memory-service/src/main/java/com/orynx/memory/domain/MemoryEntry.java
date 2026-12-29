@@ -52,6 +52,29 @@ public class MemoryEntry {
     @Column(name = "expires_at")
     private Long expiresAt;
 
+    @Column(name = "org_ref_id")
+    private Long orgRefId;
+
+    @Column(name = "content_hash", length = 64)
+    private String contentHash;
+
+    @Column(name = "embedding_status", nullable = false, length = 24)
+    @Builder.Default
+    private String embeddingStatus = "PENDING";
+
+    @Column(name = "embedding_model", length = 128)
+    private String embeddingModel;
+
+    @Column(name = "embedding_attempts", nullable = false)
+    @Builder.Default
+    private Integer embeddingAttempts = 0;
+
+    @Column(name = "last_index_error", length = 256)
+    private String lastIndexError;
+
+    @Column(name = "indexed_at")
+    private Long indexedAt;
+
     @Version
     @Column(name = "version", nullable = false)
     private Long version;

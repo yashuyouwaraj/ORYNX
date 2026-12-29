@@ -13,6 +13,7 @@ volumes:
   orynx_postgres_data:
   orynx_kafka_data:
   orynx_redis_data:
+  orynx_qdrant_data:
   orynx_prometheus_data:
   orynx_alertmanager_data:
   orynx_tempo_data:
@@ -483,6 +484,28 @@ services:
       retries: 5
       start_period: 45s
 
+  qdrant:
+    image: qdrant/qdrant:v1.13.6
+    profiles: ["semantic-memory"]
+    restart: unless-stopped
+    mem_limit: ${QDRANT_MEM_LIMIT:-512m}
+    cpus: ${QDRANT_CPU_LIMIT:-0.5}
+    environment:
+      QDRANT__SERVICE__API_KEY: ${QDRANT_API_KEY:-}
+      QDRANT__TELEMETRY_DISABLED: "true"
+    volumes:
+      - orynx_qdrant_data:/qdrant/storage
+    expose:
+      - "6333"
+    networks:
+      - orynx-backend
+    healthcheck:
+      test: [ "CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:6333/readyz || exit 1" ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
   memory-service:
     build:
       context: ./services/memory-service
@@ -521,6 +544,16 @@ services:
       ORYNX_INTERNAL_SERVICE_AUTH_TOKEN: ${ORYNX_INTERNAL_SERVICE_AUTH_TOKEN:-}
       ORCHESTRATOR_SERVICE_URL: http://orchestrator-service:8082
       ORYNX_MEMORY_OWNERSHIP_TIMEOUT_MS: ${ORYNX_MEMORY_OWNERSHIP_TIMEOUT_MS:-2000}
+      ORYNX_MEMORY_SEMANTIC_ENABLED: ${ORYNX_MEMORY_SEMANTIC_ENABLED:-false}
+      ORYNX_MEMORY_SEMANTIC_INDEXER_ENABLED: ${ORYNX_MEMORY_SEMANTIC_INDEXER_ENABLED:-false}
+      QDRANT_URL: ${QDRANT_URL:-http://qdrant:6333}
+      QDRANT_API_KEY: ${QDRANT_API_KEY:-}
+      QDRANT_COLLECTION_NAME: ${QDRANT_COLLECTION_NAME:-orynx_memories}
+      ORYNX_EMBED_PROVIDER: ${ORYNX_EMBED_PROVIDER:-none}
+      ORYNX_EMBED_BASE_URL: ${ORYNX_EMBED_BASE_URL:-https://integrate.api.nvidia.com/v1}
+      ORYNX_EMBED_API_KEY: ${ORYNX_EMBED_API_KEY:-}
+      ORYNX_EMBED_MODEL: ${ORYNX_EMBED_MODEL:-}
+      ORYNX_EMBED_DIMENSIONS: ${ORYNX_EMBED_DIMENSIONS:-0}
       SPRING_PROFILES_ACTIVE: docker
       ORYNX_OBSERVABILITY_METRICS_ENABLED: "true"
       ORYNX_OBSERVABILITY_METRICS_PORT: "9100"
