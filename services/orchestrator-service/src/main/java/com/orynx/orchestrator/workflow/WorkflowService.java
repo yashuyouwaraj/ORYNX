@@ -416,16 +416,29 @@ public class WorkflowService {
     }
 
     public Page<Workflow> getAllWorkflows(Pageable pageable) {
-        return getAllWorkflows(pageable, UserContext.getUserId());
+        return getAllWorkflows(pageable, UserContext.getUserId(), null);
     }
 
     public Page<Workflow> getAllWorkflows(Pageable pageable, Long userId) {
+        return getAllWorkflows(pageable, userId, null);
+    }
+
+    public Page<Workflow> getAllWorkflows(Pageable pageable, Long userId, String orgKey) {
         Pageable normalized = PaginationUtils.normalize(
                 pageable,
                 Sort.by(Sort.Direction.DESC, "id"),
                 PaginationUtils.WORKFLOW_SORT_FIELDS
         );
         if (userId != null) {
+            if (enterpriseService != null) {
+                var scope = enterpriseService.resolveListScope(userId, orgKey);
+                if (scope.filterByOrgs()) {
+                    if (scope.orgRefIds().isEmpty()) {
+                        return Page.empty(normalized);
+                    }
+                    return workflowRepository.findByUserIdAndOrgRefIdIn(userId, scope.orgRefIds(), normalized);
+                }
+            }
             return workflowRepository.findByUserId(userId, normalized);
         } else {
             return workflowRepository.findAll(normalized);
@@ -479,16 +492,29 @@ public class WorkflowService {
     }
 
     public Page<Workflow> getWorkflowsByStatus(WorkflowStatus status, Pageable pageable) {
-        return getWorkflowsByStatus(status, pageable, UserContext.getUserId());
+        return getWorkflowsByStatus(status, pageable, UserContext.getUserId(), null);
     }
 
     public Page<Workflow> getWorkflowsByStatus(WorkflowStatus status, Pageable pageable, Long userId) {
+        return getWorkflowsByStatus(status, pageable, userId, null);
+    }
+
+    public Page<Workflow> getWorkflowsByStatus(WorkflowStatus status, Pageable pageable, Long userId, String orgKey) {
         Pageable normalized = PaginationUtils.normalize(
                 pageable,
                 Sort.by(Sort.Direction.DESC, "id"),
                 PaginationUtils.WORKFLOW_SORT_FIELDS
         );
         if (userId != null) {
+            if (enterpriseService != null) {
+                var scope = enterpriseService.resolveListScope(userId, orgKey);
+                if (scope.filterByOrgs()) {
+                    if (scope.orgRefIds().isEmpty()) {
+                        return Page.empty(normalized);
+                    }
+                    return workflowRepository.findByUserIdAndOrgRefIdInAndStatus(userId, scope.orgRefIds(), status, normalized);
+                }
+            }
             return workflowRepository.findByUserIdAndStatus(userId, status, normalized);
         } else {
             return workflowRepository.findByStatus(status, normalized);
@@ -719,14 +745,30 @@ public class WorkflowService {
     }
 
     public DashboardSummaryResponse getDashboardSummary() {
-        return getDashboardSummary(UserContext.getUserId());
+        return getDashboardSummary(UserContext.getUserId(), null);
     }
 
     public DashboardSummaryResponse getDashboardSummary(Long userId) {
+        return getDashboardSummary(userId, null);
+    }
+
+    public DashboardSummaryResponse getDashboardSummary(Long userId, String orgKey) {
         if (userId == null) {
             throw new UnauthorizedException("Authentication required to view dashboard summary");
         }
-        List<Object[]> grouped = workflowRepository.countGroupedByStatusByUserId(userId);
+        List<Object[]> grouped;
+        if (enterpriseService != null) {
+            var scope = enterpriseService.resolveListScope(userId, orgKey);
+            if (scope.filterByOrgs()) {
+                grouped = scope.orgRefIds().isEmpty()
+                        ? List.of()
+                        : workflowRepository.countGroupedByStatusByUserIdAndOrgRefIdIn(userId, scope.orgRefIds());
+            } else {
+                grouped = workflowRepository.countGroupedByStatusByUserId(userId);
+            }
+        } else {
+            grouped = workflowRepository.countGroupedByStatusByUserId(userId);
+        }
 
         Map<WorkflowStatus, Long> counts = new EnumMap<>(WorkflowStatus.class);
         long total = 0L;

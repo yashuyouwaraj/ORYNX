@@ -66,6 +66,15 @@ public class MissionCoordinationService {
     private final WorkflowEventRecorder workflowEventRecorder;
     private final OutboxWriter outboxWriter;
 
+    @Autowired(required = false)
+    private com.orynx.orchestrator.enterprise.EnterpriseService enterpriseService;
+
+    @Autowired(required = false)
+    private com.orynx.orchestrator.workflow.WorkflowRepository workflowRepository;
+
+    @Autowired(required = false)
+    private com.orynx.orchestrator.agent.org.persistence.MissionEntityRepository missionEntityRepository;
+
     // Bounded in-process duplicate guard for non-workflow delegations; workflow delegations use PG ON CONFLICT
     private final Set<String> seenDelegationKeys = ConcurrentHashMap.newKeySet();
 
@@ -196,6 +205,7 @@ public class MissionCoordinationService {
         if (request.senderAgentKey().trim().equalsIgnoreCase(request.recipientAgentKey().trim())) {
             return rejectedDelegation(request, "Self-delegation loop blocked");
         }
+        verifyDelegationOrgContext(userId, request.missionId(), request.workflowId(), null, true);
 
         int maxDepth = request.maxDelegationDepth() > 0
                 ? Math.min(request.maxDelegationDepth(), HARD_MAX_DELEGATION_DEPTH)
@@ -330,12 +340,18 @@ public class MissionCoordinationService {
      */
     @Transactional(readOnly = true)
     public List<DelegationRecord> listDelegations(Long userId, String missionId, Long workflowId, Long executionId) {
+        return listDelegations(userId, missionId, workflowId, executionId, null);
+    }
+
+    @Transactional(readOnly = true)
+    public List<DelegationRecord> listDelegations(Long userId, String missionId, Long workflowId, Long executionId, String orgKey) {
         if (userId == null || userId <= 0) {
             throw new UnauthorizedException("Valid authenticated userId is required");
         }
         if (workflowId == null || executionId == null) {
             return List.of();
         }
+        verifyDelegationOrgContext(userId, missionId, workflowId, orgKey, true);
         return agentMessageRepository
                 .findByExecutionIdAndWorkflowIdAndUserIdOrderByCreatedAtAscIdAsc(executionId, workflowId, userId)
                 .stream()
@@ -367,6 +383,51 @@ public class MissionCoordinationService {
                     );
                 })
                 .toList();
+    }
+
+    private void verifyDelegationOrgContext(
+            Long userId,
+            String missionId,
+            Long workflowId,
+            String requestedOrgKey,
+            boolean requireActiveOrg
+    ) {
+        Long wfOrgId = null;
+        if (workflowId != null && workflowRepository != null) {
+            var wf = workflowRepository.findById(workflowId)
+                    .orElseThrow(() -> new UnauthorizedException("Workflow not found or inaccessible: " + workflowId));
+            if (!Objects.equals(wf.getUserId(), userId)) {
+                throw new UnauthorizedException("Cross-tenant workflow access denied for workflowId=" + workflowId);
+            }
+            wfOrgId = wf.getOrgRefId();
+        }
+        Long missionOrgId = null;
+        if (!isBlank(missionId) && missionEntityRepository != null) {
+            var missionOpt = missionEntityRepository.findByMissionId(missionId);
+            if (missionOpt.isPresent()) {
+                var m = missionOpt.get();
+                if (!Objects.equals(m.getUserId(), userId)) {
+                    throw new UnauthorizedException("Cross-tenant mission access denied for missionId=" + missionId);
+                }
+                missionOrgId = m.getOrgRefId();
+            }
+        }
+        if (wfOrgId != null && missionOrgId != null && !Objects.equals(wfOrgId, missionOrgId)) {
+            throw new UnauthorizedException("Cross-organization mission/workflow mismatch denied");
+        }
+        Long effectiveOrgId = wfOrgId != null ? wfOrgId : missionOrgId;
+        if (enterpriseService == null) {
+            return;
+        }
+        if (effectiveOrgId != null) {
+            enterpriseService.verifyOrgAccess(userId, effectiveOrgId, requireActiveOrg);
+        }
+        var scope = enterpriseService.resolveListScope(userId, requestedOrgKey);
+        if (scope.filterByOrgs()) {
+            if (effectiveOrgId == null || !scope.orgRefIds().contains(effectiveOrgId)) {
+                throw new UnauthorizedException("Delegation outside authorized organization scope");
+            }
+        }
     }
 
     /**

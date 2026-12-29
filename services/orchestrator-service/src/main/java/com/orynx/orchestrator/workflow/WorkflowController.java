@@ -79,8 +79,15 @@ public class WorkflowController {
     }
 
     @GetMapping
-    public Page<Workflow> getAllWorkflows(Pageable pageable){
-        return workflowService.getAllWorkflows(pageable);
+    public Page<Workflow> getAllWorkflows(
+            Pageable pageable,
+            @RequestParam(required = false) String orgKey
+    ){
+        return workflowService.getAllWorkflows(
+                pageable,
+                com.orynx.orchestrator.common.security.UserContext.getUserId(),
+                orgKey
+        );
     }
 
     @GetMapping("/{id}")
@@ -89,8 +96,17 @@ public class WorkflowController {
     }
 
     @GetMapping("/status/{status}")
-    public Page<Workflow> getWorkflowsByStatus(@PathVariable WorkflowStatus status, Pageable pageable){
-        return workflowService.getWorkflowsByStatus(status, pageable);
+    public Page<Workflow> getWorkflowsByStatus(
+            @PathVariable WorkflowStatus status,
+            Pageable pageable,
+            @RequestParam(required = false) String orgKey
+    ){
+        return workflowService.getWorkflowsByStatus(
+                status,
+                pageable,
+                com.orynx.orchestrator.common.security.UserContext.getUserId(),
+                orgKey
+        );
     }
 
     @GetMapping("/{id}/tasks")
@@ -99,8 +115,11 @@ public class WorkflowController {
     }
 
     @GetMapping("/dashboard/summary")
-    public DashboardSummaryResponse getDashboardSummary(){
-        return workflowService.getDashboardSummary();
+    public DashboardSummaryResponse getDashboardSummary(@RequestParam(required = false) String orgKey){
+        return workflowService.getDashboardSummary(
+                com.orynx.orchestrator.common.security.UserContext.getUserId(),
+                orgKey
+        );
     }
 
     @GetMapping("/{id}/executions")

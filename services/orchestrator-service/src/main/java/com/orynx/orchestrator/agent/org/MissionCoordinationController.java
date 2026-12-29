@@ -55,9 +55,10 @@ public class MissionCoordinationController {
     public ResponseEntity<java.util.List<DelegationRecord>> listDelegations(
             @PathVariable String missionId,
             @RequestParam Long workflowId,
-            @RequestParam Long executionId
+            @RequestParam Long executionId,
+            @RequestParam(required = false) String orgKey
     ) {
-        return ResponseEntity.ok(coordinationService.listDelegations(requireUserId(), missionId, workflowId, executionId));
+        return ResponseEntity.ok(coordinationService.listDelegations(requireUserId(), missionId, workflowId, executionId, orgKey));
     }
 
     @PostMapping("/{missionId}/coordination/assess")

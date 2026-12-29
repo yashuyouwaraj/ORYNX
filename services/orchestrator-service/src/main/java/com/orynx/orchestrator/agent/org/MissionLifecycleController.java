@@ -20,6 +20,13 @@ public class MissionLifecycleController {
 
     private final MissionLifecycleService lifecycleService;
 
+    @GetMapping
+    public ResponseEntity<List<MissionStateResponse>> listMissions(
+            @RequestParam(required = false) String orgKey
+    ) {
+        return ResponseEntity.ok(lifecycleService.listMissions(requireUserId(), orgKey));
+    }
+
     @GetMapping("/{missionId}")
     public ResponseEntity<MissionStateResponse> getMissionState(@PathVariable String missionId) {
         return ResponseEntity.ok(lifecycleService.getState(requireUserId(), missionId));

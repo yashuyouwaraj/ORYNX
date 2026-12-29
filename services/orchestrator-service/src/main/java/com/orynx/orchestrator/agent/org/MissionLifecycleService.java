@@ -177,6 +177,25 @@ public class MissionLifecycleService {
     }
 
     @Transactional(readOnly = true)
+    public List<MissionStateResponse> listMissions(Long userId, String orgKey) {
+        requireUserId(userId);
+        List<MissionEntity> rows;
+        if (enterpriseService != null) {
+            var scope = enterpriseService.resolveListScope(userId, orgKey);
+            if (scope.filterByOrgs()) {
+                rows = scope.orgRefIds().isEmpty()
+                        ? List.of()
+                        : missionRepo.findByUserIdAndOrgRefIdInOrderByCreatedAtDescIdDesc(userId, scope.orgRefIds());
+            } else {
+                rows = missionRepo.findByUserIdOrderByCreatedAtDescIdDesc(userId);
+            }
+        } else {
+            rows = missionRepo.findByUserIdOrderByCreatedAtDescIdDesc(userId);
+        }
+        return rows.stream().map(MissionLifecycleService::toResponse).toList();
+    }
+
+    @Transactional(readOnly = true)
     public MissionStateResponse getState(Long userId, String missionId) {
         return toResponse(requireMission(userId, missionId));
     }

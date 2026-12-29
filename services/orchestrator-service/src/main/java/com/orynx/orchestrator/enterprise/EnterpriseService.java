@@ -106,6 +106,47 @@ public class EnterpriseService {
         return toOrgResponse(org);
     }
 
+    public record OrgListScope(boolean filterByOrgs, Set<Long> orgRefIds) {
+        public static OrgListScope unfilteredLegacy() {
+            return new OrgListScope(false, Set.of());
+        }
+    }
+
+    /**
+     * Resolves tenant-scoped list filtering for workflows/missions/delegations (Phase 2.1).
+     * Explicit orgKey must exist, be ACTIVE, and have ACTIVE membership -> filters strictly to that org.
+     * Omitted: 0 or 1 active org -> legacy-safe userId scope; >1 active orgs -> filters strictly
+     * to the user's ACTIVE org IDs so ambiguous legacy NULL rows are never exposed.
+     */
+    @Transactional(readOnly = true)
+    public OrgListScope resolveListScope(Long userId, String requestedOrgKey) {
+        requireUserId(userId);
+        if (!isBlank(requestedOrgKey)) {
+            EnterpriseOrganizationEntity org = requireOrg(requestedOrgKey);
+            if (org.getStatus() != OrgStatus.ACTIVE) {
+                throw new UnauthorizedException("Organization is suspended: " + org.getOrgKey());
+            }
+            boolean activeMember = memberRepo.findByOrgRefIdAndUserId(org.getId(), userId)
+                    .filter(m -> m.getStatus() == MembershipStatus.ACTIVE)
+                    .isPresent();
+            if (!activeMember) {
+                throw new UnauthorizedException("User is not an active member of organization " + org.getOrgKey());
+            }
+            return new OrgListScope(true, Set.of(org.getId()));
+        }
+        List<EnterpriseMembershipEntity> active = memberRepo.findByUserIdAndStatus(userId, MembershipStatus.ACTIVE);
+        if (active == null || active.size() <= 1) {
+            return OrgListScope.unfilteredLegacy();
+        }
+        Set<Long> activeOrgIds = new LinkedHashSet<>();
+        for (EnterpriseMembershipEntity m : active) {
+            orgRepo.findById(m.getOrgRefId())
+                    .filter(o -> o.getStatus() == OrgStatus.ACTIVE)
+                    .ifPresent(o -> activeOrgIds.add(o.getId()));
+        }
+        return new OrgListScope(true, activeOrgIds);
+    }
+
     @Transactional(readOnly = true)
     public List<MyOrgResponse> listMyOrganizations(Long userId) {
         requireUserId(userId);

@@ -37,7 +37,13 @@ public interface WorkflowRepository extends JpaRepository<Workflow, Long> {
     Page<Workflow> findByUserId(Long userId, Pageable pageable);
 
     @EntityGraph(attributePaths = "dependsOnWorkflow")
+    Page<Workflow> findByUserIdAndOrgRefIdIn(Long userId, java.util.Collection<Long> orgRefIds, Pageable pageable);
+
+    @EntityGraph(attributePaths = "dependsOnWorkflow")
     Page<Workflow> findByUserIdAndStatus(Long userId, WorkflowStatus status, Pageable pageable);
+
+    @EntityGraph(attributePaths = "dependsOnWorkflow")
+    Page<Workflow> findByUserIdAndOrgRefIdInAndStatus(Long userId, java.util.Collection<Long> orgRefIds, WorkflowStatus status, Pageable pageable);
 
     @EntityGraph(attributePaths = "dependsOnWorkflow")
     Page<Workflow> findByStatus(WorkflowStatus status, Pageable pageable);
@@ -65,6 +71,12 @@ public interface WorkflowRepository extends JpaRepository<Workflow, Long> {
 
     @Query("SELECT w.status, COUNT(w) FROM Workflow w WHERE w.userId = :userId GROUP BY w.status")
     List<Object[]> countGroupedByStatusByUserId(@Param("userId") Long userId);
+
+    @Query("SELECT w.status, COUNT(w) FROM Workflow w WHERE w.userId = :userId AND w.orgRefId IN :orgRefIds GROUP BY w.status")
+    List<Object[]> countGroupedByStatusByUserIdAndOrgRefIdIn(
+            @Param("userId") Long userId,
+            @Param("orgRefIds") java.util.Collection<Long> orgRefIds
+    );
 
     @Query("SELECT w FROM Workflow w WHERE w.startedAt IS NOT NULL AND w.completedAt IS NOT NULL ORDER BY (w.completedAt - w.startedAt) ASC, w.id DESC")
     List<Workflow> findCompletedWorkflowsOrderByDurationAsc(Pageable pageable);

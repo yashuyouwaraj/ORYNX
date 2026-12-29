@@ -82,6 +82,7 @@ import {
   createWorkflow,
   getAgentsPage,
   getCapabilitiesPage,
+  getMyOrganizations,
   getWorkflowById,
   getWorkflowExecutionsPage,
   getWorkflowVersion,
@@ -91,8 +92,14 @@ import {
 } from "@/services/api";
 import type { Agent } from "@/types/agent";
 import type { Capability } from "@/types/capability";
+import type { MyEnterpriseOrg } from "@/types/enterprise";
 import type { WorkflowVersionSummary } from "@/types/workflow";
 import type { WorkflowTriggerSummary } from "@/types/trigger";
+import {
+  formatOrgErrorMessage,
+  resolveOrgSelectionState,
+  validateOrgSelectionForCreate,
+} from "@/utils/orgSelectionHelpers";
 
 const nodeTypes: NodeTypes = {
   taskNode: TaskNode,
@@ -183,8 +190,42 @@ function WorkflowDesignerInner() {
   const [scopedExecution, setScopedExecution] =
     useState<ScopedWorkflowExecution | null>(null);
   const latestExecution = resolveScopedExecution(scopedExecution, workflowId);
+  const [myOrgs, setMyOrgs] = useState<MyEnterpriseOrg[]>([]);
+  const [selectedOrgKey, setSelectedOrgKey] = useState("");
+  const [orgsLoading, setOrgsLoading] = useState(false);
+  const [orgsError, setOrgsError] = useState<string | null>(null);
 
   const readToken = () => getActiveAuthToken(getStoredAuthToken()) ?? undefined;
+
+  useEffect(() => {
+    const token = readToken();
+    if (!token || workflowId !== null) return;
+    let cancelled = false;
+    setOrgsLoading(true);
+    setOrgsError(null);
+    getMyOrganizations(token)
+      .then((orgs) => {
+        if (cancelled) return;
+        setMyOrgs(orgs);
+        const state = resolveOrgSelectionState(orgs, "");
+        setSelectedOrgKey((prev) =>
+          resolveOrgSelectionState(orgs, prev).selectedOrgKey || state.selectedOrgKey,
+        );
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setMyOrgs([]);
+        setOrgsError(
+          err instanceof Error ? err.message : "Failed to load organizations.",
+        );
+      })
+      .finally(() => {
+        if (!cancelled) setOrgsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [workflowId]);
 
   const loadExistingWorkflow = useCallback(
     async (targetId: number, targetVersion?: number) => {
@@ -527,7 +568,15 @@ function WorkflowDesignerInner() {
           `Saved workflow #${workflowId} as immutable version v${updated.versionNumber}.`,
         );
       } else {
-        const created = await createWorkflow(payload, token);
+        const orgErr = validateOrgSelectionForCreate(myOrgs, selectedOrgKey);
+        if (orgErr) {
+          setFeedbackError(orgErr);
+          return;
+        }
+        const createPayload = selectedOrgKey
+          ? { ...payload, orgKey: selectedOrgKey }
+          : payload;
+        const created = await createWorkflow(createPayload, token);
         markCreated(created.id);
         const vers = await getWorkflowVersions(created.id, token).catch(
           () => [],
@@ -544,9 +593,10 @@ function WorkflowDesignerInner() {
         );
       } else {
         setFeedbackError(
-          err instanceof Error
-            ? err.message
-            : "Failed to save workflow on orchestrator-service.",
+          formatOrgErrorMessage(
+            err,
+            "Failed to save workflow on orchestrator-service.",
+          ),
         );
       }
     } finally {
@@ -823,6 +873,35 @@ function WorkflowDesignerInner() {
           >
             Reset
           </Button>
+
+          {workflowId === null && myOrgs.length > 0 && (
+            <select
+              aria-label="Workflow Organization"
+              value={selectedOrgKey}
+              onChange={(e) => setSelectedOrgKey(e.target.value)}
+              disabled={saving || orgsLoading}
+              className="h-8 rounded-md border border-[#243656] bg-[#070E1B] px-2 text-xs text-[#F1F5FA] focus:border-[#F59E3F] focus:outline-none"
+            >
+              <option value="">
+                {orgsLoading ? "Loading orgs..." : "Select org..."}
+              </option>
+              {myOrgs.map((org) => (
+                <option
+                  key={org.orgKey}
+                  value={org.orgKey}
+                  disabled={org.status !== "ACTIVE"}
+                >
+                  {org.displayName} ({org.orgKey})
+                  {org.status !== "ACTIVE" ? " — SUSPENDED" : ""}
+                </option>
+              ))}
+            </select>
+          )}
+          {workflowId === null && orgsError && (
+            <span className="text-[11px] text-[#E4B87A]" title={orgsError}>
+              Org load failed
+            </span>
+          )}
 
           <Button
             variant="contained"

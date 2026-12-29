@@ -13,7 +13,7 @@ import {
   X,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
 import TemplateDagPreview from "@/components/templates/TemplateDagPreview";
 import { PageHeader } from "@/components/ui/PageHeader";
@@ -23,12 +23,18 @@ import {
   TEMPLATE_CATEGORIES,
   WORKFLOW_TEMPLATES,
 } from "@/data/workflowTemplates";
-import { createWorkflow } from "@/services/api";
+import { createWorkflow, getMyOrganizations } from "@/services/api";
+import type { MyEnterpriseOrg } from "@/types/enterprise";
 import type {
   TemplateCategory,
   TemplateSortKey,
   WorkflowTemplate,
 } from "@/types/template";
+import {
+  formatOrgErrorMessage,
+  resolveOrgSelectionState,
+  validateOrgSelectionForCreate,
+} from "@/utils/orgSelectionHelpers";
 import {
   extractHttpStatus,
   sanitizeDisplayText,
@@ -67,8 +73,45 @@ export default function TemplatesCatalogView() {
   const [urlOverride, setUrlOverride] = useState("");
   const [timeoutOverride, setTimeoutOverride] = useState("");
   const [scheduledAt, setScheduledAt] = useState("");
+  const [selectedOrgKey, setSelectedOrgKey] = useState("");
+  const [myOrgs, setMyOrgs] = useState<MyEnterpriseOrg[]>([]);
+  const [orgsLoading, setOrgsLoading] = useState(false);
+  const [orgsError, setOrgsError] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (!createOpen) return;
+    const token = readAuthToken();
+    if (!token) {
+      setMyOrgs([]);
+      return;
+    }
+    let cancelled = false;
+    setOrgsLoading(true);
+    setOrgsError(null);
+    getMyOrganizations(token)
+      .then((orgs) => {
+        if (cancelled) return;
+        setMyOrgs(orgs);
+        setSelectedOrgKey(
+          (prev) => resolveOrgSelectionState(orgs, prev).selectedOrgKey,
+        );
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setMyOrgs([]);
+        setOrgsError(
+          err instanceof Error ? err.message : "Failed to load organizations.",
+        );
+      })
+      .finally(() => {
+        if (!cancelled) setOrgsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [createOpen]);
 
   const authToken = useSyncExternalStore(
     (onStoreChange) => {
@@ -170,32 +213,43 @@ export default function TemplatesCatalogView() {
       setFormError("Invalid scheduled date/time.");
       return;
     }
-    const payload = serializeDraftToWorkflowPayload(
+    const orgErr = validateOrgSelectionForCreate(myOrgs, selectedOrgKey);
+    if (orgErr) {
+      setFormError(orgErr);
+      return;
+    }
+    const basePayload = serializeDraftToWorkflowPayload(
       built.draft,
       normalizedSchedule,
     );
+    // Template data can never override authoritative selected orgKey.
+    const { orgKey: _ignoredTemplateOrgKey, ...safeBasePayload } = basePayload;
+    void _ignoredTemplateOrgKey;
+    const payload = selectedOrgKey
+      ? { ...safeBasePayload, orgKey: selectedOrgKey }
+      : safeBasePayload;
 
     setSubmitting(true);
     setFormError(null);
     try {
       const created = await createWorkflow(payload, token);
       setCreateOpen(false);
+      setSelectedOrgKey("");
       router.push(`/workflows/${created.id}`);
     } catch (err) {
       const status = extractHttpStatus(err);
-      if (status === 401) {
+      if (status === 401 || status === 403) {
         setFormError(
-          "Session unauthorized or expired (401). Sign in again and retry.",
-        );
-      } else if (status === 403) {
-        setFormError(
-          "Access denied (403). Your account does not have permission to create workflows.",
+          formatOrgErrorMessage(
+            err,
+            "Access denied (403). Your account does not have permission to create workflows.",
+          ),
         );
       } else {
         setFormError(
-          err instanceof Error
-            ? sanitizeDisplayText(err.message)
-            : "Failed to create workflow from template.",
+          sanitizeDisplayText(
+            formatOrgErrorMessage(err, "Failed to create workflow from template."),
+          ),
         );
       }
     } finally {
@@ -589,6 +643,44 @@ export default function TemplatesCatalogView() {
                 </div>
               )}
             </div>
+
+            {myOrgs.length > 0 && (
+              <div>
+                <label
+                  htmlFor="tpl-org-key"
+                  className="mb-1 block text-[11px] font-medium text-[#9FB1CA]"
+                >
+                  Organization
+                  {myOrgs.filter((o) => o.status === "ACTIVE").length > 1 ? " *" : ""}
+                </label>
+                <select
+                  id="tpl-org-key"
+                  value={selectedOrgKey}
+                  onChange={(e) => setSelectedOrgKey(e.target.value)}
+                  disabled={submitting || orgsLoading}
+                  className="h-9 w-full rounded-md border border-[#243656] bg-[#12203A] px-3 text-xs text-[#F1F5FA] focus:border-[#F59E3F] focus:outline-none"
+                >
+                  <option value="">
+                    {orgsLoading ? "Loading organizations..." : "Select organization..."}
+                  </option>
+                  {myOrgs.map((org) => (
+                    <option
+                      key={org.orgKey}
+                      value={org.orgKey}
+                      disabled={org.status !== "ACTIVE"}
+                    >
+                      {org.displayName} ({org.orgKey})
+                      {org.status !== "ACTIVE" ? " — SUSPENDED" : ""}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+            {orgsError && (
+              <p className="text-xs text-[#E4B87A]">
+                {sanitizeDisplayText(orgsError)}
+              </p>
+            )}
 
             {formError && (
               <p className="text-xs text-[#E4B87A]">{formError}</p>
