@@ -43,6 +43,9 @@ public class InternalOwnershipController {
     @Autowired(required = false)
     private WorkflowService workflowService;
 
+    @Autowired(required = false)
+    private com.orynx.orchestrator.enterprise.EnterpriseService enterpriseService;
+
     public InternalOwnershipController(
             WorkflowRepository workflowRepository,
             WorkflowExecutionRepository workflowExecutionRepository,
@@ -67,12 +70,17 @@ public class InternalOwnershipController {
     @GetMapping("/workflows/{workflowId}")
     public ResponseEntity<Map<String, Object>> verifyWorkflowOwnership(@PathVariable Long workflowId) {
         Long userId = requireTenantUserId();
-        if (workflowRepository.findByIdAndUserId(workflowId, userId).isEmpty()) {
-            throw new WorkflowNotFoundException("Workflow not found: " + workflowId);
+        var wf = workflowRepository.findByIdAndUserId(workflowId, userId)
+                .orElseThrow(() -> new WorkflowNotFoundException("Workflow not found: " + workflowId));
+        if (enterpriseService != null && wf.getOrgRefId() != null) {
+            enterpriseService.verifyOrgAccess(userId, wf.getOrgRefId(), false);
         }
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("owned", true);
         body.put("workflowId", workflowId);
+        if (wf.getOrgRefId() != null) {
+            body.put("orgRefId", wf.getOrgRefId());
+        }
         return ResponseEntity.ok(body);
     }
 
@@ -86,11 +94,42 @@ public class InternalOwnershipController {
                 .filter(e -> e.getWorkflow() != null && userId.equals(e.getWorkflow().getUserId()))
                 .filter(e -> workflowId == null || workflowId.equals(e.getWorkflow().getId()))
                 .orElseThrow(() -> new WorkflowNotFoundException("Execution not found: " + executionId));
+        Long orgRefId = execution.getWorkflow().getOrgRefId();
+        if (enterpriseService != null && orgRefId != null) {
+            enterpriseService.verifyOrgAccess(userId, orgRefId, false);
+        }
 
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("owned", true);
         body.put("executionId", execution.getId());
         body.put("workflowId", execution.getWorkflow().getId());
+        if (orgRefId != null) {
+            body.put("orgRefId", orgRefId);
+        }
+        return ResponseEntity.ok(body);
+    }
+
+    @GetMapping("/orgs/resolve")
+    public ResponseEntity<Map<String, Object>> resolveAuthorizedOrganization(
+            @RequestParam(required = false) String orgKey,
+            @RequestParam(required = false) Long orgRefId
+    ) {
+        Long userId = requireTenantUserId();
+        if (enterpriseService == null) {
+            throw new IllegalStateException("EnterpriseService unavailable");
+        }
+        Map<String, Object> body = new LinkedHashMap<>();
+        if (orgRefId != null) {
+            enterpriseService.verifyOrgAccess(userId, orgRefId, true);
+            body.put("authorized", true);
+            body.put("orgRefId", orgRefId);
+            return ResponseEntity.ok(body);
+        }
+        Long resolved = enterpriseService.resolveOrgForCreate(userId, orgKey);
+        body.put("authorized", true);
+        if (resolved != null) {
+            body.put("orgRefId", resolved);
+        }
         return ResponseEntity.ok(body);
     }
 

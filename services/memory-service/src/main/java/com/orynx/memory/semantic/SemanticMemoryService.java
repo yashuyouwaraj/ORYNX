@@ -39,14 +39,19 @@ public class SemanticMemoryService {
     private final SemanticMemoryProperties properties;
     private final MemoryMetrics memoryMetrics;
 
-    @Autowired
+    @Autowired(required = false)
+    private com.orynx.memory.security.ScopeOwnershipVerifier ownershipVerifier;
+
+    @Autowired(required = false)
+    private org.springframework.transaction.PlatformTransactionManager transactionManager;
+
     public SemanticMemoryService(
             MemoryEntryRepository memoryRepository,
             MemoryVectorOutboxRepository outboxRepository,
             EmbeddingProvider embeddingProvider,
             VectorStore vectorStore,
             SemanticMemoryProperties properties,
-            @Autowired(required = false) MemoryMetrics memoryMetrics
+            MemoryMetrics memoryMetrics
     ) {
         this.memoryRepository = memoryRepository;
         this.outboxRepository = outboxRepository;
@@ -103,10 +108,10 @@ public class SemanticMemoryService {
     }
 
     /**
-     * Drains due outbox rows into Qdrant. Safely deletes orphan/expired vectors when the
-     * authoritative PostgreSQL row has vanished or expired.
+     * Drains due outbox rows into Qdrant WITHOUT holding a PostgreSQL transaction open
+     * across external HTTP embedding or Qdrant calls. Uses short claim/finalize transactions
+     * when a PlatformTransactionManager is present, and falls back gracefully in unit tests.
      */
-    @Transactional
     public int processPendingOutboxBatch() {
         if (!properties.isEnabled() || !vectorStore.isConfigured()) {
             return 0;
@@ -114,7 +119,7 @@ public class SemanticMemoryService {
         long now = System.currentTimeMillis();
         int batchSize = Math.max(1, Math.min(properties.getOutboxBatchSize(), 100));
         int maxAttempts = Math.max(1, properties.getOutboxMaxAttempts());
-        List<MemoryVectorOutboxEntry> due = outboxRepository.findDueBatch(maxAttempts, now, PageRequest.of(0, batchSize));
+        List<MemoryVectorOutboxEntry> due = claimDueOutbox(maxAttempts, now, batchSize);
         int processed = 0;
 
         for (MemoryVectorOutboxEntry item : due) {
@@ -124,7 +129,10 @@ public class SemanticMemoryService {
                     long qStart = System.nanoTime();
                     vectorStore.deletePoint(pointId);
                     recordQdrant("delete", qStart);
-                    markCompleted(item, now);
+                    runInTx(() -> markCompleted(item, now));
+                    if (memoryMetrics != null) {
+                        memoryMetrics.recordIndexOutbox("completed", "delete");
+                    }
                     processed++;
                     continue;
                 }
@@ -135,7 +143,7 @@ public class SemanticMemoryService {
                     long qStart = System.nanoTime();
                     vectorStore.deletePoint(pointId);
                     recordQdrant("orphan_delete", qStart);
-                    markCompleted(item, now);
+                    runInTx(() -> markCompleted(item, now));
                     if (memoryMetrics != null) {
                         memoryMetrics.recordIndexOutbox("orphan_cleaned", "delete");
                     }
@@ -144,10 +152,11 @@ public class SemanticMemoryService {
                 }
 
                 if (!embeddingProvider.isAvailable()) {
-                    scheduleRetry(item, now, "Embedding provider unavailable", false);
+                    runInTx(() -> scheduleRetry(item, now, "Embedding provider unavailable", false));
                     continue;
                 }
 
+                // External HTTP calls run OUTSIDE any open PostgreSQL transaction.
                 long eStart = System.nanoTime();
                 float[] vector = embeddingProvider.embed(buildIndexText(entry));
                 recordEmbedding("index", eStart, null);
@@ -158,26 +167,46 @@ public class SemanticMemoryService {
                 vectorStore.upsertPoint(new VectorStore.VectorPoint(pointId, entry.getId(), vector, payload));
                 recordQdrant("upsert", qEnsureStart);
 
-                entry.setEmbeddingStatus("INDEXED");
-                entry.setEmbeddingModel(embeddingProvider.modelName());
-                entry.setContentHash(item.getContentHash());
-                entry.setLastIndexError(null);
-                entry.setIndexedAt(now);
-                memoryRepository.save(entry);
-
-                markCompleted(item, now);
+                runInTx(() -> {
+                    entry.setEmbeddingStatus("INDEXED");
+                    entry.setEmbeddingModel(embeddingProvider.modelName());
+                    entry.setContentHash(item.getContentHash());
+                    entry.setLastIndexError(null);
+                    entry.setIndexedAt(now);
+                    memoryRepository.save(entry);
+                    markCompleted(item, now);
+                });
                 if (memoryMetrics != null) {
                     memoryMetrics.recordIndexOutbox("completed", "upsert");
                 }
                 processed++;
             } catch (EmbeddingException ex) {
                 recordEmbedding("index", -1L, ex.getCategory().name().toLowerCase(Locale.ROOT));
-                scheduleRetry(item, now, sanitizeError(ex.getMessage()), ex.isRetryable());
+                runInTx(() -> scheduleRetry(item, now, sanitizeError(ex.getMessage()), ex.isRetryable()));
             } catch (Exception ex) {
-                scheduleRetry(item, now, sanitizeError(ex.getClass().getSimpleName()), true);
+                runInTx(() -> scheduleRetry(item, now, sanitizeError(ex.getClass().getSimpleName()), true));
             }
         }
         return processed;
+    }
+
+    private List<MemoryVectorOutboxEntry> claimDueOutbox(int maxAttempts, long now, int batchSize) {
+        if (transactionManager != null) {
+            var tx = new org.springframework.transaction.support.TransactionTemplate(transactionManager);
+            List<MemoryVectorOutboxEntry> claimed = tx.execute(status ->
+                    outboxRepository.claimDueBatch(maxAttempts, now, batchSize));
+            return claimed != null ? claimed : List.of();
+        }
+        return outboxRepository.findDueBatch(maxAttempts, now, PageRequest.of(0, batchSize));
+    }
+
+    private void runInTx(Runnable action) {
+        if (transactionManager != null) {
+            var tx = new org.springframework.transaction.support.TransactionTemplate(transactionManager);
+            tx.executeWithoutResult(status -> action.run());
+        } else {
+            action.run();
+        }
     }
 
     /**
@@ -196,6 +225,11 @@ public class SemanticMemoryService {
         if (!properties.isEnabled() || !embeddingProvider.isAvailable() || !vectorStore.isConfigured()) {
             throw new EmbeddingException(EmbeddingException.ErrorCategory.UNAVAILABLE, false,
                     "Semantic memory search unavailable: live embedding provider or Qdrant is not configured");
+        }
+        // Never trust a client-supplied orgRefId without authoritative membership verification.
+        if (request.orgRefId() != null && ownershipVerifier != null) {
+            ownershipVerifier.resolveAuthorizedOrgRefId(
+                    userId, null, request.orgRefId(), MemoryUserContext.getBearerToken());
         }
 
         int topK = request.topK() != null
@@ -406,6 +440,9 @@ public class SemanticMemoryService {
         outboxRepository.save(item);
         if (memoryMetrics != null) {
             memoryMetrics.recordIndexOutbox("failed", item.getOperation().toLowerCase(Locale.ROOT));
+            if (retryable) {
+                memoryMetrics.recordIndexRetry();
+            }
         }
     }
 

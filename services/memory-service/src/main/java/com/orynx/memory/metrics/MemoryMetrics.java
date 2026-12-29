@@ -27,10 +27,19 @@ public class MemoryMetrics {
     );
 
     private final MeterRegistry meterRegistry;
+    private final java.util.concurrent.atomic.AtomicLong lastSemanticIndexSuccessSeconds = new java.util.concurrent.atomic.AtomicLong(0L);
 
     @Autowired
     public MemoryMetrics(@Autowired(required = false) MeterRegistry meterRegistry) {
         this.meterRegistry = meterRegistry;
+        if (meterRegistry != null) {
+            io.micrometer.core.instrument.Gauge.builder(
+                            "orynx.memory.index.last_success_timestamp_seconds",
+                            lastSemanticIndexSuccessSeconds,
+                            java.util.concurrent.atomic.AtomicLong::get)
+                    .description("Unix timestamp (seconds) of the last successful semantic index operation")
+                    .register(meterRegistry);
+        }
     }
 
     public void recordOperation(String operation, String outcome, long durationNanos) {
@@ -122,6 +131,19 @@ public class MemoryMetrics {
                 .tag("outcome", outTag)
                 .tag("operation", opTag)
                 .description("Semantic memory vector outbox events by bounded outcome and operation")
+                .register(meterRegistry)
+                .increment();
+        if ("completed".equals(outTag) || "orphan_cleaned".equals(outTag)) {
+            lastSemanticIndexSuccessSeconds.set(System.currentTimeMillis() / 1000L);
+        }
+    }
+
+    public void recordIndexRetry() {
+        if (meterRegistry == null) {
+            return;
+        }
+        Counter.builder("orynx.memory.index.retries.total")
+                .description("Total semantic memory outbox indexing retries scheduled")
                 .register(meterRegistry)
                 .increment();
     }

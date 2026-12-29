@@ -113,6 +113,103 @@ public class OrchestratorScopeOwnershipClient implements ScopeOwnershipVerifier 
         return false;
     }
 
+    @Override
+    public Long resolveWorkflowOrgRefId(Long userId, Long workflowId, String bearerToken) {
+        if (userId == null || userId <= 0 || workflowId == null || workflowId <= 0) {
+            return null;
+        }
+        String url = hasText(bearerToken)
+                ? orchestratorBaseUrl + "/api/v1/workflows/" + workflowId
+                : orchestratorBaseUrl + "/api/v1/internal/ownership/workflows/" + workflowId;
+        return fetchOrgRefId(url, userId, hasText(bearerToken) ? bearerToken : null);
+    }
+
+    @Override
+    public Long resolveExecutionOrgRefId(Long userId, Long executionId, Long workflowId, String bearerToken) {
+        if (userId == null || userId <= 0 || executionId == null || executionId <= 0) {
+            return null;
+        }
+        String url;
+        if (hasText(internalServiceAuthToken)) {
+            url = orchestratorBaseUrl + "/api/v1/internal/ownership/executions/" + executionId
+                    + (workflowId != null && workflowId > 0 ? "?workflowId=" + workflowId : "");
+            return fetchOrgRefId(url, userId, null);
+        }
+        return null;
+    }
+
+    @Override
+    public Long resolveAuthorizedOrgRefId(Long userId, String orgKey, Long assertedOrgRefId, String bearerToken) {
+        if (userId == null || userId <= 0) {
+            throw new com.orynx.memory.exception.UnauthorizedException("Authenticated userId required");
+        }
+        if (!hasText(internalServiceAuthToken)) {
+            if (hasText(orgKey) || assertedOrgRefId != null) {
+                throw new com.orynx.memory.exception.UnauthorizedException(
+                        "Cannot verify organization ownership without internal service auth");
+            }
+            return null;
+        }
+        StringBuilder qs = new StringBuilder();
+        if (hasText(orgKey)) {
+            qs.append("?orgKey=").append(URLEncoder.encode(orgKey.trim(), StandardCharsets.UTF_8));
+        }
+        if (assertedOrgRefId != null) {
+            qs.append(qs.isEmpty() ? "?" : "&").append("orgRefId=").append(assertedOrgRefId);
+        }
+        String url = orchestratorBaseUrl + "/api/v1/internal/ownership/orgs/resolve" + qs;
+        try {
+            HttpRequest request = HttpRequest.newBuilder(URI.create(url))
+                    .GET()
+                    .timeout(requestTimeout)
+                    .header(MemoryAuthFilter.SERVICE_AUTH_HEADER, internalServiceAuthToken)
+                    .header("X-User-Id", String.valueOf(userId))
+                    .header("Accept", "application/json")
+                    .build();
+            HttpResponse<String> resp = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            if (resp.statusCode() != 200) {
+                throw new com.orynx.memory.exception.UnauthorizedException(
+                        "Organization context rejected (HTTP " + resp.statusCode() + ")");
+            }
+            if (resp.body() == null || resp.body().isBlank()) {
+                return null;
+            }
+            JsonNode node = objectMapper.readTree(resp.body()).path("orgRefId");
+            return node.isNumber() ? node.asLong() : null;
+        } catch (com.orynx.memory.exception.UnauthorizedException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            log.warn("Organization resolution failed (fail-closed) for userId={}: {}", userId, ex.getClass().getSimpleName());
+            throw new com.orynx.memory.exception.UnauthorizedException("Organization verification unavailable");
+        }
+    }
+
+    private Long fetchOrgRefId(String url, Long userId, String bearerToken) {
+        try {
+            HttpRequest.Builder b = HttpRequest.newBuilder(URI.create(url))
+                    .GET()
+                    .timeout(requestTimeout)
+                    .header("Accept", "application/json");
+            if (hasText(bearerToken)) {
+                b.header("Authorization", "Bearer " + bearerToken.trim());
+            } else if (hasText(internalServiceAuthToken)) {
+                b.header(MemoryAuthFilter.SERVICE_AUTH_HEADER, internalServiceAuthToken)
+                        .header("X-User-Id", String.valueOf(userId));
+            } else {
+                return null;
+            }
+            HttpResponse<String> resp = httpClient.send(b.build(), HttpResponse.BodyHandlers.ofString());
+            if (resp.statusCode() != 200 || resp.body() == null || resp.body().isBlank()) {
+                return null;
+            }
+            JsonNode node = objectMapper.readTree(resp.body()).path("orgRefId");
+            return node.isNumber() ? node.asLong() : null;
+        } catch (Exception ex) {
+            log.debug("Could not resolve orgRefId for url={}: {}", url, ex.getClass().getSimpleName());
+            return null;
+        }
+    }
+
     private boolean checkAgentWithBearer(String url, boolean requireActive, String bearerToken, Long userId, String agentKey) {
         try {
             HttpRequest request = HttpRequest.newBuilder(URI.create(url))

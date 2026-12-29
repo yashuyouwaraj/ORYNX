@@ -70,7 +70,8 @@ public class QdrantVectorStore implements VectorStore {
         String path = "/collections/" + collection();
         HttpResponse<String> existing = send("GET", path, null);
         if (existing.statusCode() == 200) {
-            validateExistingDimensions(existing.body(), dimensions);
+            validateExistingCollectionSchema(existing.body(), dimensions, dist);
+            ensurePayloadIndexes();
             return;
         }
         Map<String, Object> body = Map.of(
@@ -79,6 +80,27 @@ public class QdrantVectorStore implements VectorStore {
         HttpResponse<String> created = send("PUT", path, body);
         if (created.statusCode() < 200 || created.statusCode() >= 300) {
             throw new IllegalStateException("Qdrant collection creation failed (HTTP " + created.statusCode() + ")");
+        }
+        ensurePayloadIndexes();
+    }
+
+    private void ensurePayloadIndexes() {
+        Map<String, String> fields = Map.of(
+                "userId", "integer",
+                "orgRefId", "integer",
+                "scope", "keyword",
+                "scopeKey", "keyword",
+                "missionId", "keyword",
+                "tags", "keyword",
+                "expiresAt", "integer"
+        );
+        for (Map.Entry<String, String> f : fields.entrySet()) {
+            try {
+                send("PUT", "/collections/" + collection() + "/index?wait=true",
+                        Map.of("field_name", f.getKey(), "field_schema", f.getValue()));
+            } catch (Exception ex) {
+                log.debug("Qdrant payload index creation skipped for {}: {}", f.getKey(), ex.getClass().getSimpleName());
+            }
         }
     }
 
@@ -167,12 +189,20 @@ public class QdrantVectorStore implements VectorStore {
         return parseSearchHits(resp.body());
     }
 
-    private void validateExistingDimensions(String body, int expectedDims) {
+    private void validateExistingCollectionSchema(String body, int expectedDims, String expectedDistance) {
         try {
-            JsonNode sizeNode = MAPPER.readTree(body).path("result").path("config").path("params").path("vectors").path("size");
+            JsonNode vectors = MAPPER.readTree(body).path("result").path("config").path("params").path("vectors");
+            JsonNode sizeNode = vectors.path("size");
             if (sizeNode.isNumber() && sizeNode.asInt() != expectedDims) {
                 throw new EmbeddingException(EmbeddingException.ErrorCategory.DIMENSION_MISMATCH, false,
-                        "Qdrant collection dimension mismatch: expected " + expectedDims + ", got " + sizeNode.asInt());
+                        "Qdrant collection dimension mismatch: expected " + expectedDims + ", got " + sizeNode.asInt()
+                                + " (refusing to recreate existing collection)");
+            }
+            JsonNode distNode = vectors.path("distance");
+            if (distNode.isTextual() && !distNode.asText().equalsIgnoreCase(expectedDistance)) {
+                throw new EmbeddingException(EmbeddingException.ErrorCategory.CONFIGURATION, false,
+                        "Qdrant collection distance mismatch: expected " + expectedDistance + ", got " + distNode.asText()
+                                + " (refusing to recreate existing collection)");
             }
         } catch (EmbeddingException ex) {
             throw ex;

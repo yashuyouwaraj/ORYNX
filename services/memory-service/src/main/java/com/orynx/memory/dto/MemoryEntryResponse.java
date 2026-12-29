@@ -18,6 +18,7 @@ public class MemoryEntryResponse {
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private Long id;
+    private Long orgRefId;
     private MemoryScope scope;
     private String scopeKey;
     private String memoryKey;
@@ -33,6 +34,7 @@ public class MemoryEntryResponse {
     public static MemoryEntryResponse fromEntity(MemoryEntry entity) {
         return MemoryEntryResponse.builder()
                 .id(entity.getId())
+                .orgRefId(entity.getOrgRefId())
                 .scope(entity.getScope())
                 .scopeKey(entity.getScopeKey())
                 .memoryKey(entity.getMemoryKey())

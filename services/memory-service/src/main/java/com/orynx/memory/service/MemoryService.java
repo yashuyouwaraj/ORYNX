@@ -121,6 +121,7 @@ public class MemoryService {
             UpsertMemoryRequest upsertReq = UpsertMemoryRequest.builder()
                     .scope(request.getScope())
                     .scopeKey(request.getScopeKey())
+                    .orgKey(request.getOrgKey())
                     .memoryKey(request.getMemoryKey())
                     .value(request.getValue())
                     .tags(request.getTags())
@@ -155,6 +156,7 @@ public class MemoryService {
         MemoryScope scope = request.getScope();
         String scopeKey = validateAndVerifyScopeKey(userId, scope, request.getScopeKey(), true, bearerToken);
         String memoryKey = validateKey(request.getMemoryKey(), "memoryKey");
+        Long authoritativeOrgRefId = resolveAuthoritativeOrgRefId(userId, scope, scopeKey, request.getOrgKey(), bearerToken);
         String valueJson = serializeAndValidateValue(request.getValue());
         String tagsJson = serializeTags(request.getTags());
         String sourceAgentKey = validateSourceAgentKey(userId, request.getSourceAgentKey(), bearerToken);
@@ -186,11 +188,20 @@ public class MemoryService {
 
         MemoryEntry entry = existingOpt.orElseGet(() -> MemoryEntry.builder()
                 .userId(userId)
+                .orgRefId(authoritativeOrgRefId)
                 .scope(scope)
                 .scopeKey(scopeKey)
                 .memoryKey(memoryKey)
                 .createdAt(now)
                 .build());
+
+        if (!created && entry.getOrgRefId() != null && authoritativeOrgRefId != null
+                && !Objects.equals(entry.getOrgRefId(), authoritativeOrgRefId)) {
+            throw new UnauthorizedException("Cross-organization memory overwrite denied for key '" + memoryKey + "'");
+        }
+        if (entry.getOrgRefId() == null && authoritativeOrgRefId != null) {
+            entry.setOrgRefId(authoritativeOrgRefId);
+        }
 
         entry.setValueJson(valueJson);
         entry.setTagsJson(tagsJson);
@@ -210,6 +221,49 @@ public class MemoryService {
         } catch (DataIntegrityViolationException | OptimisticLockingFailureException | OptimisticLockException ex) {
             throw new MemoryConflictException("Concurrent update conflict for memory key '" + memoryKey + "'");
         }
+    }
+
+    private Long resolveAuthoritativeOrgRefId(
+            Long userId,
+            MemoryScope scope,
+            String scopeKey,
+            String requestedOrgKey,
+            String bearerToken
+    ) {
+        Long scopeOrgId = null;
+        if (scope == MemoryScope.WORKFLOW) {
+            try {
+                scopeOrgId = ownershipVerifier.resolveWorkflowOrgRefId(userId, Long.parseLong(scopeKey), bearerToken);
+            } catch (NumberFormatException ignored) {
+                scopeOrgId = null;
+            }
+        } else if (scope == MemoryScope.EXECUTION) {
+            try {
+                scopeOrgId = ownershipVerifier.resolveExecutionOrgRefId(userId, Long.parseLong(scopeKey), null, bearerToken);
+            } catch (NumberFormatException ignored) {
+                scopeOrgId = null;
+            }
+        }
+
+        Long requestedOrgId = null;
+        if (requestedOrgKey != null && !requestedOrgKey.isBlank()) {
+            requestedOrgId = ownershipVerifier.resolveAuthorizedOrgRefId(userId, requestedOrgKey.trim(), null, bearerToken);
+        }
+
+        if (scopeOrgId != null && requestedOrgId != null && !Objects.equals(scopeOrgId, requestedOrgId)) {
+            throw new UnauthorizedException("Requested organization does not match authoritative scope organization");
+        }
+        if (scopeOrgId != null) {
+            return scopeOrgId;
+        }
+        if (requestedOrgId != null) {
+            return requestedOrgId;
+        }
+        if (scope == MemoryScope.ORG && !"default".equals(scopeKey)) {
+            // Non-default ORG scope key must resolve authoritatively via orchestrator.
+            return ownershipVerifier.resolveAuthorizedOrgRefId(userId, scopeKey, null, bearerToken);
+        }
+        return null;
     }
 
     @Transactional(readOnly = true)

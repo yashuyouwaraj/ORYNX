@@ -14,6 +14,7 @@ public class UpsertMemoryRequest {
 
     private MemoryScope scope;
     private String scopeKey;
+    private String orgKey;
     private String memoryKey;
     private Object value;
     private List<String> tags;

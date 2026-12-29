@@ -13,6 +13,7 @@ import java.util.List;
 public class InternalUpsertMemoryRequest {
 
     private Long userId;
+    private String orgKey;
     private MemoryScope scope;
     private String scopeKey;
     private String memoryKey;
