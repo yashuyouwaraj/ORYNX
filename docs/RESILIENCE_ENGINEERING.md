@@ -218,3 +218,22 @@ ExperimentResult result = resilienceEngine.runExperiment(def);
 String markdownReport = reportGenerator.generateMarkdownReport(def, result);
 String jsonReport = reportGenerator.generateJsonReport(def, result);
 ```
+
+---
+
+## 8. Phase 13 / Step 29 WS-4: `HTTP_CALL` Outcome Taxonomy & Reliability
+
+`HttpCallTaskHandler` classifies every outbound attempt into five bounded outcomes (`HttpOutcome`), tracked with bounded Micrometer labels (`method`, `outcome`, `error_category`; never host/workflow/execution/user IDs):
+
+| Outcome | Meaning | Post-Write? | Mutating Auto-Retry | Approval Restored? |
+|---|---|---|---|---|
+| `NOT_DISPATCHED` | Blocked before first socket write (governance, SSRF, secret, bulkhead, circuit breaker, connect error) | No | Policy-dependent (governance/SSRF/secret non-retryable) | N/A (never consumed if blocked pre-CAS) |
+| `PROVIDER_ACCEPTED` | Definitive HTTP `2xx` | Yes | No | Remains consumed |
+| `PROVIDER_REJECTED` | Definitive non-retryable `4xx` / redirect limit / size cap | Yes | No | Remains consumed |
+| `RETRYABLE_PROVIDER_RESPONSE` | `408`/`429`/`503` (bounded `Retry-After`) or safe `500` | Yes | Bounded backoff | Remains consumed (re-approval required if governed) |
+| `OUTCOME_UNKNOWN` | Failure during/after request write, `502`/`504`, or non-idempotent `500` | Yes | **No** (`POST`/`PATCH` never auto-retried) | **No** (never auto-restored) |
+
+- **Per-host resilience (`HttpHostResilienceRegistry`):** Bulkhead (`8` concurrent/host), circuit breaker (`5` consecutive availability failures → `30s` OPEN → `1` HALF_OPEN probe), max `256` tracked hosts, `300s` idle TTL.
+- **Governance response-loss boundary:** If orchestrator commits `consumeApprovedWaitAtomically` CAS in PostgreSQL and the RPC response is lost over TCP, caller fails closed (`NOT_DISPATCHED`/`GOVERNANCE`, `0` provider hits) and retries return `409 DENY_APPROVAL_ALREADY_CONSUMED`. Operator inspection and fresh approval are required.
+- **No exactly-once external delivery guarantee:** Single-use CAS guarantees at-most-once authorization, **not** distributed exactly-once provider execution.
+- **Status:** `IMPLEMENTED` + `UNIT/INTEGRATION TESTED` (WS-3R.4 recovery verified on PostgreSQL 17 Testcontainer + dropping TCP proxy). `DEPLOYMENT DEFERRED` on live stack.

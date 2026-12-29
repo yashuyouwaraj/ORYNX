@@ -132,3 +132,44 @@ All services in `docker-compose.yml` declare parameterized `mem_limit` and `cpus
 - **Pending Security Operations:** Live rotation of `REDIS_PASSWORD`, `POSTGRES_PASSWORD`, and `POSTGRES_MONITOR_PASSWORD` plus Git-history cleanup on `origin` remain documented in [SECURITY_REMEDIATION_AND_ROTATION_PLAN.md](./SECURITY_REMEDIATION_AND_ROTATION_PLAN.md) (`AWAITING AUTHORIZATION`).
 - **Optional Exporters:** `postgres-exporter`, `redis-exporter`, and `kafka-exporter` remain stopped on memory-constrained local hosts (`< 2.5 GB` free RAM). Enable in staging/production.
 - **Microsoft Graph / OneDrive:** Status: `DEVELOPMENT` | Implementation: `PRESENT` | Live integration: `DEFERRED` (no Microsoft subscription or Entra application credentials are available).
+
+---
+
+## 7. Phase 13 / Step 29 WS-5: Kubernetes Egress `NetworkPolicy` & Operations
+
+> **Status:** `STATICALLY VALIDATED` | **Live Kubernetes deployment:** `DEFERRED` (Kubernetes disabled in local Docker Desktop). **CNI enforcement is NOT verified live.**
+
+`HTTP_CALL` runs inside `execution-service` (`HttpCallTaskHandler`), **not** a separate worker pod. All manifests live under `infra/kubernetes/` (namespace `orynx`). The local `overlays/docker-desktop` overlay intentionally excludes `60-network-policies.yaml`.
+
+### Verified Egress Dependency Matrix (`execution-service`)
+
+| Source Workload | Destination | Port / Protocol | Purpose | Evidence | Required |
+|---|---|---|---|---|---|
+| `execution-service` | `kube-system` (`k8s-app: kube-dns`) | `53/UDP`, `53/TCP` | Cluster DNS resolution | `60-network-policies.yaml` (`allow-dns-and-observability`) | Yes |
+| `execution-service` | `postgres` | `5432/TCP` | Execution/lease/checkpoint/secret DB | `10-configmaps.yaml`, `20-infrastructure/postgres.yaml` | Yes |
+| `execution-service` | `redis` | `6379/TCP` | JWT revocation / runtime | `10-configmaps.yaml`, `20-infrastructure/redis.yaml` | Yes |
+| `execution-service` | `kafka` | `9092/TCP` | Workflow/control events (single-broker advertised listener) | `10-configmaps.yaml`, `20-infrastructure/kafka.yaml` | Yes |
+| `execution-service` | `auth-service` | `8081/TCP` | JWKS verification | `10-configmaps.yaml`, `30-services/auth-service.yaml` | Yes |
+| `execution-service` | `orchestrator-service` | `8082/TCP` | Internal governance RPC + `CALL_WORKFLOW` | `10-configmaps.yaml`, `30-services/orchestrator-service.yaml` | Yes |
+| `execution-service` | `monitoring` namespace | `4317/TCP`, `4318/TCP` | OTLP telemetry export | `10-configmaps.yaml`, `60-network-policies.yaml` | Yes (when OTel enabled) |
+| `execution-service` | Public IPv4 (`ipBlock.except` RFC1918/loopback/metadata/CGNAT/reserved) | `443/TCP` only | Outbound HTTPS `HTTP_CALL` | `60-network-policies.yaml`, `10-configmaps.yaml` | Policy-dependent |
+
+### Key Technical Limitations & Recommendations
+- **FQDN filtering:** Standard `networking.k8s.io/v1` `NetworkPolicy` does **not** filter DNS names/FQDNs. Pair with Cilium/Calico FQDN egress policies or a dedicated egress proxy where hostname-level network enforcement is required.
+- **IPv6 egress:** IPv4 `ipBlock` rules do not constrain IPv6 (`::/0`); verify cluster dual-stack settings and add CNI-level IPv6 egress controls if IPv6 is enabled.
+- **Kafka advertised listeners:** Base policy covers single-broker `KAFKA_ADVERTISED_LISTENERS=INTERNAL://kafka.orynx.svc.cluster.local:9092`. For multi-broker or managed Kafka, allow every advertised broker endpoint explicitly (not just bootstrap Service).
+- **DNS label variation:** `allow-dns-and-observability` selects `k8s-app: kube-dns` in `kube-system`. Verify the actual CoreDNS pod label in the target distribution before applying.
+- **Dedicated `HTTP_CALL` worker (`RECOMMENDED FUTURE WORK`):** Isolating outbound `HTTP_CALL` into a separate Deployment/ServiceAccount requires Kafka topic/task routing changes, scoped secret DB access, and governance RPC wiring — intentionally deferred to a future architecture phase.
+
+### Safe Future Kubernetes Rollout Sequence (DO NOT RUN locally)
+1. Confirm CNI enforces `networking.k8s.io/v1` `NetworkPolicy` (e.g., Cilium, Calico, Antrea — default kubenet/flannel alone do not).
+2. Verify namespace `orynx`, workload labels (`app.kubernetes.io/name`), `monitoring` / `kube-system` namespace labels, and CoreDNS pod label (`k8s-app=kube-dns`).
+3. Apply `10-configmaps.yaml` (sets `ORYNX_EXECUTION_HTTP_ALLOWED_PORTS=443`, `FAIL_CLOSED_EMPTY_ALLOWLIST=true`, `GOVERNANCE_ENABLED=true`).
+4. Apply allow policies first, verify internal connectivity (DNS, PG, Redis, Kafka, `auth-service`, `orchestrator-service` governance RPC, OTLP).
+5. Apply `default-deny-all` and hardened workload policies in `60-network-policies.yaml`.
+6. Verify `/actuator/health/readiness`, approved `HTTP_CALL` egress on `443`, and blocked egress to `169.254.169.254`, RFC1918, and port `80`.
+7. **Rollback:** Restore previous `60-network-policies.yaml` via `kubectl apply -f <prev>` or remove only the newly tightened policy in an emergency (`kubectl delete networkpolicy execution-service-netpol -n orynx` — warning: reverts to `default-deny-all` unless paired with prior allow policy).
+8. **Troubleshooting blocked connections:** Check CNI drop logs (e.g. Hubble/Calico), confirm pod `k8s-app` label for CoreDNS, verify all Kafka advertised broker IPs/ports, verify `ORYNX_ORCHESTRATOR_BASE_URL` and `ORYNX_INTERNAL_SERVICE_AUTH_TOKEN`.
+
+### Phase 13 / Step 29 Status Matrix
+`WS-1 COMPLETE` | `WS-2 COMPLETE` | `WS-3 IMPLEMENTED` | `WS-3R COMPLETE` | `WS-3R.1 PARTIALLY COMPLETE` | `WS-3R.2 PARTIALLY COMPLETE` | `WS-3R.3 PARTIALLY COMPLETE` | `WS-3R.4 PARTIALLY COMPLETE` | `WS-5` (`STATICALLY VALIDATED`, `DEPLOYMENT DEFERRED`). Live Docker Compose remains `17/17` healthy on pre-WS-3 images (`LIVE_ORCH_FLYWAY_MAX=25`).

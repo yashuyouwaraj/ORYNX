@@ -35,10 +35,15 @@ spec:
         - protocol: TCP
           port: 9100
   egress:
+    # Restrict DNS egress to cluster DNS pods (kube-dns / CoreDNS standard label).
+    # Verify actual cluster label before applying if distribution uses a different label (e.g. app=coredns).
     - to:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
       ports:
         - protocol: UDP
           port: 53
@@ -322,7 +327,24 @@ spec:
       ports:
         - protocol: TCP
           port: 8086
-    - ports:
+    # Outbound HTTPS (443) for NVIDIA / OAuth / external connector APIs.
+    # Excludes private RFC1918, loopback, link-local/cloud metadata (169.254.0.0/16), CGNAT, and reserved IPv4 ranges.
+    # Note: standard NetworkPolicy cannot filter FQDNs; IPv6 egress (::/0) is not restricted by IPv4 ipBlock —
+    # pair with Cilium/Calico FQDN policies or a dedicated egress gateway where IPv6/hostnames are required.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 0.0.0.0/8
+              - 10.0.0.0/8
+              - 100.64.0.0/10
+              - 127.0.0.0/8
+              - 169.254.0.0/16
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 224.0.0.0/4
+              - 240.0.0.0/4
+      ports:
         - protocol: TCP
           port: 443
 ---
@@ -385,10 +407,26 @@ spec:
       ports:
         - protocol: TCP
           port: 8082
-    # Outbound HTTP/HTTPS for HTTP_CALL workflow tasks (SSRF allow/block lists enforced in app)
-    - ports:
-        - protocol: TCP
-          port: 80
+    # Outbound HTTPS (443 only; matches WS-1 staging/prod default allowed-ports=443) for HTTP_CALL tasks.
+    # Excludes private RFC1918, loopback, link-local/cloud metadata (169.254.0.0/16), CGNAT, and reserved IPv4 ranges.
+    # Standard NetworkPolicy is NOT FQDN-aware and cannot replace SsrfProtectionValidator DNS-pinning,
+    # enterprise policy, HITL approval, or secret isolation.
+    # Note: Kafka egress above covers single-broker KAFKA_ADVERTISED_LISTENERS=INTERNAL://kafka.orynx.svc.cluster.local:9092;
+    # for multi-broker or managed Kafka, allow every advertised broker podSelector or ipBlock explicitly.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 0.0.0.0/8
+              - 10.0.0.0/8
+              - 100.64.0.0/10
+              - 127.0.0.0/8
+              - 169.254.0.0/16
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 224.0.0.0/4
+              - 240.0.0.0/4
+      ports:
         - protocol: TCP
           port: 443
 ---
@@ -433,8 +471,22 @@ spec:
       ports:
         - protocol: TCP
           port: 8081
-    # Outbound HTTPS for NVIDIA LLM planning API
-    - ports:
+    # Outbound HTTPS (443) for NVIDIA LLM planning API.
+    # Excludes private RFC1918, loopback, link-local/cloud metadata (169.254.0.0/16), CGNAT, and reserved IPv4 ranges.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 0.0.0.0/8
+              - 10.0.0.0/8
+              - 100.64.0.0/10
+              - 127.0.0.0/8
+              - 169.254.0.0/16
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 224.0.0.0/4
+              - 240.0.0.0/4
+      ports:
         - protocol: TCP
           port: 443
 ---

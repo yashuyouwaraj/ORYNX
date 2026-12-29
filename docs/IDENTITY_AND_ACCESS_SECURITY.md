@@ -64,3 +64,25 @@ Bounded Micrometer counters in `AuthSecurityMetrics` (zero email/userId/IP/JWT l
 2. **Historical Credential Exposure:** Previously exposed dev `REDIS_PASSWORD` / `POSTGRES_PASSWORD` values in Git history and weak local `POSTGRES_MONITOR_PASSWORD` are tracked for authorized rotation and history cleanup in [SECURITY_REMEDIATION_AND_ROTATION_PLAN.md](./SECURITY_REMEDIATION_AND_ROTATION_PLAN.md).
 3. **CI Secret Scanning:** `.github/workflows/security.yml` runs Gitleaks, Trivy, `npm audit`, and CodeQL (covering all 7 Java services) on `push` and `pull_request` to `main` as well as `workflow_dispatch`.
 4. **Live Multi-Container Verification:** Step 36 is verified via PostgreSQL 17 Testcontainers, Spring Security MockMvc, Gateway WebFlux tests, and `docker compose config -q`.
+
+---
+
+## 9. Phase 13 / Step 29: `HTTP_CALL` Security, Governance & NetworkPolicy Defense-in-Depth
+
+| Workstream | Status | Evidence Summary |
+|---|---|---|
+| WS-1: HTTP & SSRF hardening | `COMPLETE` (`IMPLEMENTED` / `UNIT/INTEGRATION TESTED`) | Allowed ports (`80,443` dev / `443` prod/staging), fail-closed empty prod allowlist, IPv4/IPv6 special-range blocking, DNS pinning, redirect revalidation, bracketed IPv6 `Host`, URL-secret ban, encoded secret redaction |
+| WS-2: Secret vault & key ring | `COMPLETE` (`IMPLEMENTED` / `UNIT/INTEGRATION TESTED`) | Versioned AES-256-GCM key ring (`orynx.secrets.key-ring`), `V26__harden_user_secrets_lifecycle.sql`, expiry/revocation/audit, read-only `DatabaseSecretResolver` |
+| WS-3: Enterprise HTTP governance | `IMPLEMENTED` (`UNIT/INTEGRATION TESTED`) | `V27__add_enterprise_http_policy.sql`, `HttpActionCanonicalizer` (`orynx-http-action-v1`), `HttpCallGovernanceService`, mandatory fail-closed `enterprise_audit_events` |
+| WS-3R: Execution governance gate | `COMPLETE` (`UNIT/INTEGRATION TESTED`) | `InternalHttpGovernanceController`, `OrchestratorHttpGovernanceClient`, `HttpCallTaskHandler` pre-secret gate, bounded `orynx.dag.http.governance` metric |
+| WS-3R.1: Approval lifecycle hardening | `PARTIALLY COMPLETE` | Server-bound `PENDING` payload, `HumanWaitService` reserved-key stripping (incl. `consumedAt`), task left incomplete on `HTTP_CALL` approve, DB wait recovery, fail-closed prod/staging base URL |
+| WS-3R.2: Org identity & PG17 CAS | `PARTIALLY COMPLETE` | Authoritative single-active-org resolution from `enterprise_memberships` (`DENY_AMBIGUOUS_ORG` on multi-org); PG17 16-thread CAS (`1` winner) + `EmbeddedKafka` |
+| WS-3R.3: Cross-process acceptance | `PARTIALLY COMPLETE` | Separate orchestrator Spring Boot JVM + child `-Xmx128m` `execution-service` driver JVM + PG17 + `EmbeddedKafka` + mock provider |
+| WS-3R.4: Restart & response-loss | `PARTIALLY COMPLETE` | Orchestrator stop/restart recovery + dropping TCP proxy response-loss + full `execution-service` Spring Boot context (`74/74` pass). Simultaneous 4-process (`orch+exec+Kafka+PG17`) run deferred (~1.49 GB free RAM vs ~1.83 GB est.) |
+| WS-5: K8s egress NetworkPolicy & docs | `STATICALLY VALIDATED` (`DEPLOYMENT DEFERRED`) | `infra/kubernetes/60-network-policies.yaml`, `10-configmaps.yaml`, `tests/validate_network_policies.py`. **CNI enforcement NOT tested live** (K8s disabled) |
+
+### Defense-in-Depth & Known Limitations
+- **Canonical hash:** `orynx-http-action-v1` binds `orgId`, `userId`, `missionId`, `workflowId`, `executionId`, `taskKey`, `method`, `scheme`, `host`, `port`, `path`, raw `query`, `bodySha256`, sorted `secretRefs`, and `policyVersion`. Intentionally omits `generation` so pause (`gen N`) → resume (`gen N+1`) remains hash-stable; generation is fenced independently via DB `execution_generation`.
+- **Multi-org limitation:** `workflows` and `missions` have no `org_id` column; multi-org principals fail closed (`DENY_AMBIGUOUS_ORG`). Multi-org workflow selection is **RECOMMENDED FUTURE WORK**.
+- **NetworkPolicy limitation:** Standard `networking.k8s.io/v1` `NetworkPolicy` is **not** FQDN-aware and IPv4 `ipBlock` does not restrict IPv6 `::/0`. It does **not** replace `SsrfProtectionValidator` DNS-pinning, enterprise policy, HITL approval, or secret isolation.
+- **Deployment status:** `DEPLOYMENT DEFERRED` — live Docker Compose stack runs pre-WS-3 images and live DB remains at `V25`. Not production-certified.

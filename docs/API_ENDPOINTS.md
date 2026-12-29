@@ -525,3 +525,25 @@ Executed through `POST /api/v1/internal/ownership/connectors/connections/{connec
 - **Implementation:** `PRESENT` (OAuth 2.0, CSRF replay-protected state, AES-256-GCM encrypted token storage, refresh logic, 10 Graph actions, HITL action-hash binding, and automated unit tests)
 - **Live integration:** `DEFERRED`
 - **Reason:** No Microsoft subscription or Entra application credentials are available.
+
+---
+
+## Phase 13 / Step 29: Internal `HTTP_CALL` Governance API
+
+Executed synchronously by `execution-service` (`OrchestratorHttpGovernanceClient`) before secret decryption or socket dispatch (`HttpCallTaskHandler`).
+
+- **Endpoint:** `POST /api/v1/internal/http-governance/authorize` (`orchestrator-service`, port `8082`)
+- **Authentication:** Constant-time `X-Service-Auth` + positive `X-User-Id` enforced by `UserContextFilter` (never exposed through Gateway).
+- **Authoritative resolution:** Principal from `UserContext`; ownership, status, and `execution_generation` from `workflow_executions`; mission from `missions` (spoofed `missionId` rejected `403 DENY_MISSION_MISMATCH`); single active organization from `enterprise_memberships` (`cfg.orgKey` treated as assertion only; missing/ambiguous/suspended/mismatched rejected fail-closed); approved `HumanWait` recovered from DB when `approvalWaitId` is omitted.
+- **Zero-secret RPC:** Accepts sorted `secretRefs` (`{{secret:KEY}}` names) and dataflow-only body template; never transmits plaintext secrets or `Authorization` headers.
+- **Responses:**
+  - `200 OK` (`authorized=true`): allowed immediately or approved wait atomically consumed via `consumeApprovedWaitAtomically` CAS.
+  - `202 Accepted` (`approvalRequired=true`): durable `PENDING` `human_waits` row created/reused idempotently with immutable binding (`approvedOperation`, `approvedActionHash`, `approvedPolicyVersion`, `approvedOrgId`, `requestedGeneration`).
+  - `400`: invalid request payload.
+  - `401`: missing/invalid `X-Service-Auth` or `X-User-Id`.
+  - `403`: ownership, mission mismatch, domain/port/method policy deny, suspended org, expired approval, secret unavailable.
+  - `409`: `DENY_PENDING_ACTION_CONFLICT`, `DENY_PENDING_POLICY_CONFLICT`, `DENY_POLICY_VERSION_CHANGED`, `DENY_ACTION_HASH_MISMATCH`, `DENY_STALE_GENERATION`, `DENY_APPROVAL_ALREADY_CONSUMED`, `DENY_APPROVAL_CONCURRENT_CONSUME`, `DENY_EXECUTION_NOT_ACTIVE`.
+  - `503`: governance error/unavailable (caller fails closed `NOT_DISPATCHED`, `GOVERNANCE`, non-retryable).
+- **Enterprise policy check:** `POST /api/v1/enterprise/orgs/{orgKey}/policy/check-http` (`EnterpriseController`).
+- **Secrets revocation:** `POST /api/v1/secrets/{id}/revoke` (`SecretController`).
+- **Implementation status:** `IMPLEMENTED` + `UNIT/INTEGRATION TESTED` (`DEPLOYMENT DEFERRED` on live stack; live DB remains at `V25`).

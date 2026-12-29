@@ -94,7 +94,8 @@ class Ws3r1ApprovalLifecycleIntegrationTest {
         providerHits.set(0);
         waitsById.clear();
         auditEvents.clear();
-        now = Instant.parse("2026-12-28T16:00:00Z");
+        // Align fixed governance clock with real wall clock used by HumanWaitService.
+        now = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
 
         mockProvider = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
         providerPort = mockProvider.getAddress().getPort();
