@@ -8,7 +8,10 @@ import lombok.*;
 @Table(
         name = "missions",
         uniqueConstraints = @UniqueConstraint(name = "uk_missions_mission_id", columnNames = "mission_id"),
-        indexes = @Index(name = "idx_missions_user_state", columnList = "user_id, state, id")
+        indexes = {
+                @Index(name = "idx_missions_user_state", columnList = "user_id, state, id"),
+                @Index(name = "idx_missions_org_user_state", columnList = "org_ref_id, user_id, state, id")
+        }
 )
 @Getter
 @Setter
@@ -26,6 +29,9 @@ public class MissionEntity {
 
     @Column(name = "user_id", nullable = false)
     private Long userId;
+
+    @Column(name = "org_ref_id", updatable = false)
+    private Long orgRefId;
 
     @Column(name = "workflow_id")
     private Long workflowId;

@@ -68,6 +68,16 @@ public final class EnterpriseDtos {
     ) {
     }
 
+    public record MyOrgResponse(
+            Long orgRefId,
+            String orgKey,
+            String displayName,
+            OrgStatus status,
+            EnterpriseRole role,
+            long updatedAt
+    ) {
+    }
+
     public record CreateWorkspaceRequest(
             String workspaceKey,
             String displayName,

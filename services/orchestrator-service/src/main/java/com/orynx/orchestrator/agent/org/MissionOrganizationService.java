@@ -598,6 +598,7 @@ public class MissionOrganizationService {
         CreateWorkflowRequest createReq = new CreateWorkflowRequest();
         createReq.setName(suggestedName.length() > 120 ? suggestedName.substring(0, 120) : suggestedName);
         createReq.setGoal(plan.goal());
+        createReq.setOrgKey(request.orgKey());
         createReq.setTasks(wfTasks);
 
         Workflow createdWorkflow = workflowService.createWorkflow(createReq, userId);
@@ -620,7 +621,8 @@ public class MissionOrganizationService {
                 .build());
 
         if (missionLifecycleService != null) {
-            missionLifecycleService.registerPlannedMission(userId, plan, createdWorkflow.getId(), null);
+            missionLifecycleService.registerPlannedMission(
+                    userId, plan, createdWorkflow.getId(), null, createdWorkflow.getOrgRefId());
         }
 
         return new MaterializeMissionResponse(
@@ -632,7 +634,8 @@ public class MissionOrganizationService {
                 String.valueOf(createdWorkflow.getId()),
                 wfTasks.size(),
                 plan.approvalCheckpoints().size(),
-                plannerSource
+                plannerSource,
+                createdWorkflow.getOrgRefId()
         );
     }
 

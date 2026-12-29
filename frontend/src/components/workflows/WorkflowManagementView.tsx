@@ -39,12 +39,14 @@ import {
   createWorkflow,
   DEFAULT_PAGE_SIZE,
   getDashboardSummary,
+  getMyOrganizations,
   getWorkflowsByStatusPage,
   getWorkflowsPage,
   getWorkflowTasksPage,
   triggerWorkflowAction,
 } from "@/services/api";
 import { useUiStore } from "@/store/ui-store";
+import type { MyEnterpriseOrg } from "@/types/enterprise";
 import type {
   DashboardSummary,
   Workflow,
@@ -109,8 +111,31 @@ export default function WorkflowManagementView() {
   const [createOpen, setCreateOpen] = useState(false);
   const [createName, setCreateName] = useState("");
   const [createGoal, setCreateGoal] = useState("");
+  const [createOrgKey, setCreateOrgKey] = useState("");
+  const [myOrgs, setMyOrgs] = useState<MyEnterpriseOrg[]>([]);
   const [createError, setCreateError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+
+  useEffect(() => {
+    if (!createOpen) return;
+    const token = readAuthToken();
+    let cancelled = false;
+    getMyOrganizations(token)
+      .then((orgs) => {
+        if (cancelled) return;
+        setMyOrgs(orgs);
+        const active = orgs.filter((o) => o.status === "ACTIVE");
+        if (active.length === 1) {
+          setCreateOrgKey((prev) => prev || active[0].orgKey);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setMyOrgs([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [createOpen]);
 
   // Duplicate workflow modal state
   const [duplicateTarget, setDuplicateTarget] = useState<Workflow | null>(null);
@@ -255,6 +280,11 @@ export default function WorkflowManagementView() {
       setCreateError(validation.error);
       return;
     }
+    const activeOrgs = myOrgs.filter((o) => o.status === "ACTIVE");
+    if (activeOrgs.length > 1 && !createOrgKey) {
+      setCreateError("Select an organization before creating this workflow.");
+      return;
+    }
     const token = readAuthToken();
     setCreating(true);
     setCreateError(null);
@@ -263,6 +293,7 @@ export default function WorkflowManagementView() {
         {
           name: createName.trim(),
           goal: createGoal.trim(),
+          ...(createOrgKey ? { orgKey: createOrgKey } : {}),
           tasks: [],
         },
         token,
@@ -270,6 +301,7 @@ export default function WorkflowManagementView() {
       setCreateOpen(false);
       setCreateName("");
       setCreateGoal("");
+      setCreateOrgKey("");
       router.push(`/workflows/${created.id}`);
     } catch (err) {
       setCreateError(
@@ -967,6 +999,36 @@ export default function WorkflowManagementView() {
                 className="mt-1 w-full rounded-md border border-[#243656] bg-[#070E1B] p-3 text-xs text-[#F1F5FA] placeholder:text-[#7489A8] focus:border-[#F59E3F] focus:outline-none"
               />
             </div>
+
+            {myOrgs.length > 0 && (
+              <div>
+                <label
+                  htmlFor="new-workflow-org"
+                  className="block text-[11px] font-medium uppercase tracking-wider text-[#9FB1CA]"
+                >
+                  Organization
+                  {myOrgs.filter((o) => o.status === "ACTIVE").length > 1 ? " *" : ""}
+                </label>
+                <select
+                  id="new-workflow-org"
+                  value={createOrgKey}
+                  onChange={(e) => setCreateOrgKey(e.target.value)}
+                  className="mt-1 h-9 w-full rounded-md border border-[#243656] bg-[#070E1B] px-3 text-xs text-[#F1F5FA] focus:border-[#F59E3F] focus:outline-none"
+                >
+                  <option value="">Select organization...</option>
+                  {myOrgs.map((org) => (
+                    <option
+                      key={org.orgKey}
+                      value={org.orgKey}
+                      disabled={org.status !== "ACTIVE"}
+                    >
+                      {org.displayName} ({org.orgKey})
+                      {org.status !== "ACTIVE" ? " — SUSPENDED" : ""}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
           </div>
 
           <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-[#243656] pt-3">

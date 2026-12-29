@@ -124,6 +124,7 @@ export interface CreateWorkflowPayload {
   goal: string;
   scheduledAt?: string;
   dependsOnWorkflowId?: number;
+  orgKey?: string;
   tasks: CreateWorkflowTaskPayload[];
 }
 

@@ -66,8 +66,27 @@ public class HttpCallGovernanceService {
             String body,
             List<String> secretRefs,
             Long expectedGeneration,
-            Long currentGeneration
-    ) {}
+            Long currentGeneration,
+            Long workflowOrgRefId
+    ) {
+        public HttpGovernanceContext(
+                String orgKey,
+                Long userId,
+                Long missionId,
+                Long workflowId,
+                Long executionId,
+                String taskKey,
+                String method,
+                String url,
+                String body,
+                List<String> secretRefs,
+                Long expectedGeneration,
+                Long currentGeneration
+        ) {
+            this(orgKey, userId, missionId, workflowId, executionId, taskKey,
+                    method, url, body, secretRefs, expectedGeneration, currentGeneration, null);
+        }
+    }
 
     public record GovernancePreparationResult(
             boolean authorizedImmediately,
@@ -89,8 +108,8 @@ public class HttpCallGovernanceService {
     public GovernancePreparationResult prepareOrRequestApproval(HttpGovernanceContext ctx) {
         validateContext(ctx);
         Long existingPendingOrgId = findExistingBoundOrgId(ctx.executionId(), ctx.taskKey(), HumanWaitStatus.PENDING);
-        EnterpriseOrganizationEntity org = enterpriseService.resolveAuthoritativeOrgForUser(
-                ctx.userId(), ctx.orgKey(), existingPendingOrgId);
+        EnterpriseOrganizationEntity org = enterpriseService.resolveAuthoritativeOrgForWorkflow(
+                ctx.userId(), ctx.workflowOrgRefId(), ctx.orgKey(), existingPendingOrgId);
         validateSecretsOwnedAndActive(ctx.userId(), ctx.secretRefs());
 
         long policyVersion = enterpriseService.getPolicyVersionForOrg(org.getId());
@@ -194,8 +213,8 @@ public class HttpCallGovernanceService {
                     "Stale execution generation cannot execute governed HTTP_CALL");
         }
 
-        EnterpriseOrganizationEntity org = enterpriseService.resolveAuthoritativeOrgForUser(
-                ctx.userId(), ctx.orgKey(), null);
+        EnterpriseOrganizationEntity org = enterpriseService.resolveAuthoritativeOrgForWorkflow(
+                ctx.userId(), ctx.workflowOrgRefId(), ctx.orgKey(), null);
         validateSecretsOwnedAndActive(ctx.userId(), ctx.secretRefs());
 
         long policyVersion = enterpriseService.getPolicyVersionForOrg(org.getId());

@@ -16,7 +16,9 @@ import java.time.LocalDateTime;
                 @Index(name = "idx_workflows_user_status_id", columnList = "user_id, status, id"),
                 @Index(name = "idx_workflows_status_id", columnList = "status, id"),
                 @Index(name = "idx_workflows_scheduled_due", columnList = "scheduled, status, scheduled_at"),
-                @Index(name = "idx_workflows_depends_on", columnList = "depends_on_workflow_id")
+                @Index(name = "idx_workflows_depends_on", columnList = "depends_on_workflow_id"),
+                @Index(name = "idx_workflows_org_user_id", columnList = "org_ref_id, user_id, id"),
+                @Index(name = "idx_workflows_org_status_id", columnList = "org_ref_id, status, id")
         }
 )
 @Getter
@@ -51,6 +53,9 @@ public class Workflow {
 
     @Column(name = "user_id", updatable = false)
     private Long userId;
+
+    @Column(name = "org_ref_id", updatable = false)
+    private Long orgRefId;
 
     @Column(name = "current_version", nullable = false)
     @Builder.Default

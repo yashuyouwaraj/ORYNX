@@ -125,8 +125,12 @@ public final class MissionOrganizationDtos {
 
     public record ProvisionMissionOrgRequest(
             MissionOrganizationPlan plan,
-            Long workflowId
+            Long workflowId,
+            String orgKey
     ) {
+        public ProvisionMissionOrgRequest(MissionOrganizationPlan plan, Long workflowId) {
+            this(plan, workflowId, null);
+        }
     }
 
     public record ProvisionMissionOrgResponse(
@@ -180,8 +184,23 @@ public final class MissionOrganizationDtos {
             String memoryScopeKey,
             int taskCount,
             int approvalCheckpointCount,
-            String plannerSource
+            String plannerSource,
+            Long orgRefId
     ) {
+        public MaterializeMissionResponse(
+                String missionId,
+                Long workflowId,
+                String workflowName,
+                List<String> createdAgentKeys,
+                List<String> reusedAgentKeys,
+                String memoryScopeKey,
+                int taskCount,
+                int approvalCheckpointCount,
+                String plannerSource
+        ) {
+            this(missionId, workflowId, workflowName, createdAgentKeys, reusedAgentKeys,
+                    memoryScopeKey, taskCount, approvalCheckpointCount, plannerSource, null);
+        }
     }
 
     public record MissionCompletionResult(

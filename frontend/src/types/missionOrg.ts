@@ -106,4 +106,5 @@ export interface MaterializeMissionResponse {
   taskCount: number;
   approvalCheckpointCount: number;
   plannerSource: string;
+  orgRefId?: number | null;
 }

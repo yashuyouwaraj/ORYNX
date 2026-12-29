@@ -19,12 +19,14 @@ import { useEffect, useState } from "react";
 import {
   assessMissionCoordination,
   assessMissionIntelligence,
+  getMyOrganizations,
   listMissionDelegations,
   materializeMissionWorkflow,
   planMissionOrganization,
   proposeAdaptiveMissionPlan,
   provisionMissionOrganization,
 } from "@/services/api";
+import type { MyEnterpriseOrg } from "@/types/enterprise";
 import MissionCoordinationPanel from "@/components/agents/MissionCoordinationPanel";
 import MissionIntelligencePanel from "@/components/agents/MissionIntelligencePanel";
 import type {
@@ -106,7 +108,32 @@ export default function MissionOrganizationPanel({
   const [selectedConnectors, setSelectedConnectors] = useState<string[]>([]);
   const [includeSecurityReview, setIncludeSecurityReview] = useState(false);
   const [useAiPlanner, setUseAiPlanner] = useState(true);
+  const [selectedOrgKey, setSelectedOrgKey] = useState("");
+  const [myOrgs, setMyOrgs] = useState<MyEnterpriseOrg[]>([]);
   const [plan, setPlan] = useState<MissionOrganizationPlan | null>(null);
+
+  useEffect(() => {
+    if (!authToken) {
+      setMyOrgs([]);
+      return;
+    }
+    let cancelled = false;
+    getMyOrganizations(authToken)
+      .then((orgs) => {
+        if (cancelled) return;
+        setMyOrgs(orgs);
+        const active = orgs.filter((o) => o.status === "ACTIVE");
+        if (active.length === 1) {
+          setSelectedOrgKey((prev) => prev || active[0].orgKey);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setMyOrgs([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [authToken]);
   const [provisionResult, setProvisionResult] =
     useState<ProvisionMissionOrgResponse | null>(null);
   const [materialized, setMaterialized] =
@@ -371,10 +398,15 @@ export default function MissionOrganizationPanel({
 
   const handleMaterialize = async () => {
     if (!plan) return;
+    const activeOrgs = myOrgs.filter((o) => o.status === "ACTIVE");
+    if (activeOrgs.length > 1 && !selectedOrgKey) {
+      setError("Select an organization before creating an executable mission workflow.");
+      return;
+    }
     setError(null);
     setMaterializing(true);
     try {
-      const res = await materializeMissionWorkflow(plan, authToken);
+      const res = await materializeMissionWorkflow(plan, authToken, selectedOrgKey || undefined);
       setMaterialized(res);
       onProvisioned?.();
     } catch (err) {
@@ -484,6 +516,26 @@ export default function MissionOrganizationPanel({
             </button>
             {plan && (
               <>
+                {myOrgs.length > 0 && (
+                  <select
+                    aria-label="Mission Organization"
+                    value={selectedOrgKey}
+                    onChange={(e) => setSelectedOrgKey(e.target.value)}
+                    className="rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-200 focus:border-sky-500 focus:outline-none"
+                  >
+                    <option value="">Select org...</option>
+                    {myOrgs.map((org) => (
+                      <option
+                        key={org.orgKey}
+                        value={org.orgKey}
+                        disabled={org.status !== "ACTIVE"}
+                      >
+                        {org.displayName} ({org.orgKey})
+                        {org.status !== "ACTIVE" ? " — SUSPENDED" : ""}
+                      </option>
+                    ))}
+                  </select>
+                )}
                 <button
                   type="button"
                   disabled={provisioning || !authToken}

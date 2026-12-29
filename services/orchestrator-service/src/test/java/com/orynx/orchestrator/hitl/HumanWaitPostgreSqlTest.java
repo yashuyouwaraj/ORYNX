@@ -64,7 +64,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "orynx.outbox.relay.enabled=false",
         "spring.kafka.listener.auto-startup=false",
         "orynx.scheduler.enabled=false",
-        "orynx.hitl.timeout-scanner.enabled=false"
+        "orynx.hitl.timeout-scanner.enabled=false",
+        "orynx.http-triggers.redis-fanout.enabled=false"
 })
 @AutoConfigureMockMvc
 @Testcontainers(disabledWithoutDocker = true)

@@ -80,6 +80,9 @@ public class MissionLifecycleService {
     private final MissionAuditEventRepository auditRepo;
     private final WorkflowEventRecorder workflowEventRecorder;
 
+    @Autowired(required = false)
+    private com.orynx.orchestrator.enterprise.EnterpriseService enterpriseService;
+
     @Autowired
     public MissionLifecycleService(
             MissionEntityRepository missionRepo,
@@ -97,9 +100,17 @@ public class MissionLifecycleService {
 
     @Transactional
     public MissionStateResponse registerPlannedMission(Long userId, MissionOrganizationPlan plan, Long workflowId, String correlationId) {
+        return registerPlannedMission(userId, plan, workflowId, correlationId, null);
+    }
+
+    @Transactional
+    public MissionStateResponse registerPlannedMission(Long userId, MissionOrganizationPlan plan, Long workflowId, String correlationId, Long orgRefId) {
         requireUserId(userId);
         if (plan == null || plan.missionId() == null || plan.missionId().isBlank()) {
             throw new AgentValidationException("Mission plan with missionId is required");
+        }
+        if (enterpriseService != null && orgRefId != null) {
+            enterpriseService.verifyOrgAccess(userId, orgRefId, true);
         }
         long now = System.currentTimeMillis();
         Optional<MissionEntity> existingOpt = missionRepo.findByMissionId(plan.missionId());
@@ -107,6 +118,9 @@ public class MissionLifecycleService {
         if (existingOpt.isPresent()) {
             mission = existingOpt.get();
             requireOwner(mission, userId);
+            if (mission.getOrgRefId() != null && orgRefId != null && !Objects.equals(mission.getOrgRefId(), orgRefId)) {
+                throw new UnauthorizedException("Mission organization mismatch for missionId=" + mission.getMissionId());
+            }
             if (workflowId != null) {
                 mission.setWorkflowId(workflowId);
                 mission.setUpdatedAt(now);
@@ -116,6 +130,7 @@ public class MissionLifecycleService {
             mission = missionRepo.save(MissionEntity.builder()
                     .missionId(plan.missionId())
                     .userId(userId)
+                    .orgRefId(orgRefId)
                     .workflowId(workflowId)
                     .state(MissionLifecycleState.DRAFT)
                     .currentPlanVersion(0)
@@ -719,6 +734,9 @@ public class MissionLifecycleService {
         MissionEntity mission = missionRepo.findByMissionId(missionId)
                 .orElseThrow(() -> new AgentValidationException("Mission not found: " + missionId));
         requireOwner(mission, userId);
+        if (enterpriseService != null && mission.getOrgRefId() != null) {
+            enterpriseService.verifyOrgAccess(userId, mission.getOrgRefId(), false);
+        }
         return mission;
     }
 

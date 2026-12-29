@@ -107,12 +107,21 @@ public class InternalHttpGovernanceController {
         }
 
         Long authoritativeMissionId = req.missionId();
+        Long workflowOrgRefId = execution.getWorkflow().getOrgRefId();
         if (missionRepository != null) {
             MissionEntity mission = missionRepository.findFirstByWorkflowIdOrderByIdDesc(req.workflowId()).orElse(null);
             if (mission != null) {
                 if (req.missionId() != null && !Objects.equals(req.missionId(), mission.getId())) {
                     return deny(HttpStatus.FORBIDDEN, "DENY_MISSION_MISMATCH",
                             "Requested missionId does not match persisted workflow mission");
+                }
+                if (workflowOrgRefId != null && mission.getOrgRefId() != null
+                        && !Objects.equals(workflowOrgRefId, mission.getOrgRefId())) {
+                    return deny(HttpStatus.FORBIDDEN, "DENY_MISSION_ORG_MISMATCH",
+                            "Mission organization does not match authoritative workflow organization");
+                }
+                if (workflowOrgRefId == null && mission.getOrgRefId() != null) {
+                    workflowOrgRefId = mission.getOrgRefId();
                 }
                 authoritativeMissionId = mission.getId();
             }
@@ -135,7 +144,8 @@ public class InternalHttpGovernanceController {
                         req.body(),
                         req.secretRefs() != null ? req.secretRefs() : List.of(),
                         req.expectedGeneration(),
-                        currentGeneration
+                        currentGeneration,
+                        workflowOrgRefId
                 );
 
         // Recover authoritative APPROVED server-bound HTTP_CALL wait from DB when caller omits approvalWaitId.

@@ -2324,15 +2324,30 @@ export const provisionMissionOrganization = async (
   );
 };
 
+export const getMyOrganizations = async (
+  token?: string,
+): Promise<import("@/types/enterprise").MyEnterpriseOrg[]> => {
+  const headers: Record<string, string> = {};
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const res = await fetch(`${API_BASE_URL}/api/v1/agents/enterprise/orgs/mine`, {
+    headers,
+  });
+  if (!res.ok) {
+    throw new Error(`Failed to fetch organizations (HTTP ${res.status})`);
+  }
+  return res.json();
+};
+
 export const materializeMissionWorkflow = async (
   plan: import("@/types/missionOrg").MissionOrganizationPlan,
   token?: string,
+  orgKey?: string,
 ): Promise<import("@/types/missionOrg").MaterializeMissionResponse> => {
   return mutateWithCorrelation<import("@/types/missionOrg").MaterializeMissionResponse>(
     `${API_BASE_URL}/api/v1/agents/missions/materialize`,
     "POST",
     token,
-    { plan, workflowId: null },
+    { plan, workflowId: null, orgKey: orgKey || null },
     "Failed to create executable mission workflow",
   );
 };

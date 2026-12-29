@@ -82,6 +82,9 @@ public class WorkflowService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.orynx.orchestrator.agent.org.MissionLifecycleService missionLifecycleService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.orynx.orchestrator.enterprise.EnterpriseService enterpriseService;
+
     private void syncMissionLifecycle(
             Long workflowId,
             WorkflowStatus status,
@@ -158,6 +161,15 @@ public class WorkflowService {
             throw new IllegalArgumentException("autoTriggerOnDependency requires dependsOnWorkflowId");
         }
 
+        Long orgRefId = null;
+        if (enterpriseService != null) {
+            orgRefId = enterpriseService.resolveOrgForCreate(userId, request.getOrgKey());
+        }
+        if (dependsOn != null && orgRefId != null && dependsOn.getOrgRefId() != null
+                && !Objects.equals(orgRefId, dependsOn.getOrgRefId())) {
+            throw new UnauthorizedException("Cross-organization workflow dependency is denied");
+        }
+
         Workflow workflow = Workflow.builder()
                 .name(request.getName())
                 .scheduledAt(request.getScheduledAt())
@@ -167,6 +179,7 @@ public class WorkflowService {
                 .dependsOnWorkflow(dependsOn)
                 .autoTriggerOnDependency(Boolean.TRUE.equals(request.getAutoTriggerOnDependency()))
                 .userId(userId)
+                .orgRefId(orgRefId)
                 .build();
 
         Workflow savedWorkflow = workflowRepository.save(workflow);
@@ -257,6 +270,9 @@ public class WorkflowService {
     @Transactional
     public Workflow startWorkflow(Long workflowId, Integer versionNumber, Long userId) {
         Workflow workflow = getWorkflowForUpdate(workflowId, userId);
+        if (enterpriseService != null && workflow.getOrgRefId() != null) {
+            enterpriseService.verifyOrgAccess(userId, workflow.getOrgRefId(), true);
+        }
 
         if (workflow.getStatus() != WorkflowStatus.CREATED) {
             if (workflow.getStatus() == WorkflowStatus.RUNNING) {
@@ -422,10 +438,14 @@ public class WorkflowService {
 
     public Workflow getWorkflow(Long workflowId, Long userId) {
         if (userId != null) {
-            return workflowRepository.findByIdAndUserId(workflowId, userId)
+            Workflow wf = workflowRepository.findByIdAndUserId(workflowId, userId)
                     .orElseThrow(() -> new WorkflowNotFoundException(
                             "Workflow not found: " + workflowId
                     ));
+            if (enterpriseService != null && wf.getOrgRefId() != null) {
+                enterpriseService.verifyOrgAccess(userId, wf.getOrgRefId(), false);
+            }
+            return wf;
         } else {
             return workflowRepository.findById(workflowId)
                     .orElseThrow(() -> new WorkflowNotFoundException(
@@ -1378,6 +1398,9 @@ public class WorkflowService {
             throw new IllegalStateException("WorkflowVersionRepository is not configured");
         }
         Workflow workflow = getWorkflowForUpdate(workflowId, userId);
+        if (enterpriseService != null && workflow.getOrgRefId() != null) {
+            enterpriseService.verifyOrgAccess(userId, workflow.getOrgRefId(), true);
+        }
 
         int currentVersion = workflow.getCurrentVersion() != null ? workflow.getCurrentVersion() : 1;
         if (!Objects.equals(request.getExpectedVersion(), currentVersion)) {
@@ -1401,6 +1424,10 @@ public class WorkflowService {
                 throw new IllegalArgumentException("Workflow cannot depend on itself");
             }
             dependsOn = getWorkflow(request.getDependsOnWorkflowId(), userId);
+            if (workflow.getOrgRefId() != null && dependsOn.getOrgRefId() != null
+                    && !Objects.equals(workflow.getOrgRefId(), dependsOn.getOrgRefId())) {
+                throw new UnauthorizedException("Cross-organization workflow dependency is denied");
+            }
             validateNoDependencyCycle(workflowId, dependsOn);
         }
         if (Boolean.TRUE.equals(request.getAutoTriggerOnDependency()) && dependsOn == null) {

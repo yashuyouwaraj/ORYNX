@@ -23,6 +23,8 @@ public class CreateWorkflowRequest {
 
     private Boolean autoTriggerOnDependency;
 
+    private String orgKey;
+
     @Valid
     private List<CreateWorkflowTaskRequest> tasks;
 }

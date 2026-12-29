@@ -26,6 +26,11 @@ public class EnterpriseController {
         return ResponseEntity.ok(enterpriseService.createOrganization(requireUserId(), request));
     }
 
+    @GetMapping("/orgs/mine")
+    public ResponseEntity<List<MyOrgResponse>> listMyOrgs() {
+        return ResponseEntity.ok(enterpriseService.listMyOrganizations(requireUserId()));
+    }
+
     @GetMapping("/orgs/{orgKey}")
     public ResponseEntity<OrgResponse> getOrg(@PathVariable String orgKey) {
         return ResponseEntity.ok(enterpriseService.getOrganization(requireUserId(), orgKey));

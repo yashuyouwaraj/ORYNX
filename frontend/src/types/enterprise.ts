@@ -23,6 +23,15 @@ export interface EnterpriseOrg {
   updatedAt: number;
 }
 
+export interface MyEnterpriseOrg {
+  orgRefId: number;
+  orgKey: string;
+  displayName: string;
+  status: OrgStatus;
+  role: EnterpriseRole;
+  updatedAt: number;
+}
+
 export interface EnterprisePolicy {
   orgKey: string;
   allowedProviders: string[];

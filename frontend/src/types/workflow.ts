@@ -8,6 +8,7 @@ export interface Workflow {
   startedAt?: number | null;
   completedAt?: number | null;
   userId?: number | null;
+  orgRefId?: number | null;
   currentVersion?: number;
   currentVersionId?: number | null;
   dependsOnWorkflow?: { id: number; name?: string } | null;

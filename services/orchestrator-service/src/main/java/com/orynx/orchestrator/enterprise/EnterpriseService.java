@@ -107,6 +107,128 @@ public class EnterpriseService {
     }
 
     @Transactional(readOnly = true)
+    public List<MyOrgResponse> listMyOrganizations(Long userId) {
+        requireUserId(userId);
+        List<EnterpriseMembershipEntity> memberships = memberRepo.findByUserIdAndStatus(userId, MembershipStatus.ACTIVE);
+        if (memberships == null || memberships.isEmpty()) {
+            return List.of();
+        }
+        List<MyOrgResponse> out = new ArrayList<>();
+        for (EnterpriseMembershipEntity m : memberships) {
+            orgRepo.findById(m.getOrgRefId()).ifPresent(org -> out.add(new MyOrgResponse(
+                    org.getId(), org.getOrgKey(), org.getDisplayName(),
+                    org.getStatus(), m.getRole(), org.getUpdatedAt()
+            )));
+        }
+        out.sort(Comparator.comparing(MyOrgResponse::orgKey));
+        return out;
+    }
+
+    /**
+     * Resolves organization ownership when creating a new workflow or mission (Phase 2).
+     * Explicit orgKey must exist, be ACTIVE, and have ACTIVE membership for userId.
+     * When omitted: 0 active orgs -> null (legacy non-org resource); 1 active org -> that org
+     * (if ACTIVE); >1 active orgs -> fail closed requiring explicit orgKey.
+     */
+    @Transactional(readOnly = true)
+    public Long resolveOrgForCreate(Long userId, String requestedOrgKey) {
+        requireUserId(userId);
+        if (!isBlank(requestedOrgKey)) {
+            EnterpriseOrganizationEntity org = requireOrg(requestedOrgKey);
+            if (org.getStatus() != OrgStatus.ACTIVE) {
+                throw new UnauthorizedException("Organization is suspended: " + org.getOrgKey());
+            }
+            boolean activeMember = memberRepo.findByOrgRefIdAndUserId(org.getId(), userId)
+                    .filter(m -> m.getStatus() == MembershipStatus.ACTIVE)
+                    .isPresent();
+            if (!activeMember) {
+                throw new UnauthorizedException("User is not an active member of organization " + org.getOrgKey());
+            }
+            return org.getId();
+        }
+        List<EnterpriseMembershipEntity> active = memberRepo.findByUserIdAndStatus(userId, MembershipStatus.ACTIVE);
+        if (active == null || active.isEmpty()) {
+            return null;
+        }
+        if (active.size() > 1) {
+            throw new AgentValidationException(
+                    "orgKey is required when user belongs to multiple active organizations");
+        }
+        EnterpriseOrganizationEntity org = orgRepo.findById(active.get(0).getOrgRefId())
+                .orElseThrow(() -> new AgentValidationException("Active membership organization not found"));
+        if (org.getStatus() != OrgStatus.ACTIVE) {
+            throw new UnauthorizedException("Organization is suspended: " + org.getOrgKey());
+        }
+        return org.getId();
+    }
+
+    /**
+     * Verifies caller holds active membership in an organization-owned resource (Phase 2).
+     */
+    @Transactional(readOnly = true)
+    public void verifyOrgAccess(Long userId, Long orgRefId, boolean requireActiveOrg) {
+        if (orgRefId == null) {
+            return;
+        }
+        requireUserId(userId);
+        EnterpriseOrganizationEntity org = orgRepo.findById(orgRefId)
+                .orElseThrow(() -> new UnauthorizedException("Resource organization not found"));
+        if (requireActiveOrg && org.getStatus() != OrgStatus.ACTIVE) {
+            throw new UnauthorizedException("Organization is suspended: " + org.getOrgKey());
+        }
+        boolean activeMember = memberRepo.findByOrgRefIdAndUserId(orgRefId, userId)
+                .filter(m -> m.getStatus() == MembershipStatus.ACTIVE)
+                .isPresent();
+        if (!activeMember) {
+            throw new UnauthorizedException("User is not an active member of organization " + org.getOrgKey());
+        }
+    }
+
+    /**
+     * Derives authoritative organization for a workflow during HTTP governance (Phase 2).
+     * When workflowOrgRefId is persisted, it is the sole authority (unblocks multi-org users)
+     * while verifying ACTIVE org status, ACTIVE membership, and optional assertedOrgKey match.
+     * Legacy rows with workflowOrgRefId == null fall back strictly to single-active-org resolution.
+     */
+    @Transactional(readOnly = true)
+    public EnterpriseOrganizationEntity resolveAuthoritativeOrgForWorkflow(
+            Long userId,
+            Long workflowOrgRefId,
+            String assertedOrgKey,
+            Long existingBoundOrgId
+    ) {
+        if (workflowOrgRefId == null) {
+            return resolveAuthoritativeOrgForUser(userId, assertedOrgKey, existingBoundOrgId);
+        }
+        if (userId == null || userId <= 0) {
+            throw new HttpGovernanceException("DENY_INVALID_CONTEXT", "Authenticated principal is required");
+        }
+        if (existingBoundOrgId != null && !Objects.equals(workflowOrgRefId, existingBoundOrgId)) {
+            throw new HttpGovernanceException("DENY_APPROVAL_ORG_MISMATCH",
+                    "Authoritative workflow organization does not match approval organization binding");
+        }
+        EnterpriseOrganizationEntity org = orgRepo.findById(workflowOrgRefId)
+                .orElseThrow(() -> new HttpGovernanceException("DENY_ORG_NOT_FOUND",
+                        "Authoritative workflow organization record not found"));
+        if (org.getStatus() != OrgStatus.ACTIVE) {
+            throw new HttpGovernanceException("DENY_ORG_SUSPENDED",
+                    "Organization is suspended");
+        }
+        boolean activeMember = memberRepo.findByOrgRefIdAndUserId(workflowOrgRefId, userId)
+                .filter(m -> m.getStatus() == MembershipStatus.ACTIVE)
+                .isPresent();
+        if (!activeMember) {
+            throw new HttpGovernanceException("DENY_ORG_MEMBERSHIP_REQUIRED",
+                    "Principal is not an active member of workflow organization");
+        }
+        if (!isBlank(assertedOrgKey) && !org.getOrgKey().equalsIgnoreCase(assertedOrgKey.trim())) {
+            throw new HttpGovernanceException("DENY_ORG_MISMATCH",
+                    "Asserted orgKey does not match authoritative workflow organization");
+        }
+        return org;
+    }
+
+    @Transactional(readOnly = true)
     public OrgResponse getOrganization(Long userId, String orgKey) {
         EnterpriseOrganizationEntity org = requireOrg(orgKey);
         requirePermission(org, userId, EnterprisePermission.VIEW_ORG, false);
