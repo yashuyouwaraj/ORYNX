@@ -196,3 +196,52 @@ def test_error_status_mapping_and_bounded_concurrency() -> None:
     assert 429 in codes
     metrics_text = slow_client.get("/metrics").text
     assert "orynx_local_embed_queue_rejected_total 1" in metrics_text
+
+
+def test_model_dir_defaults_override_missing_and_checksum_validation(monkeypatch, tmp_path) -> None:
+    import json
+    import urllib.request
+    from app.embedder import OnnxLocalEmbedder
+
+    # Default container model path matches Compose mount path.
+    monkeypatch.delenv("ORYNX_EMBED_MODEL_DIR", raising=False)
+    assert Settings.from_env().model_dir == "/models/multilingual-e5-small"
+
+    # Explicit env override respected.
+    monkeypatch.setenv("ORYNX_EMBED_MODEL_DIR", "/custom/models/e5")
+    assert Settings.from_env().model_dir == "/custom/models/e5"
+
+    # Fail if any runtime download is attempted.
+    def _no_download(*args, **kwargs):
+        raise AssertionError("Runtime model download is prohibited")
+
+    monkeypatch.setattr(urllib.request, "urlopen", _no_download)
+    monkeypatch.setattr(urllib.request, "urlretrieve", _no_download)
+
+    # Missing model directory fails clearly.
+    missing_dir = tmp_path / "does-not-exist"
+    with pytest.raises(ModelUnavailableError, match="directory missing"):
+        OnnxLocalEmbedder("intfloat/multilingual-e5-small", str(missing_dir)).load()
+
+    # Empty model directory (missing ONNX file) fails clearly.
+    empty_dir = tmp_path / "empty"
+    empty_dir.mkdir()
+    with pytest.raises(ModelUnavailableError, match="ONNX model file missing"):
+        OnnxLocalEmbedder("intfloat/multilingual-e5-small", str(empty_dir)).load()
+
+    # Corrupted ONNX file with mismatched checksum fails clearly before ORT load.
+    bad_dir = tmp_path / "bad"
+    bad_dir.mkdir()
+    (bad_dir / "model_qint8_avx512_vnni.onnx").write_bytes(b"corrupted-weights")
+    (bad_dir / "tokenizer.json").write_text("{}", encoding="utf-8")
+    (bad_dir / "metadata.json").write_text(
+        json.dumps({
+            "model_id": "intfloat/multilingual-e5-small",
+            "dimensions": 384,
+            "revision": "614241f622f53c4eeff9890bdc4f31cfecc418b3",
+            "onnx_sha256": "0" * 64,
+        }),
+        encoding="utf-8",
+    )
+    with pytest.raises(ModelUnavailableError, match="checksum mismatch"):
+        OnnxLocalEmbedder("intfloat/multilingual-e5-small", str(bad_dir)).load()

@@ -33,7 +33,9 @@ public class QdrantVectorStore implements VectorStore {
         this.properties = properties;
         int timeoutMs = Math.max(1_000, Math.min(properties.getQdrantTimeoutMs(), 15_000));
         this.httpClient = HttpClient.newBuilder()
+                .version(HttpClient.Version.HTTP_1_1)
                 .connectTimeout(Duration.ofMillis(timeoutMs))
+                .followRedirects(HttpClient.Redirect.NEVER)
                 .build();
     }
 
@@ -94,6 +96,7 @@ public class QdrantVectorStore implements VectorStore {
                 "scope", "keyword",
                 "scopeKey", "keyword",
                 "missionId", "keyword",
+                "embeddingModel", "keyword",
                 "tags", "keyword",
                 "expiresAt", "integer"
         );

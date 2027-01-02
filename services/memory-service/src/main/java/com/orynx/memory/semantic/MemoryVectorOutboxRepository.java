@@ -195,4 +195,7 @@ public interface MemoryVectorOutboxRepository extends JpaRepository<MemoryVector
     long countByStatus(String status);
 
     long countByUserIdAndOrgRefIdAndStatus(Long userId, Long orgRefId, String status);
+
+    @Query("SELECT MIN(o.createdAt) FROM MemoryVectorOutboxEntry o WHERE o.status = 'PENDING'")
+    Long findOldestPendingCreatedAt();
 }

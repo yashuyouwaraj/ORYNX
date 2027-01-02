@@ -28,6 +28,9 @@ public class MemoryMetrics {
 
     private final MeterRegistry meterRegistry;
     private final java.util.concurrent.atomic.AtomicLong lastSemanticIndexSuccessSeconds = new java.util.concurrent.atomic.AtomicLong(0L);
+    private final java.util.concurrent.atomic.AtomicLong outboxPendingGauge = new java.util.concurrent.atomic.AtomicLong(0L);
+    private final java.util.concurrent.atomic.AtomicLong outboxDeadLetterGauge = new java.util.concurrent.atomic.AtomicLong(0L);
+    private final java.util.concurrent.atomic.AtomicLong outboxOldestPendingAgeSecondsGauge = new java.util.concurrent.atomic.AtomicLong(0L);
 
     @Autowired
     public MemoryMetrics(@Autowired(required = false) MeterRegistry meterRegistry) {
@@ -38,6 +41,24 @@ public class MemoryMetrics {
                             lastSemanticIndexSuccessSeconds,
                             java.util.concurrent.atomic.AtomicLong::get)
                     .description("Unix timestamp (seconds) of the last successful semantic index operation")
+                    .register(meterRegistry);
+            io.micrometer.core.instrument.Gauge.builder(
+                            "orynx.memory.index.outbox.pending",
+                            outboxPendingGauge,
+                            java.util.concurrent.atomic.AtomicLong::get)
+                    .description("Current count of pending semantic memory outbox events")
+                    .register(meterRegistry);
+            io.micrometer.core.instrument.Gauge.builder(
+                            "orynx.memory.index.outbox.dead_letter",
+                            outboxDeadLetterGauge,
+                            java.util.concurrent.atomic.AtomicLong::get)
+                    .description("Current count of dead-lettered semantic memory outbox events")
+                    .register(meterRegistry);
+            io.micrometer.core.instrument.Gauge.builder(
+                            "orynx.memory.index.outbox.oldest_pending_age_seconds",
+                            outboxOldestPendingAgeSecondsGauge,
+                            java.util.concurrent.atomic.AtomicLong::get)
+                    .description("Age in seconds of the oldest pending semantic memory outbox event")
                     .register(meterRegistry);
         }
     }
@@ -108,6 +129,60 @@ public class MemoryMetrics {
                 .description("Latency of Qdrant vector operations")
                 .register(meterRegistry)
                 .record(durationNanos, TimeUnit.NANOSECONDS);
+    }
+
+    public void recordQdrantError(String operation, String category) {
+        if (meterRegistry == null) {
+            return;
+        }
+        String opTag = Set.of("upsert", "delete", "orphan_delete", "search", "ensure_collection").contains(operation)
+                ? operation : "other";
+        String catTag = Set.of("auth", "timeout", "transport", "http_error", "schema_mismatch", "other")
+                .contains(category) ? category : "other";
+        Counter.builder("orynx.memory.qdrant.errors.total")
+                .tag("operation", opTag)
+                .tag("category", catTag)
+                .description("Qdrant vector store errors by bounded operation and category")
+                .register(meterRegistry)
+                .increment();
+    }
+
+    public void recordSemanticSearch(long durationNanos, String errorCategory) {
+        if (meterRegistry == null) {
+            return;
+        }
+        if (durationNanos >= 0L) {
+            Timer.builder("orynx.memory.semantic.search.latency")
+                    .description("End-to-end semantic memory retrieval latency")
+                    .register(meterRegistry)
+                    .record(durationNanos, TimeUnit.NANOSECONDS);
+        }
+        if (errorCategory != null && !errorCategory.isBlank()) {
+            String catTag = errorCategory.length() > 32 ? "other" : errorCategory.toLowerCase(Locale.ROOT);
+            Counter.builder("orynx.memory.semantic.search.errors.total")
+                    .tag("category", catTag)
+                    .description("Semantic memory retrieval failures by bounded category")
+                    .register(meterRegistry)
+                    .increment();
+        }
+    }
+
+    public void recordSemanticAuthDenial(String operation) {
+        if (meterRegistry == null) {
+            return;
+        }
+        String opTag = Set.of("search", "reindex", "status", "replay").contains(operation) ? operation : "other";
+        Counter.builder("orynx.memory.semantic.auth_denials.total")
+                .tag("operation", opTag)
+                .description("Semantic memory authorization denials by bounded operation")
+                .register(meterRegistry)
+                .increment();
+    }
+
+    public void updateOutboxBacklog(long pending, long deadLetter, long oldestPendingAgeSeconds) {
+        outboxPendingGauge.set(Math.max(0L, pending));
+        outboxDeadLetterGauge.set(Math.max(0L, deadLetter));
+        outboxOldestPendingAgeSecondsGauge.set(Math.max(0L, oldestPendingAgeSeconds));
     }
 
     public void recordSearchResults(int resultCount) {

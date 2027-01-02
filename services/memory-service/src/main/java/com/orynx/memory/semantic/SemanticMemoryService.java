@@ -206,7 +206,8 @@ public class SemanticMemoryService {
 
                 long qEnsureStart = System.nanoTime();
                 vectorStore.ensureCollection(vector.length, properties.getDistance());
-                Map<String, Object> payload = buildNonSecretPayload(entry, item.getContentHash());
+                Map<String, Object> payload = buildNonSecretPayload(
+                        entry, item.getContentHash(), embeddingProvider.modelName());
                 vectorStore.upsertPoint(new VectorStore.VectorPoint(pointId, entry.getId(), vector, payload));
                 recordQdrant("upsert", qEnsureStart);
 
@@ -222,9 +223,11 @@ public class SemanticMemoryService {
                 recordEmbedding("index", -1L, ex.getCategory().name().toLowerCase(Locale.ROOT));
                 finalizeFailedFenced(item, claimGen, System.currentTimeMillis(), sanitizeError(ex.getMessage()), ex.isRetryable(), maxAttempts);
             } catch (Exception ex) {
+                recordQdrantError("upsert", classifyQdrantError(ex));
                 finalizeFailedFenced(item, claimGen, System.currentTimeMillis(), sanitizeError(ex.getClass().getSimpleName()), true, maxAttempts);
             }
         }
+        refreshOutboxBacklogMetrics();
         return processed;
     }
 
@@ -389,22 +392,31 @@ public class SemanticMemoryService {
 
     @Transactional(readOnly = true)
     public SemanticSearchResponse searchForUser(Long userId, SemanticSearchRequest request, String bearerToken) {
+        long searchStart = System.nanoTime();
         if (userId == null || userId <= 0) {
+            recordSemanticAuthDenial("search");
             throw new UnauthorizedException("Valid authenticated userId is required");
         }
         if (request == null || request.query() == null || request.query().isBlank()) {
             throw new MemoryValidationException("Semantic search query is required");
         }
         if (!properties.isEnabled() || !embeddingProvider.isAvailable() || !vectorStore.isConfigured()) {
+            recordSemanticSearch(System.nanoTime() - searchStart, "unavailable");
             throw new EmbeddingException(EmbeddingException.ErrorCategory.UNAVAILABLE, false,
                     "Semantic memory search unavailable: live embedding provider or Qdrant is not configured");
         }
         // Never trust a client-supplied orgRefId without authoritative membership verification.
         if (request.orgRefId() != null) {
             if (ownershipVerifier == null) {
+                recordSemanticAuthDenial("search");
                 throw new UnauthorizedException("Organization verification unavailable (fail closed)");
             }
-            ownershipVerifier.resolveAuthorizedOrgRefId(userId, null, request.orgRefId(), bearerToken);
+            try {
+                ownershipVerifier.resolveAuthorizedOrgRefId(userId, null, request.orgRefId(), bearerToken);
+            } catch (UnauthorizedException ex) {
+                recordSemanticAuthDenial("search");
+                throw ex;
+            }
         }
 
         int topK = request.topK() != null
@@ -423,6 +435,7 @@ public class SemanticMemoryService {
             recordEmbedding("search", eStart, null);
         } catch (EmbeddingException ex) {
             recordEmbedding("search", eStart, ex.getCategory().name().toLowerCase(Locale.ROOT));
+            recordSemanticSearch(System.nanoTime() - searchStart, ex.getCategory().name().toLowerCase(Locale.ROOT));
             throw ex;
         }
 
@@ -438,9 +451,19 @@ public class SemanticMemoryService {
         );
 
         long qStart = System.nanoTime();
-        List<VectorStore.VectorSearchHit> hits = vectorStore.search(queryVec, filter, topK, minScore);
-        recordQdrant("search", qStart);
+        List<VectorStore.VectorSearchHit> hits;
+        try {
+            hits = vectorStore.search(queryVec, filter, topK, minScore);
+            recordQdrant("search", qStart);
+        } catch (RuntimeException ex) {
+            recordQdrantError("search", classifyQdrantError(ex));
+            recordSemanticSearch(System.nanoTime() - searchStart, "qdrant_error");
+            throw ex;
+        }
 
+        String activeModel = embeddingProvider.modelName();
+        String requestedMissionId = (request.missionId() != null && !request.missionId().isBlank())
+                ? request.missionId().trim() : null;
         String queryLower = request.query().trim().toLowerCase(Locale.ROOT);
         List<Map.Entry<VectorStore.VectorSearchHit, MemoryEntry>> candidates = new ArrayList<>();
         Set<Long> seenIds = new HashSet<>();
@@ -462,6 +485,23 @@ public class SemanticMemoryService {
                 continue;
             }
             if (request.scope() != null && entry.getScope() != request.scope()) {
+                continue;
+            }
+            // Reject incompatible embedding models to prevent silent cross-model vector mixing.
+            if (activeModel != null && !activeModel.isBlank()) {
+                if (entry.getEmbeddingModel() != null && !entry.getEmbeddingModel().isBlank()
+                        && !activeModel.equals(entry.getEmbeddingModel())) {
+                    continue;
+                }
+                Object payloadModel = hit.payload() != null ? hit.payload().get("embeddingModel") : null;
+                if (payloadModel != null && !String.valueOf(payloadModel).isBlank()
+                        && !activeModel.equals(String.valueOf(payloadModel))) {
+                    continue;
+                }
+            }
+            // Authoritative missionId post-verification (never trust Qdrant metadata alone).
+            if (requestedMissionId != null
+                    && !requestedMissionId.equals(extractAuthoritativeMissionId(entry))) {
                 continue;
             }
             if (request.orgRefId() == null && entry.getOrgRefId() != null) {
@@ -515,6 +555,7 @@ public class SemanticMemoryService {
         if (memoryMetrics != null) {
             memoryMetrics.recordSearchResults(verified.size());
         }
+        recordSemanticSearch(System.nanoTime() - searchStart, null);
         return new SemanticSearchResponse(
                 true,
                 embeddingProvider.providerName(),
@@ -664,6 +705,14 @@ public class SemanticMemoryService {
      * Strictly non-secret metadata payload stored in Qdrant. Raw memory JSON is never duplicated into Qdrant.
      */
     static Map<String, Object> buildNonSecretPayload(MemoryEntry entry, String contentHash) {
+        return buildNonSecretPayload(entry, contentHash, entry != null ? entry.getEmbeddingModel() : null);
+    }
+
+    /**
+     * Strictly non-secret metadata payload stored in Qdrant. Raw memory JSON is never duplicated into Qdrant.
+     * Adds authoritative {@code embeddingModel} and optional {@code missionId} (derived from PG tags).
+     */
+    static Map<String, Object> buildNonSecretPayload(MemoryEntry entry, String contentHash, String embeddingModel) {
         Map<String, Object> p = new LinkedHashMap<>();
         p.put("memoryId", entry.getId());
         p.put("userId", entry.getUserId());
@@ -679,6 +728,17 @@ public class SemanticMemoryService {
         if (entry.getSourceExecutionId() != null) {
             p.put("executionId", entry.getSourceExecutionId());
         }
+        String missionId = extractAuthoritativeMissionId(entry);
+        if (missionId != null) {
+            p.put("missionId", missionId);
+        }
+        String model = (embeddingModel != null && !embeddingModel.isBlank())
+                ? embeddingModel.trim()
+                : (entry.getEmbeddingModel() != null && !entry.getEmbeddingModel().isBlank()
+                        ? entry.getEmbeddingModel().trim() : null);
+        if (model != null) {
+            p.put("embeddingModel", model);
+        }
         p.put("createdAt", entry.getCreatedAt() != null ? entry.getCreatedAt() : 0L);
         p.put("expiresAt", entry.getExpiresAt() != null ? entry.getExpiresAt() : 0L);
         if (contentHash != null) {
@@ -686,6 +746,18 @@ public class SemanticMemoryService {
         }
         p.put("tags", parseJsonList(entry.getTagsJson()));
         return p;
+    }
+
+    static String extractAuthoritativeMissionId(MemoryEntry entry) {
+        if (entry == null) {
+            return null;
+        }
+        for (String tag : parseJsonList(entry.getTagsJson())) {
+            if (tag != null && tag.startsWith("mission.") && tag.length() > "mission.".length()) {
+                return tag.substring("mission.".length()).trim();
+            }
+        }
+        return null;
     }
 
     private String buildIndexText(MemoryEntry entry) {
@@ -771,6 +843,51 @@ public class SemanticMemoryService {
         if (memoryMetrics != null) {
             memoryMetrics.recordQdrant(op, System.nanoTime() - startNanos);
         }
+    }
+
+    private void recordQdrantError(String op, String category) {
+        if (memoryMetrics != null) {
+            memoryMetrics.recordQdrantError(op, category);
+        }
+    }
+
+    private void recordSemanticSearch(long durationNanos, String errorCategory) {
+        if (memoryMetrics != null) {
+            memoryMetrics.recordSemanticSearch(durationNanos, errorCategory);
+        }
+    }
+
+    private void recordSemanticAuthDenial(String op) {
+        if (memoryMetrics != null) {
+            memoryMetrics.recordSemanticAuthDenial(op);
+        }
+    }
+
+    private void refreshOutboxBacklogMetrics() {
+        if (memoryMetrics == null || !properties.isEnabled()) {
+            return;
+        }
+        try {
+            long pending = outboxRepository.countByStatus("PENDING");
+            long deadLetter = outboxRepository.countByStatus("DEAD_LETTER");
+            Long oldest = outboxRepository.findOldestPendingCreatedAt();
+            long ageSeconds = (oldest != null && oldest > 0)
+                    ? Math.max(0L, (System.currentTimeMillis() - oldest) / 1000L)
+                    : 0L;
+            memoryMetrics.updateOutboxBacklog(pending, deadLetter, ageSeconds);
+        } catch (Exception ignored) {
+            // Never disrupt outbox processing due to gauge refresh failure.
+        }
+    }
+
+    private static String classifyQdrantError(Exception ex) {
+        String msg = ex.getMessage() == null ? "" : ex.getMessage().toLowerCase(Locale.ROOT);
+        if (msg.contains("401") || msg.contains("403")) return "auth";
+        if (msg.contains("timeout")) return "timeout";
+        if (msg.contains("mismatch")) return "schema_mismatch";
+        if (msg.contains("transport")) return "transport";
+        if (msg.contains("http ")) return "http_error";
+        return "other";
     }
 
     private static String sanitizeError(String msg) {

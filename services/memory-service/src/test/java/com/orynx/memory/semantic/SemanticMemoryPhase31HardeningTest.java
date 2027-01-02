@@ -181,8 +181,8 @@ class SemanticMemoryPhase31HardeningTest {
 
         // Matching collection -> creates payload indexes cleanly
         store.ensureCollection(4, "Cosine");
-        assertThat(indexPaths).hasSize(7);
-        assertThat(indexPaths.toString()).contains("userId").contains("orgRefId").contains("expiresAt");
+        assertThat(indexPaths).hasSize(8);
+        assertThat(indexPaths.toString()).contains("userId").contains("orgRefId").contains("expiresAt").contains("embeddingModel");
 
         // Distance mismatch -> CONFIGURATION error (refuses recreate)
         collectionResp[0] = "{\"result\":{\"config\":{\"params\":{\"vectors\":{\"size\":4,\"distance\":\"Dot\"}}}}}";

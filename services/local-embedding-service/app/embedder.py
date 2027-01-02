@@ -133,20 +133,34 @@ class OnnxLocalEmbedder:
         return self._session is not None and self._tokenizer is not None
 
     def load(self) -> None:
-        import onnxruntime as ort
-        from tokenizers import Tokenizer
+        import hashlib
+
+        if not os.path.isdir(self.model_dir):
+            raise ModelUnavailableError(f"Model directory missing: {self.model_dir}")
 
         meta_path = os.path.join(self.model_dir, self.metadata_filename)
         onnx_path = os.path.join(self.model_dir, self.onnx_filename)
         tok_path = os.path.join(self.model_dir, self.tokenizer_filename)
 
-        if not os.path.isfile(onnx_path) or not os.path.isfile(tok_path):
-            raise ModelUnavailableError("Required ONNX model or tokenizer file missing")
+        if not os.path.isfile(onnx_path) or os.path.getsize(onnx_path) == 0:
+            raise ModelUnavailableError("Required ONNX model file missing or empty")
+        if not os.path.isfile(tok_path) or os.path.getsize(tok_path) == 0:
+            raise ModelUnavailableError("Required tokenizer file missing or empty")
 
         if os.path.isfile(meta_path):
             with open(meta_path, "r", encoding="utf-8") as fh:
                 self.metadata = json.load(fh)
             validate_metadata(self.metadata, self.model_id, self.dimensions)
+            expected_sha = str(self.metadata.get("onnx_sha256", "")).strip().lower()
+            h = hashlib.sha256()
+            with open(onnx_path, "rb") as fh:
+                for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+                    h.update(chunk)
+            if h.hexdigest().lower() != expected_sha:
+                raise ModelUnavailableError("ONNX model checksum mismatch")
+
+        import onnxruntime as ort
+        from tokenizers import Tokenizer
 
         opts = ort.SessionOptions()
         opts.intra_op_num_threads = self.intra_op_threads

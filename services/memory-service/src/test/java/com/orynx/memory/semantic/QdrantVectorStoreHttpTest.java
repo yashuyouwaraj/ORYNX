@@ -62,7 +62,7 @@ class QdrantVectorStoreHttpTest {
         store.ensureCollection(4, "Cosine");
 
         assertThat(collectionPuts.get()).isEqualTo(1);
-        assertThat(indexBodies).hasSize(7);
+        assertThat(indexBodies).hasSize(8);
         assertThat(seenKeys).isNotEmpty().allMatch("valid-qdrant-key"::equals);
     }
 
@@ -95,7 +95,7 @@ class QdrantVectorStoreHttpTest {
         store.ensureCollection(4, "Cosine");
 
         assertThat(collectionPuts.get()).isZero();
-        assertThat(indexPuts.get()).isEqualTo(14); // 7 per idempotent call, recovers partial init safely
+        assertThat(indexPuts.get()).isEqualTo(16); // 8 per idempotent call, recovers partial init safely
     }
 
     @Test
