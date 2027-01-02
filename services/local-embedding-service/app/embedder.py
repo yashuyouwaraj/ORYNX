@@ -173,8 +173,6 @@ class OnnxLocalEmbedder:
             raise EmbeddingValidationError("truncate must be 'NONE' or 'END'")
 
         prefixed = [apply_e5_prefix(t, input_type) for t in texts]
-        if hasattr(self._tokenizer, "no_truncation"):
-            self._tokenizer.no_truncation()
         raw_encodings = self._tokenizer.encode_batch(prefixed)
 
         truncated_count = 0
