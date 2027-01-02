@@ -53,7 +53,9 @@ public class OrchestratorSchemaInvariantVerifier implements ApplicationRunner {
                 "connector_connections", "connector_subscriptions", "connector_deliveries",
                 "missions", "mission_plan_versions", "mission_approvals", "mission_audit_events",
                 "enterprise_organizations", "enterprise_workspaces", "enterprise_memberships",
-                "enterprise_policies", "enterprise_usage_records", "enterprise_audit_events")) {
+                "enterprise_policies", "enterprise_usage_records", "enterprise_audit_events",
+                "mission_artifacts", "capability_skills", "plugins",
+                "plugin_installations", "plugin_audit_events")) {
             verifyIdentityOrDefault(table, "id", violations);
         }
 
@@ -113,6 +115,16 @@ public class OrchestratorSchemaInvariantVerifier implements ApplicationRunner {
                 List.of("org_ref_id"), violations);
         verifyUniqueConstraint("enterprise_usage_records", "uk_ent_usage_idem",
                 List.of("idempotency_key"), violations);
+        verifyUniqueConstraint("mission_artifacts", "uk_mission_artifacts_aid",
+                List.of("artifact_id"), violations);
+        verifyUniqueConstraint("mission_artifacts", "uk_mission_artifacts_storage_key",
+                List.of("storage_key"), violations);
+        verifyUniqueConstraint("capability_skills", "uk_cap_skills_key_ver",
+                List.of("skill_key", "version"), violations);
+        verifyUniqueConstraint("plugins", "uk_plugins_key_ver",
+                List.of("plugin_key", "version"), violations);
+        verifyUniqueConstraint("plugin_audit_events", "uk_plugin_audit_event_id",
+                List.of("event_id"), violations);
 
         // 3. Check constraints (token-normalized via pg_get_constraintdef)
         verifyCheckConstraintExists("workflows", "chk_workflows_max_conc", violations);
@@ -200,6 +212,10 @@ public class OrchestratorSchemaInvariantVerifier implements ApplicationRunner {
                 List.of("PLATFORM_ADMIN", "ORGANIZATION_OWNER", "ORGANIZATION_ADMIN", "WORKSPACE_ADMIN",
                         "SECURITY_ADMIN", "BILLING_ADMIN", "MISSION_MANAGER", "AGENT_OPERATOR",
                         "APPROVER", "AUDITOR", "MEMBER", "VIEWER"), violations);
+        verifyCheckConstraintExists("mission_artifacts", "chk_mission_artifacts_size", violations);
+        verifyCheckConstraintTokens("mission_artifacts", "chk_mission_artifacts_backend",
+                List.of("LOCAL", "MINIO"), violations);
+        verifyCheckConstraintExists("mission_artifacts", "chk_mission_artifacts_retention", violations);
 
         // 4. Foreign keys
         verifyForeignKey("workflows", "depends_on_workflow_id", "workflows", violations);

@@ -18,6 +18,7 @@ import org.springframework.web.bind.annotation.*;
 public class CapabilityController {
 
     private final CapabilityService capabilityService;
+    private final CapabilityResolverService resolverService;
     private final OrchestratorJwtService jwtService;
 
     @PostMapping
@@ -62,5 +63,35 @@ public class CapabilityController {
     ) {
         jwtService.requireAdminPrincipal(authorizationHeader);
         return capabilityService.deprecateCapability(capabilityKey, version, request);
+    }
+
+    @PostMapping("/resolve")
+    public CapabilityResolverService.CapabilityResolutionResponse resolveCapability(
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorizationHeader,
+            @RequestBody CapabilityResolverService.ResolveCapabilityRequest request
+    ) {
+        return resolverService.resolve(request, authorizationHeader);
+    }
+
+    @GetMapping("/compatibility")
+    public java.util.List<CapabilityResolverService.CompatibilityEntry> getCompatibility(
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorizationHeader
+    ) {
+        return resolverService.getCompatibilityMatrix(authorizationHeader);
+    }
+
+    @PostMapping("/skills")
+    @ResponseStatus(HttpStatus.CREATED)
+    public CapabilitySkillEntity registerSkill(
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorizationHeader,
+            @RequestBody CapabilityResolverService.RegisterSkillRequest request
+    ) {
+        jwtService.requireAdminPrincipal(authorizationHeader);
+        return resolverService.registerSkill(request);
+    }
+
+    @GetMapping("/skills")
+    public java.util.List<CapabilitySkillEntity> listSkills() {
+        return resolverService.listActiveSkills();
     }
 }

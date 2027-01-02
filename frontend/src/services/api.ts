@@ -2495,3 +2495,159 @@ export const runKernelReasoning = async (
     "Failed to execute AI kernel reasoning",
   );
 };
+
+// ── W1: Artifacts & Execution Runtimes ───────────────────────────────────────
+
+export const listRuntimes = async (
+  token?: string,
+): Promise<import("@/types/runtime").RuntimeDescriptor[]> => {
+  const res = await fetchWithCorrelation(
+    `${API_BASE_URL}/api/v1/runtimes`,
+    token,
+    "Failed to fetch execution runtimes",
+  );
+  return (await res.json()) as import("@/types/runtime").RuntimeDescriptor[];
+};
+
+export const listArtifacts = async (
+  params: { orgKey?: string; missionId?: string } = {},
+  token?: string,
+): Promise<import("@/types/artifact").ArtifactMetadata[]> => {
+  const qs = new URLSearchParams();
+  if (params.orgKey) qs.set("orgKey", params.orgKey);
+  if (params.missionId) qs.set("missionId", params.missionId);
+  const query = qs.toString();
+  const res = await fetchWithCorrelation(
+    `${API_BASE_URL}/api/v1/artifacts${query ? `?${query}` : ""}`,
+    token,
+    "Failed to fetch artifacts",
+  );
+  return (await res.json()) as import("@/types/artifact").ArtifactMetadata[];
+};
+
+export const uploadArtifactJson = async (
+  payload: import("@/types/artifact").UploadArtifactJsonPayload,
+  token?: string,
+): Promise<import("@/types/artifact").ArtifactMetadata> => {
+  return mutateWithCorrelation<import("@/types/artifact").ArtifactMetadata>(
+    `${API_BASE_URL}/api/v1/artifacts`,
+    "POST",
+    token,
+    payload,
+    "Failed to upload artifact",
+  );
+};
+
+export const downloadArtifactBlob = async (
+  artifactId: string,
+  token?: string,
+): Promise<Blob> => {
+  const headers: Record<string, string> = {};
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const res = await fetch(
+    `${API_BASE_URL}/api/v1/artifacts/${encodeURIComponent(artifactId)}/download`,
+    { headers },
+  );
+  if (!res.ok) {
+    throw new Error(`Failed to download artifact (HTTP ${res.status})`);
+  }
+  return res.blob();
+};
+
+export const deleteArtifact = async (
+  artifactId: string,
+  token?: string,
+): Promise<void> => {
+  const headers: Record<string, string> = {};
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const res = await fetch(
+    `${API_BASE_URL}/api/v1/artifacts/${encodeURIComponent(artifactId)}`,
+    { method: "DELETE", headers },
+  );
+  if (!res.ok) {
+    throw new Error(`Failed to delete artifact (HTTP ${res.status})`);
+  }
+};
+
+// ── W2: Plugins, Marketplace & Capability Resolution ────────────────────────
+
+export const listPlugins = async (
+  params: { orgKey?: string } = {},
+  token?: string,
+): Promise<import("@/types/plugin").PluginCatalogItem[]> => {
+  const qs = params.orgKey ? `?orgKey=${encodeURIComponent(params.orgKey)}` : "";
+  const res = await fetchWithCorrelation(
+    `${API_BASE_URL}/api/v1/plugins${qs}`,
+    token,
+    "Failed to fetch plugin catalog",
+  );
+  return (await res.json()) as import("@/types/plugin").PluginCatalogItem[];
+};
+
+export const installPlugin = async (
+  pluginKey: string,
+  payload: { version?: string; orgKey?: string; configJson?: string },
+  token?: string,
+): Promise<import("@/types/plugin").PluginCatalogItem> => {
+  return mutateWithCorrelation<import("@/types/plugin").PluginCatalogItem>(
+    `${API_BASE_URL}/api/v1/plugins/${encodeURIComponent(pluginKey)}/install`,
+    "POST",
+    token,
+    payload,
+    "Failed to install plugin",
+  );
+};
+
+export const activatePlugin = async (
+  pluginKey: string,
+  orgKey?: string,
+  token?: string,
+): Promise<import("@/types/plugin").PluginCatalogItem> => {
+  const qs = orgKey ? `?orgKey=${encodeURIComponent(orgKey)}` : "";
+  return mutateWithCorrelation<import("@/types/plugin").PluginCatalogItem>(
+    `${API_BASE_URL}/api/v1/plugins/${encodeURIComponent(pluginKey)}/activate${qs}`,
+    "POST",
+    token,
+    {},
+    "Failed to activate plugin",
+  );
+};
+
+export const deactivatePlugin = async (
+  pluginKey: string,
+  orgKey?: string,
+  token?: string,
+): Promise<import("@/types/plugin").PluginCatalogItem> => {
+  const qs = orgKey ? `?orgKey=${encodeURIComponent(orgKey)}` : "";
+  return mutateWithCorrelation<import("@/types/plugin").PluginCatalogItem>(
+    `${API_BASE_URL}/api/v1/plugins/${encodeURIComponent(pluginKey)}/deactivate${qs}`,
+    "POST",
+    token,
+    {},
+    "Failed to deactivate plugin",
+  );
+};
+
+export const getCapabilityCompatibility = async (
+  token?: string,
+): Promise<import("@/types/plugin").CapabilityCompatibilityEntry[]> => {
+  const res = await fetchWithCorrelation(
+    `${API_BASE_URL}/api/v1/capabilities/compatibility`,
+    token,
+    "Failed to fetch capability compatibility",
+  );
+  return (await res.json()) as import("@/types/plugin").CapabilityCompatibilityEntry[];
+};
+
+export const resolveCapabilityChain = async (
+  payload: { capabilityKey: string; preferredRuntimeType?: string; requireVerifiedIsolation?: boolean },
+  token?: string,
+): Promise<import("@/types/plugin").CapabilityResolutionResult> => {
+  return mutateWithCorrelation<import("@/types/plugin").CapabilityResolutionResult>(
+    `${API_BASE_URL}/api/v1/capabilities/resolve`,
+    "POST",
+    token,
+    payload,
+    "Failed to resolve capability chain",
+  );
+};

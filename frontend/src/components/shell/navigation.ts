@@ -108,6 +108,27 @@ export const PRIMARY_NAV_ITEMS: NavItem[] = [
     description: "Shared organizational memory explorer across ORG, WORKFLOW, AGENT, and EXECUTION scopes",
   },
   {
+    id: "artifacts",
+    label: "Artifacts",
+    href: "/artifacts",
+    shortcut: "G V",
+    description: "Tenant-scoped mission outputs, checksums, and sandbox runtime status",
+  },
+  {
+    id: "marketplace",
+    label: "Marketplace",
+    href: "/marketplace",
+    shortcut: "G B",
+    description: "Plugin catalog, trust tiers, and Capability -> Skill -> Tool -> Runtime chains",
+  },
+  {
+    id: "intelligence",
+    label: "Intelligence",
+    href: "/intelligence",
+    shortcut: "G J",
+    description: "World Intelligence globe and public feed provenance",
+  },
+  {
     id: "observability",
     label: "Observability",
     href: "/observability",
@@ -173,12 +194,14 @@ export const NAV_SECTIONS: NavSection[] = [
       "capabilities",
       "agents",
       "memory",
+      "artifacts",
+      "marketplace",
     ]),
   },
   {
     id: "observe",
     label: "Observe",
-    items: pickNavItems(["observability", "analytics", "workers"]),
+    items: pickNavItems(["observability", "analytics", "workers", "intelligence"]),
   },
   {
     id: "admin",
@@ -225,6 +248,24 @@ export function resolveRouteContext(pathname: string): {
     return {
       title: "Memory Explorer",
       section: "Multi-Agent",
+    };
+  }
+  if (pathname === "/artifacts" || pathname.startsWith("/artifacts/")) {
+    return {
+      title: "Artifacts & Runtimes",
+      section: "Execution",
+    };
+  }
+  if (pathname === "/marketplace" || pathname.startsWith("/marketplace/")) {
+    return {
+      title: "Plugin Marketplace",
+      section: "Registry",
+    };
+  }
+  if (pathname === "/intelligence" || pathname.startsWith("/intelligence/")) {
+    return {
+      title: "World Intelligence",
+      section: "Telemetry",
     };
   }
   if (pathname === "/approvals" || pathname.startsWith("/approvals/")) {

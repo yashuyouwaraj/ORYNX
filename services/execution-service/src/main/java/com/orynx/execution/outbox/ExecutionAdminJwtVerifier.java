@@ -95,6 +95,16 @@ public class ExecutionAdminJwtVerifier {
     }
 
     public AdminPrincipal requireAdminPrincipal(String authorizationHeader) {
+        AdminPrincipal principal = requireAuthenticatedPrincipal(authorizationHeader);
+        if (!principal.admin()) {
+            throw new ExecutionOutboxAdminExceptions.ForbiddenException(
+                    "ADMIN role is required to access execution outbox administration endpoints"
+            );
+        }
+        return principal;
+    }
+
+    public AdminPrincipal requireAuthenticatedPrincipal(String authorizationHeader) {
         if (authorizationHeader == null || !authorizationHeader.startsWith("Bearer ")) {
             throw new ExecutionOutboxAdminExceptions.UnauthorizedException("Missing or invalid Authorization header");
         }
@@ -206,11 +216,7 @@ public class ExecutionAdminJwtVerifier {
             }
         }
 
-        if (!hasAdminRole(claims)) {
-            throw new ExecutionOutboxAdminExceptions.ForbiddenException(
-                    "ADMIN role is required to access execution outbox administration endpoints"
-            );
-        }
+        boolean isAdmin = hasAdminRole(claims);
 
         String rawEmail = claims.getSubject();
         String safeEmail = rawEmail != null ? rawEmail.replace('\r', ' ').replace('\n', ' ').trim() : null;
@@ -220,7 +226,7 @@ public class ExecutionAdminJwtVerifier {
         if (operatorId.length() > 128) {
             operatorId = operatorId.substring(0, 128);
         }
-        return new AdminPrincipal(userId, safeEmail, operatorId);
+        return new AdminPrincipal(userId, safeEmail, operatorId, isAdmin);
     }
 
     public static boolean hasAdminRole(Claims claims) {
@@ -280,5 +286,9 @@ public class ExecutionAdminJwtVerifier {
         }
     }
 
-    public record AdminPrincipal(Long userId, String email, String operatorId) {}
+    public record AdminPrincipal(Long userId, String email, String operatorId, boolean admin) {
+        public AdminPrincipal(Long userId, String email, String operatorId) {
+            this(userId, email, operatorId, true);
+        }
+    }
 }

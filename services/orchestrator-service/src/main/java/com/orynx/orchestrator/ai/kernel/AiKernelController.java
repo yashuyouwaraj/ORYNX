@@ -19,6 +19,10 @@ import java.util.List;
 public class AiKernelController {
 
     private final AiKernelService kernelService;
+    private final KernelPipelineService pipelineService;
+    private final AgentDebateService debateService;
+    private final MissionReflectionService reflectionService;
+    private final ContinuousMissionService continuousMissionService;
 
     @GetMapping("/models")
     public ResponseEntity<List<ModelDescriptor>> listModels() {
@@ -38,6 +42,45 @@ public class AiKernelController {
             @RequestBody KernelReasonRequest request
     ) {
         return ResponseEntity.ok(kernelService.reason(requireUserId(), missionId, request));
+    }
+
+    @PostMapping("/{missionId}/pipeline")
+    public ResponseEntity<KernelPipelineService.KernelPipelineResponse> pipeline(
+            @PathVariable String missionId,
+            @RequestBody KernelReasonRequest request
+    ) {
+        return ResponseEntity.ok(pipelineService.executePipeline(requireUserId(), missionId, request));
+    }
+
+    @PostMapping("/debate")
+    public ResponseEntity<AgentDebateService.DebateOutcome> debate(
+            @RequestBody AgentDebateService.DebateRequest request
+    ) {
+        return ResponseEntity.ok(debateService.runBoundedDebate(requireUserId(), request));
+    }
+
+    @PostMapping("/reflect")
+    public ResponseEntity<MissionReflectionService.ReflectionResult> reflect(
+            @RequestBody MissionReflectionService.ReflectionRequest request
+    ) {
+        return ResponseEntity.ok(reflectionService.reflect(requireUserId(), request));
+    }
+
+    @PostMapping("/{missionId}/continuous")
+    public ResponseEntity<ContinuousMissionService.ContinuousMissionState> createContinuous(
+            @PathVariable String missionId,
+            @RequestParam String cron,
+            @RequestParam(defaultValue = "10") int maxRuns,
+            @RequestParam(required = false) Long deadlineAt
+    ) {
+        return ResponseEntity.ok(continuousMissionService.create(requireUserId(), missionId, cron, maxRuns, deadlineAt));
+    }
+
+    @PostMapping("/{missionId}/continuous/cancel")
+    public ResponseEntity<ContinuousMissionService.ContinuousMissionState> cancelContinuous(
+            @PathVariable String missionId
+    ) {
+        return ResponseEntity.ok(continuousMissionService.transition(requireUserId(), missionId, "CANCELLED"));
     }
 
     private Long requireUserId() {
