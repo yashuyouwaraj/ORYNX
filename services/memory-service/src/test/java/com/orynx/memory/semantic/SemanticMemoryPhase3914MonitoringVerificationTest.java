@@ -18,6 +18,8 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.*;
 
 class SemanticMemoryPhase3914MonitoringVerificationTest {
 
@@ -234,6 +236,149 @@ class SemanticMemoryPhase3914MonitoringVerificationTest {
         assertThat(ReflectionTestUtils.<Boolean>invokeMethod(server, "isAllowedAddress", InetAddress.getByName("127.0.0.1"))).isTrue();
         assertThat(ReflectionTestUtils.<Boolean>invokeMethod(server, "isAllowedAddress", InetAddress.getByName("172.29.22.10"))).isTrue();
         assertThat(ReflectionTestUtils.<Boolean>invokeMethod(server, "isAllowedAddress", InetAddress.getByName("10.0.0.5"))).isFalse();
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void rulesTestFileCoversAllTwelveSemanticAlertsWithPositiveNegativeAndBoundedLabels() throws Exception {
+        Yaml yaml = new Yaml();
+        Map<String, Object> doc = yaml.load(
+                Files.readString(Path.of("..", "..", "monitoring", "prometheus", "tests", "rules-test.yml"), StandardCharsets.UTF_8));
+        List<String> ruleFiles = (List<String>) doc.get("rule_files");
+        assertThat(ruleFiles)
+                .contains("/etc/prometheus/rules/slo-recording-rules.yml", "/etc/prometheus/rules/alert-rules.yml");
+
+        List<Map<String, Object>> tests = (List<Map<String, Object>>) doc.get("tests");
+        Set<String> positiveAlerts = new HashSet<>();
+        Set<String> negativeAlerts = new HashSet<>();
+        boolean localEmbedDownTested = false;
+
+        for (Map<String, Object> testCase : tests) {
+            List<Map<String, Object>> inputSeries = (List<Map<String, Object>>) testCase.get("input_series");
+            if (inputSeries != null) {
+                for (Map<String, Object> s : inputSeries) {
+                    String seriesExpr = String.valueOf(s.get("series"));
+                    for (String forbidden : FORBIDDEN_LABELS) {
+                        assertThat(seriesExpr).doesNotContain(forbidden + "=");
+                    }
+                    assertThat(seriesExpr).doesNotContain("workflowId=");
+                }
+            }
+            List<Map<String, Object>> alertTests = (List<Map<String, Object>>) testCase.get("alert_rule_test");
+            if (alertTests == null) {
+                continue;
+            }
+            for (Map<String, Object> at : alertTests) {
+                String name = String.valueOf(at.get("alertname"));
+                List<Map<String, Object>> exp = (List<Map<String, Object>>) at.get("exp_alerts");
+                if (exp != null && !exp.isEmpty()) {
+                    positiveAlerts.add(name);
+                    for (Map<String, Object> ea : exp) {
+                        Map<String, Object> expLabels = (Map<String, Object>) ea.get("exp_labels");
+                        assertThat(expLabels.keySet()).doesNotContainAnyElementsOf(FORBIDDEN_LABELS);
+                        if ("PrometheusTargetDown".equals(name)
+                                && "local-embedding-service:8087".equals(String.valueOf(expLabels.get("instance")))) {
+                            localEmbedDownTested = true;
+                        }
+                    }
+                } else {
+                    negativeAlerts.add(name);
+                }
+            }
+        }
+
+        assertThat(positiveAlerts).containsAll(EXPECTED_SEMANTIC_ALERTS);
+        assertThat(negativeAlerts).containsAll(EXPECTED_SEMANTIC_ALERTS);
+        assertThat(localEmbedDownTested).isTrue();
+    }
+
+    @Test
+    void outboxGaugesRefreshOnPreservedDisabledDeleteAndAuthorizedReplayWithoutPolling() {
+        PrometheusMeterRegistry promRegistry = new PrometheusMeterRegistry(PrometheusConfig.DEFAULT);
+        MemoryMetrics metrics = new MemoryMetrics(promRegistry);
+        MemoryVectorOutboxRepository outboxRepo = mock(MemoryVectorOutboxRepository.class);
+        com.orynx.memory.security.ScopeOwnershipVerifier verifier =
+                mock(com.orynx.memory.security.ScopeOwnershipVerifier.class);
+
+        SemanticMemoryProperties props = new SemanticMemoryProperties();
+        props.setEnabled(false);
+        props.setAllowedOrgRefIds(List.of("100"));
+
+        SemanticMemoryService svc = new SemanticMemoryService(
+                mock(com.orynx.memory.repository.MemoryEntryRepository.class),
+                outboxRepo,
+                mock(EmbeddingProvider.class),
+                mock(VectorStore.class),
+                props,
+                metrics
+        );
+        ReflectionTestUtils.setField(svc, "ownershipVerifier", verifier);
+
+        // 1. Disabled UPSERT does NOT touch outboxRepository (no extra DB query).
+        com.orynx.memory.domain.MemoryEntry unindexed = com.orynx.memory.domain.MemoryEntry.builder()
+                .id(1L).userId(7L).orgRefId(100L)
+                .scope(com.orynx.memory.domain.MemoryScope.ORG).scopeKey("org-100").memoryKey("k1")
+                .valueJson("{}").embeddingStatus("PENDING").build();
+        svc.enqueueIndexOperation(unindexed, "UPSERT");
+        verifyNoInteractions(outboxRepo);
+
+        // 2. Preserved DELETE for previously indexed row refreshes gauges immediately even while disabled.
+        long oldest = System.currentTimeMillis() - 120_000L;
+        when(outboxRepo.countByStatus("PENDING")).thenReturn(1L);
+        when(outboxRepo.countByStatus("DEAD_LETTER")).thenReturn(2L);
+        when(outboxRepo.findOldestPendingCreatedAt()).thenReturn(oldest);
+
+        com.orynx.memory.domain.MemoryEntry indexed = com.orynx.memory.domain.MemoryEntry.builder()
+                .id(2L).userId(7L).orgRefId(100L)
+                .scope(com.orynx.memory.domain.MemoryScope.ORG).scopeKey("org-100").memoryKey("k2")
+                .valueJson("{}").embeddingStatus("INDEXED").indexedAt(oldest).build();
+        svc.enqueueIndexOperation(indexed, "DELETE");
+
+        assertThat(promRegistry.find("orynx.memory.index.outbox.pending").gauge().value()).isEqualTo(1.0);
+        assertThat(promRegistry.find("orynx.memory.index.outbox.dead_letter").gauge().value()).isEqualTo(2.0);
+        assertThat(promRegistry.find("orynx.memory.index.outbox.oldest_pending_age_seconds").gauge().value())
+                .isGreaterThanOrEqualTo(119.0);
+
+        // 3. Authorized replay refreshes dead_letter & pending gauges.
+        props.setEnabled(true);
+        com.orynx.memory.security.MemoryUserContext.set(7L, "jwt");
+        try {
+            when(verifier.resolveAuthorizedOrgRefId(7L, "org-100", 100L, "jwt")).thenReturn(100L);
+            when(outboxRepo.replayDeadLetter(eq(55L), eq(7L), eq(100L), anyLong())).thenReturn(1);
+            when(outboxRepo.countByStatus("PENDING")).thenReturn(2L);
+            when(outboxRepo.countByStatus("DEAD_LETTER")).thenReturn(1L);
+            assertThat(svc.replayDeadLetterForCurrentUser(55L, "org-100", 100L)).isTrue();
+            assertThat(promRegistry.find("orynx.memory.index.outbox.pending").gauge().value()).isEqualTo(2.0);
+            assertThat(promRegistry.find("orynx.memory.index.outbox.dead_letter").gauge().value()).isEqualTo(1.0);
+        } finally {
+            com.orynx.memory.security.MemoryUserContext.clear();
+        }
+    }
+
+    @Test
+    void metricLabelSafetyEnforcesFixedBoundedSetsForAuthDenialsAndOperations() {
+        PrometheusMeterRegistry promRegistry = new PrometheusMeterRegistry(PrometheusConfig.DEFAULT);
+        MemoryMetrics metrics = new MemoryMetrics(promRegistry);
+
+        metrics.recordSemanticAuthDenial("index");
+        metrics.recordSemanticAuthDenial("org-123");
+        metrics.recordSemanticAuthDenial("user=7");
+        metrics.recordEmbedding("org-secret-op", 1_000_000L, "x".repeat(40));
+        metrics.recordQdrant("drop-all", 1_000_000L);
+        metrics.recordQdrantError("bad-op", "token=abc");
+        metrics.recordIndexOutbox("unknown-out", "user-7");
+
+        String scrape = promRegistry.scrape();
+        assertThat(scrape)
+                .contains("orynx_memory_semantic_auth_denials_total{operation=\"index\"} 1.0")
+                .contains("orynx_memory_semantic_auth_denials_total{operation=\"other\"} 2.0")
+                .doesNotContain("org-123")
+                .doesNotContain("user=7")
+                .doesNotContain("org-secret-op")
+                .doesNotContain("drop-all")
+                .doesNotContain("token=abc")
+                .doesNotContain("unknown-out")
+                .doesNotContain("user-7");
     }
 
     private static void assertBalanced(String expr, char open, char close, String alert) {

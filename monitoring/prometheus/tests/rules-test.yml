@@ -412,3 +412,414 @@ tests:
       - eval_time: 8m
         alertname: AuthLoginFailureSpike
         exp_alerts: []
+
+  # 12. Phase 3.9.15: Semantic memory idle / zero-valued baseline -> zero false alarms across all 12 alerts
+  - interval: 1m
+    input_series:
+      - series: 'orynx_memory_embedding_errors_total{operation="index",category="timeout"}'
+        values: '0+0x15'
+      - series: 'orynx_memory_embedding_latency_seconds_sum{operation="index"}'
+        values: '0+0x15'
+      - series: 'orynx_memory_embedding_latency_seconds_count{operation="index"}'
+        values: '0+0x15'
+      - series: 'orynx_local_embed_model_ready{service="local-embedding-service"}'
+        values: '1+0x15'
+      - series: 'orynx_memory_qdrant_errors_total{operation="search",category="auth"}'
+        values: '0+0x15'
+      - series: 'orynx_memory_qdrant_latency_seconds_sum{operation="search"}'
+        values: '0+0x15'
+      - series: 'orynx_memory_qdrant_latency_seconds_count{operation="search"}'
+        values: '0+0x15'
+      - series: 'orynx_memory_index_outbox_pending'
+        values: '0+0x15'
+      - series: 'orynx_memory_index_outbox_oldest_pending_age_seconds'
+        values: '0+0x15'
+      - series: 'orynx_memory_index_outbox_dead_letter'
+        values: '0+0x15'
+      - series: 'orynx_memory_index_retries_total'
+        values: '0+0x15'
+      - series: 'orynx_memory_semantic_search_latency_seconds_sum'
+        values: '0+0x15'
+      - series: 'orynx_memory_semantic_search_latency_seconds_count'
+        values: '0+0x15'
+      - series: 'orynx_memory_semantic_search_errors_total{category="unavailable"}'
+        values: '0+0x15'
+      - series: 'orynx_memory_semantic_auth_denials_total{operation="search"}'
+        values: '0+0x15'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: SemanticEmbeddingFailureRateHigh
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: SemanticEmbeddingLatencyHigh
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: LocalEmbeddingModelNotReady
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: QdrantRequestFailuresDetected
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: QdrantLatencyHigh
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: SemanticOutboxBacklogHigh
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: SemanticOutboxOldestEventStale
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: SemanticOutboxDeadLetterDetected
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: SemanticOutboxRetryRateElevated
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: SemanticSearchLatencyHigh
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: SemanticSearchErrorsElevated
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: SemanticAuthDenialSpike
+        exp_alerts: []
+
+  # 13. Phase 3.9.15: Embedding errors & latency (positive, pending duration, boundary, low-traffic guard)
+  - interval: 1m
+    input_series:
+      - series: 'orynx_memory_embedding_errors_total{operation="index",category="timeout"}'
+        values: '0+12x15'
+      - series: 'orynx_memory_embedding_latency_seconds_sum{operation="index"}'
+        values: '0+6x15'
+      - series: 'orynx_memory_embedding_latency_seconds_count{operation="index"}'
+        values: '0+2x15'
+      - series: 'orynx_local_embed_model_ready{service="local-embedding-service"}'
+        values: '0+0x15'
+    alert_rule_test:
+      # Before for: 3m elapses -> pending, not firing
+      - eval_time: 2m
+        alertname: SemanticEmbeddingFailureRateHigh
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: SemanticEmbeddingFailureRateHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              category: semantic-memory
+              service: memory-service
+            exp_annotations:
+              summary: "Sustained embedding provider errors in memory-service"
+              description: "memory-service recorded 0.20 embedding errors/s over 5m."
+              impact: "Vector indexing or semantic search queries are failing; PostgreSQL authoritative memory remains intact."
+              runbook_url: "docs/runbooks/ServiceUnavailable.md"
+      - eval_time: 2m
+        alertname: SemanticEmbeddingLatencyHigh
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: SemanticEmbeddingLatencyHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              category: semantic-memory
+              service: memory-service
+            exp_annotations:
+              summary: "Average embedding latency exceeds 2s over 5m"
+              description: "Average embedding latency is 3.00s over the last 5 minutes."
+              impact: "Indexing lag and semantic retrieval latency are elevated."
+              runbook_url: "docs/runbooks/ServiceUnavailable.md"
+      - eval_time: 1m
+        alertname: LocalEmbeddingModelNotReady
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: LocalEmbeddingModelNotReady
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              category: semantic-memory
+              service: local-embedding-service
+            exp_annotations:
+              summary: "Local ONNX embedding model is not ready"
+              description: "local-embedding-service reports model_ready=0 for more than 2 minutes."
+              impact: "Local embedding inference is unavailable; no silent fallback to paid providers occurs."
+              runbook_url: "docs/runbooks/ServiceUnavailable.md"
+
+  # 14. Phase 3.9.15: Embedding boundary (at threshold 0.1/s, avg 2.0s, count < 5) must NOT fire
+  - interval: 1m
+    input_series:
+      - series: 'orynx_memory_embedding_errors_total{operation="index",category="timeout"}'
+        values: '0+6x15'
+      - series: 'orynx_memory_embedding_latency_seconds_sum{operation="index"}'
+        values: '0+4x15'
+      - series: 'orynx_memory_embedding_latency_seconds_count{operation="index"}'
+        values: '0+2x15'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: SemanticEmbeddingFailureRateHigh
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: SemanticEmbeddingLatencyHigh
+        exp_alerts: []
+
+  # 15. Phase 3.9.15: Qdrant errors & latency (positive + pending duration)
+  - interval: 1m
+    input_series:
+      - series: 'orynx_memory_qdrant_errors_total{operation="search",category="auth"}'
+        values: '0+6x15'
+      - series: 'orynx_memory_qdrant_latency_seconds_sum{operation="search"}'
+        values: '0+4x15'
+      - series: 'orynx_memory_qdrant_latency_seconds_count{operation="search"}'
+        values: '0+2x15'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: QdrantRequestFailuresDetected
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: QdrantRequestFailuresDetected
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              category: semantic-memory
+              service: memory-service
+            exp_annotations:
+              summary: "Sustained Qdrant vector store errors"
+              description: "memory-service recorded 0.10 Qdrant errors/s over 5m."
+              impact: "Vector indexing or semantic retrieval is degraded; outbox preserves pending writes."
+              runbook_url: "docs/runbooks/ServiceUnavailable.md"
+      - eval_time: 2m
+        alertname: QdrantLatencyHigh
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: QdrantLatencyHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              category: semantic-memory
+              service: memory-service
+            exp_annotations:
+              summary: "Average Qdrant operation latency exceeds 1s over 5m"
+              description: "Average Qdrant latency is 2.00s over the last 5 minutes."
+              impact: "Vector search and outbox upsert throughput are degraded."
+              runbook_url: "docs/runbooks/ServiceUnavailable.md"
+
+  # 16. Phase 3.9.15: Qdrant boundary (at threshold 0.05/s, avg 1.0s) must NOT fire
+  - interval: 1m
+    input_series:
+      - series: 'orynx_memory_qdrant_errors_total{operation="search",category="auth"}'
+        values: '0+3x15'
+      - series: 'orynx_memory_qdrant_latency_seconds_sum{operation="search"}'
+        values: '0+2x15'
+      - series: 'orynx_memory_qdrant_latency_seconds_count{operation="search"}'
+        values: '0+2x15'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: QdrantRequestFailuresDetected
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: QdrantLatencyHigh
+        exp_alerts: []
+
+  # 17. Phase 3.9.15: Outbox backlog, staleness, dead-letter & retries (positive + pending duration)
+  - interval: 1m
+    input_series:
+      - series: 'orynx_memory_index_outbox_pending'
+        values: '150+0x15'
+      - series: 'orynx_memory_index_outbox_oldest_pending_age_seconds'
+        values: '600+0x15'
+      - series: 'orynx_memory_index_outbox_dead_letter'
+        values: '1+0x15'
+      - series: 'orynx_memory_index_retries_total'
+        values: '0+18x15'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: SemanticOutboxBacklogHigh
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: SemanticOutboxBacklogHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              category: semantic-memory
+              service: memory-service
+            exp_annotations:
+              summary: "Semantic memory outbox pending backlog exceeds 100"
+              description: "memory-service has 150 pending semantic vector outbox events for >5m."
+              impact: "New or updated memories are delayed in appearing in semantic search."
+              runbook_url: "docs/runbooks/OutboxDeadLetterAndLag.md"
+      - eval_time: 4m
+        alertname: SemanticOutboxOldestEventStale
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: SemanticOutboxOldestEventStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              category: semantic-memory
+              service: memory-service
+            exp_annotations:
+              summary: "Oldest pending semantic outbox event exceeds 5 minutes"
+              description: "Oldest pending semantic outbox event age is 600s."
+              impact: "Sustained indexing lag or stalled worker processing."
+              runbook_url: "docs/runbooks/OutboxDeadLetterAndLag.md"
+      - eval_time: 1m
+        alertname: SemanticOutboxDeadLetterDetected
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: SemanticOutboxDeadLetterDetected
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              category: semantic-memory
+              service: memory-service
+            exp_annotations:
+              summary: "Semantic memory outbox contains DEAD_LETTER event(s)"
+              description: "memory-service has 1 DEAD_LETTER vector outbox event(s) requiring operator review."
+              impact: "One or more memories failed non-retryably or exhausted retries and are not indexed."
+              runbook_url: "docs/runbooks/OutboxDeadLetterAndLag.md"
+      - eval_time: 2m
+        alertname: SemanticOutboxRetryRateElevated
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: SemanticOutboxRetryRateElevated
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              category: semantic-memory
+              service: memory-service
+            exp_annotations:
+              summary: "Elevated semantic memory outbox retry rate"
+              description: "Semantic outbox retry rate is 0.30/s over 5m."
+              impact: "Transient failures are delaying vector indexing."
+              runbook_url: "docs/runbooks/OutboxDeadLetterAndLag.md"
+
+  # 18. Phase 3.9.15: Outbox exact threshold boundaries (100, 300s, 0 DL, 0.2/s) must NOT fire
+  - interval: 1m
+    input_series:
+      - series: 'orynx_memory_index_outbox_pending'
+        values: '100+0x15'
+      - series: 'orynx_memory_index_outbox_oldest_pending_age_seconds'
+        values: '300+0x15'
+      - series: 'orynx_memory_index_outbox_dead_letter'
+        values: '0+0x15'
+      - series: 'orynx_memory_index_retries_total'
+        values: '0+12x15'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: SemanticOutboxBacklogHigh
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: SemanticOutboxOldestEventStale
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: SemanticOutboxDeadLetterDetected
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: SemanticOutboxRetryRateElevated
+        exp_alerts: []
+
+  # 19. Phase 3.9.15: Semantic search latency, errors & auth denials (positive + pending duration)
+  - interval: 1m
+    input_series:
+      - series: 'orynx_memory_semantic_search_latency_seconds_sum'
+        values: '0+6x15'
+      - series: 'orynx_memory_semantic_search_latency_seconds_count'
+        values: '0+2x15'
+      - series: 'orynx_memory_semantic_search_errors_total{category="unavailable"}'
+        values: '0+6x15'
+      - series: 'orynx_memory_semantic_auth_denials_total{operation="index"}'
+        values: '0+6x15'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: SemanticSearchLatencyHigh
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: SemanticSearchLatencyHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              category: semantic-memory
+              service: memory-service
+            exp_annotations:
+              summary: "Semantic search average latency exceeds 2s over 5m"
+              description: "Average semantic search latency is 3.00s over 5m."
+              impact: "AI Kernel and user semantic searches are experiencing degraded response times."
+              runbook_url: "docs/runbooks/ServiceUnavailable.md"
+      - eval_time: 2m
+        alertname: SemanticSearchErrorsElevated
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: SemanticSearchErrorsElevated
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              category: semantic-memory
+              service: memory-service
+            exp_annotations:
+              summary: "Sustained semantic search errors in memory-service"
+              description: "memory-service recorded 0.10 semantic search errors/s over 5m."
+              impact: "Semantic retrieval is failing; AI Kernel degrades gracefully when enabled."
+              runbook_url: "docs/runbooks/ServiceUnavailable.md"
+      - eval_time: 1m
+        alertname: SemanticAuthDenialSpike
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: SemanticAuthDenialSpike
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              category: security
+              service: memory-service
+            exp_annotations:
+              summary: "Elevated semantic memory authorization denials"
+              description: "memory-service recorded 30 semantic authorization denials in 5m."
+              impact: "May indicate misconfigured org context, revoked memberships, or probing."
+              runbook_url: "docs/runbooks/ServiceUnavailable.md"
+
+  # 20. Phase 3.9.15: Semantic search & auth denial boundary (avg 2.0s, 0.05/s, 15 < 20) must NOT fire
+  - interval: 1m
+    input_series:
+      - series: 'orynx_memory_semantic_search_latency_seconds_sum'
+        values: '0+4x15'
+      - series: 'orynx_memory_semantic_search_latency_seconds_count'
+        values: '0+2x15'
+      - series: 'orynx_memory_semantic_search_errors_total{category="unavailable"}'
+        values: '0+3x15'
+      - series: 'orynx_memory_semantic_auth_denials_total{operation="search"}'
+        values: '0+3x15'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: SemanticSearchLatencyHigh
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: SemanticSearchErrorsElevated
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: SemanticAuthDenialSpike
+        exp_alerts: []
+
+  # 21. Phase 3.9.15: Local embedding service scrape down covered by existing PrometheusTargetDown
+  - interval: 1m
+    input_series:
+      - series: 'up{job="local-embedding-service", instance="local-embedding-service:8087"}'
+        values: '0+0x10'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: PrometheusTargetDown
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: PrometheusTargetDown
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              category: platform
+              service: local-embedding-service
+              job: local-embedding-service
+              instance: local-embedding-service:8087
+            exp_annotations:
+              summary: "Prometheus scrape target local-embedding-service:8087 (local-embedding-service) is unreachable"
+              description: "Target local-embedding-service:8087 in job local-embedding-service has reported up == 0 for over 2 minutes."
+              impact: "Telemetry and SLI evaluation for local-embedding-service are degraded or incomplete."
+              runbook_url: "docs/runbooks/ServiceUnavailable.md"
+      # Missing metric does NOT fabricate LocalEmbeddingModelNotReady
+      - eval_time: 5m
+        alertname: LocalEmbeddingModelNotReady
+        exp_alerts: []

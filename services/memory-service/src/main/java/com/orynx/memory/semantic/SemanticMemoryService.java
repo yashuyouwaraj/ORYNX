@@ -156,6 +156,7 @@ public class SemanticMemoryService {
         if (memoryMetrics != null) {
             memoryMetrics.recordIndexOutbox("enqueued", op.toLowerCase(Locale.ROOT));
         }
+        refreshOutboxBacklogMetrics();
     }
 
     /**
@@ -712,6 +713,7 @@ public class SemanticMemoryService {
             if (memoryMetrics != null) {
                 memoryMetrics.recordIndexOutbox("replayed", "other");
             }
+            refreshOutboxBacklogMetrics();
             return true;
         }
         return false;
@@ -895,7 +897,7 @@ public class SemanticMemoryService {
     }
 
     private void refreshOutboxBacklogMetrics() {
-        if (memoryMetrics == null || !properties.isEnabled()) {
+        if (memoryMetrics == null) {
             return;
         }
         try {
