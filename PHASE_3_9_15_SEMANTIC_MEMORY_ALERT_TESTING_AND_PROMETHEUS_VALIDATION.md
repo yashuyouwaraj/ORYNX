@@ -2,12 +2,14 @@
 
 ## A. Executive summary
 
-Phase 3.9.15 closed the semantic-memory alert-rule test gap, fixed stale outbox gauge refresh during disabled-state `DELETE` preservation and authorized replay, added strict metric-label safety tests, and validated all monitoring YAML and Compose configurations offline. **`promtool` container validation remains pending explicit user authorization** (`promtool` is absent on the host; `0` containers started).
+Phase 3.9.15 closed the semantic-memory alert-rule test gap, fixed stale outbox gauge refresh during disabled-state `DELETE` preservation and authorized replay, added strict metric-label safety tests, validated all monitoring YAML and Compose configurations offline, and executed **authorized ephemeral `promtool` validation** using the cached `prom/prometheus:v2.55.1` image (`--rm --pull=never --network none`, read-only mount).
 
-- All **`12`** alerts in `orynx_semantic_memory_alerts` now have positive firing, pending-duration (`for`), and exact threshold-boundary negative tests in `monitoring/prometheus/tests/rules-test.yml` (`23` total rule-test groups).
+- All **`12`** alerts in `orynx_semantic_memory_alerts` have positive firing, pending-duration (`for`), and exact threshold-boundary negative tests in `monitoring/prometheus/tests/rules-test.yml` (`23` total rule-test groups) — **`promtool test rules` PASSED (exit `0`)**.
+- Both `prometheus.yml` and `prometheus.multi-execution.yml` passed `promtool check config` (exit `0`: `2` rule files, `54` alert rules, `81` recording rules).
 - Local embedding scrape-down coverage is tested via existing `PrometheusTargetDown` (avoiding a duplicate critical alert while `semantic-memory` is opt-in).
 - Outbox backlog gauges now refresh on preserved disabled `DELETE` enqueue and authorized `DEAD_LETTER` replay without polling or extra queries for ordinary disabled CRUD.
 - `memory-service`: **31 passed / 7 skipped / 0 failed** (`38` run); `orchestrator-service`: **20 passed / 0 skipped / 0 failed** (`20` run); both Compose configs exit `0`.
+- Zero application or monitoring services were started (`RUNNING_CONTAINERS=0`); `.env` untouched; all semantic-memory flags disabled; both allowlists empty.
 
 ---
 
@@ -59,17 +61,13 @@ Phase 3.9.15 closed the semantic-memory alert-rule test gap, fixed stale outbox 
 | Check | Status | Command / Exit Code |
 |---|---|---|
 | Static YAML validation (`6` files incl. `rules-test.yml`) | **PASS** | Python `yaml.safe_load` → `PY_AUDIT_EXIT=0`, `RULES_TEST_GROUPS=23`, `ALL_12_SEMANTIC_ALERTS_COVERED=True` |
-| `promtool check config` | **PENDING AUTHORIZATION** | Host `promtool` absent; cached `prom/prometheus:v2.55.1` not started |
-| `promtool check rules` | **PENDING AUTHORIZATION** | Same |
-| `promtool test rules` | **PENDING AUTHORIZATION** | Same *(note actual path `/etc/prometheus/tests/rules-test.yml`)* |
+| `promtool check config` (`prometheus.yml`) | **PASS (`0`)** | `docker run --rm --pull=never --network none --entrypoint promtool -v "d:\Full Stack\Project\OrynX\monitoring\prometheus:/etc/prometheus:ro" prom/prometheus:v2.55.1 check config /etc/prometheus/prometheus.yml` → `2 rule files found`, `54` alert rules, `81` recording rules |
+| `promtool check config` (`prometheus.multi-execution.yml`) | **PASS (`0`)** | Same flags with `/etc/prometheus/prometheus.multi-execution.yml` → `2 rule files found`, `54` alert rules, `81` recording rules |
+| `promtool check rules` (`alert-rules.yml`) | **PASS (`0`)** | Same flags with `check rules /etc/prometheus/rules/alert-rules.yml` → `SUCCESS: 54 rules found` |
+| `promtool check rules` (`slo-recording-rules.yml`) | **PASS (`0`)** | Same flags with `check rules /etc/prometheus/rules/slo-recording-rules.yml` → `SUCCESS: 81 rules found` |
+| `promtool test rules` (`rules-test.yml`) | **PASS (`0`)** | Same flags with `test rules /etc/prometheus/tests/rules-test.yml` → `SUCCESS` |
 
-### Proposed read-only offline `promtool` commands (ephemeral `--rm`, zero download, `<128 MiB` RAM)
-
-```powershell
-docker run --rm --entrypoint promtool -v "${PWD}\monitoring\prometheus:/etc/prometheus:ro" prom/prometheus:v2.55.1 check config /etc/prometheus/prometheus.yml
-docker run --rm --entrypoint promtool -v "${PWD}\monitoring\prometheus:/etc/prometheus:ro" prom/prometheus:v2.55.1 check rules /etc/prometheus/rules/alert-rules.yml
-docker run --rm --entrypoint promtool -v "${PWD}\monitoring\prometheus:/etc/prometheus:ro" prom/prometheus:v2.55.1 test rules /etc/prometheus/tests/rules-test.yml
-```
+All five `promtool` commands ran offline (`--network none`), zero image pulls (`--pull=never`), read-only mount, and ephemeral auto-removal (`--rm`).
 
 ---
 
@@ -137,25 +135,20 @@ Not executed (`0` running containers). No live scraping, rule loading, alert eva
 ## M. Git integrity
 
 - Branch: `main`
-- HEAD: `80c4822ddd521087dfa9b6b11046840e4c72408c`
-- Modified tracked files:
-  - `monitoring/prometheus/tests/rules-test.yml`
-  - `services/memory-service/src/main/java/com/orynx/memory/semantic/SemanticMemoryService.java`
-  - `services/memory-service/src/test/java/com/orynx/memory/semantic/SemanticMemoryPhase3914MonitoringVerificationTest.java`
-- Untracked: `PHASE_3_9_15_SEMANTIC_MEMORY_ALERT_TESTING_AND_PROMETHEUS_VALIDATION.md`
+- HEAD (at `promtool` verification): `7a611549d339987c682155a89f06d4347c880041` (initial Phase 3.9.15 edits committed prior to this run)
+- Modified in this run: `PHASE_3_9_15_SEMANTIC_MEMORY_ALERT_TESTING_AND_PROMETHEUS_VALIDATION.md` only
 - `.env` modified: **no**
-- Commits / pushes: **none**
+- Commits / pushes made by agent: **none**
 
 ---
 
 ## N. Remaining limitations
 
-- `promtool` (`check config`, `check rules`, `test rules`) awaits explicit user authorization to run the ephemeral cached `prom/prometheus:v2.55.1` container.
-- Live Prometheus scraping and alert firing remain unverified.
+- Live Prometheus scraping and end-to-end alert delivery remain unverified (offline `promtool` only).
 - No canary organization identifier has been designated.
 
 ---
 
 ## O. Final verdict
 
-`PHASE 3.9.15 PARTIAL — ALERT TESTS COMPLETE, PROMTOOL PENDING`
+`PHASE 3.9.15 COMPLETE — SEMANTIC ALERT TESTS AND PROMETHEUS VALIDATION VERIFIED`
