@@ -515,6 +515,44 @@ services:
       retries: 5
       start_period: 15s
 
+  local-embedding-service:
+    build:
+      context: ./services/local-embedding-service
+      dockerfile: Dockerfile
+    profiles: ["semantic-memory"]
+    restart: unless-stopped
+    mem_limit: ${LOCAL_EMBED_MEM_LIMIT:-640m}
+    cpus: ${LOCAL_EMBED_CPU_LIMIT:-1.0}
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    environment:
+      ORYNX_EMBED_MODEL_ID: ${ORYNX_EMBED_MODEL:-intfloat/multilingual-e5-small}
+      ORYNX_EMBED_MODEL_DIR: /models/multilingual-e5-small
+      ORYNX_EMBED_DIMENSIONS: ${ORYNX_EMBED_DIMENSIONS:-384}
+      ORYNX_EMBED_MAX_TOKENS: "512"
+      ORYNX_EMBED_MAX_BATCH_SIZE: "8"
+      ORYNX_EMBED_MAX_CONCURRENCY: "2"
+      ORYNX_EMBED_INTRA_THREADS: "2"
+      ORYNX_EMBED_INTER_THREADS: "1"
+      ORYNX_INTERNAL_SERVICE_AUTH_TOKEN: ${ORYNX_INTERNAL_SERVICE_AUTH_TOKEN:-}
+    volumes:
+      - ${ORYNX_LOCAL_EMBED_MODEL_DIR:-./.model-cache/multilingual-e5-small}:/models/multilingual-e5-small:ro
+    expose:
+      - "8087"
+    networks:
+      - orynx-backend
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8087/health/ready', timeout=3).status==200 else 1)"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
   memory-service:
     build:
       context: ./services/memory-service

@@ -82,6 +82,14 @@ public class SemanticMemoryProperties {
             if (vectorDimensions <= 0) {
                 throw new IllegalStateException("ORYNX_EMBED_DIMENSIONS must be > 0 when embeddingProvider=nvidia");
             }
+        } else if ("local".equals(prov)) {
+            validateHttpUrl("orynx.memory.semantic.embedding-base-url", embeddingBaseUrl);
+            if (embeddingModel == null || embeddingModel.isBlank()) {
+                throw new IllegalStateException("ORYNX_EMBED_MODEL is required when embeddingProvider=local");
+            }
+            if (vectorDimensions <= 0) {
+                throw new IllegalStateException("ORYNX_EMBED_DIMENSIONS must be > 0 when embeddingProvider=local");
+            }
         } else if (!"none".equals(prov)) {
             throw new IllegalStateException("Unsupported orynx.memory.semantic.embedding-provider: " + embeddingProvider);
         }
