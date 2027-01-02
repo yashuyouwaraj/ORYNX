@@ -1,25 +1,31 @@
 package com.orynx.execution.handler;
 
 import com.orynx.execution.event.dto.WorkflowExecutionPausedEvent;
+import com.orynx.execution.observability.ExecutionMetrics;
 import com.orynx.execution.runtime.*;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 
 import java.util.*;
 
 /**
  * Clean boundary between DAG TaskHandler lifecycle and ExecutionRuntime adapters.
- * Propagates tenant/workflow/execution/cancellation context and maps failure categories
- * to retryable/non-retryable TaskHandlerResult outcomes.
+ * Propagates tenant/workflow/execution/cancellation context, records bounded metrics,
+ * and maps failure categories to retryable/non-retryable TaskHandlerResult outcomes.
  */
 @RequiredArgsConstructor
 public abstract class AbstractRuntimeTaskHandler implements TaskHandler {
 
     private final RuntimeResolver runtimeResolver;
 
+    @Autowired(required = false)
+    private ExecutionMetrics executionMetrics;
+
     protected abstract RuntimeType runtimeType();
 
     @Override
     public TaskHandlerResult execute(TaskHandlerContext context) {
+        long start = System.currentTimeMillis();
         Map<String, Object> payload = new LinkedHashMap<>();
         if (context.getConfig() != null) {
             payload.putAll(context.getConfig());
@@ -50,11 +56,14 @@ public abstract class AbstractRuntimeTaskHandler implements TaskHandler {
 
         RuntimeResolver.ResolutionOutcome outcome = runtimeResolver.resolveForRequest(request);
         if (!outcome.resolved()) {
+            recordMetric(outcome.failureCategory() == RuntimeFailureCategory.HITL_REQUIRED ? "HITL_REQUIRED" : "FAILED",
+                    outcome.failureCategory(), System.currentTimeMillis() - start);
             return mapPolicyOutcome(outcome.failureCategory(), outcome.reason(), context);
         }
 
         RuntimeExecutionResult result = outcome.runtime().execute(request);
         if (result.success()) {
+            recordMetric("SUCCESS", null, result.durationMs());
             Map<String, Object> out = new LinkedHashMap<>(result.output());
             out.put("status", result.status());
             out.put("exitCode", result.exitCode());
@@ -64,6 +73,7 @@ public abstract class AbstractRuntimeTaskHandler implements TaskHandler {
         }
 
         if (result.failureCategory() == RuntimeFailureCategory.HITL_REQUIRED) {
+            recordMetric("HITL_REQUIRED", result.failureCategory(), result.durationMs());
             return TaskHandlerResult.pauseForHumanWait(
                     WorkflowExecutionPausedEvent.HumanWaitSpec.builder()
                             .taskKey(context.getTaskKey())
@@ -74,10 +84,30 @@ public abstract class AbstractRuntimeTaskHandler implements TaskHandler {
             );
         }
 
-        if (result.retryable()) {
+        String metricOutcome = switch (result.failureCategory() != null ? result.failureCategory() : RuntimeFailureCategory.EXECUTION_ERROR) {
+            case CANCELLED -> "CANCELLED";
+            case TIMEOUT -> "TIMEOUT";
+            default -> "FAILED";
+        };
+        recordMetric(metricOutcome, result.failureCategory(), result.durationMs());
+
+        // External / side-effecting runtimes never auto-retry.
+        boolean allowRetry = result.retryable() && runtimeType() == RuntimeType.PYTHON;
+        if (allowRetry) {
             return TaskHandlerResult.failed(result.errorMessage());
         }
         return TaskHandlerResult.nonRetryableFailed(result.errorMessage());
+    }
+
+    private void recordMetric(String outcome, RuntimeFailureCategory category, long durationMs) {
+        if (executionMetrics != null) {
+            executionMetrics.recordRuntimeExecution(
+                    runtimeType().name(),
+                    outcome,
+                    category != null ? category.name() : "NONE",
+                    durationMs
+            );
+        }
     }
 
     protected TaskHandlerResult mapPolicyOutcome(

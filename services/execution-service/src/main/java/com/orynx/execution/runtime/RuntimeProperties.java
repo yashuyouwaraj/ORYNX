@@ -28,6 +28,8 @@ public class RuntimeProperties {
         private String mode = "docker";
         private String image = "orynx/sandbox-runner:py312";
         private String dockerBinary = "docker";
+        private String pullPolicy = "never";
+        private String runnerMountPath = "";
         private long timeoutMs = 15_000L;
         private int maxMemoryMb = 256;
         private double maxCpuCores = 0.5;
@@ -48,12 +50,16 @@ public class RuntimeProperties {
         private int maxRedirects = 3;
         private int maxOutputBytes = 65_536;
         private String allowedDomains = "";
+        private String allowedPorts = "80,443";
+        private String blockedHostnames = "localhost,postgres,redis,kafka,zookeeper,auth-service,orchestrator-service,execution-service,memory-service,gateway-service,planning-service,realtime-service,local-embedding-service,qdrant,neo4j,minio";
         private boolean requireHitlForMutations = true;
     }
 
     @Data
     public static class DockerProperties {
         private boolean enabled = false;
+        private String dockerBinary = "docker";
+        private String pullPolicy = "never";
         private String allowedImages = "";
         private long timeoutMs = 30_000L;
         private int maxMemoryMb = 256;
@@ -61,16 +67,22 @@ public class RuntimeProperties {
         private int maxPids = 32;
         private int maxOutputBytes = 65_536;
         private boolean allowHostSocket = false;
+        private boolean isolationVerified = false;
     }
 
     @Data
     public static class TerminalProperties {
         private boolean enabled = false;
+        private String dockerBinary = "docker";
+        private String pullPolicy = "never";
+        private String image = "alpine:3.17";
         private String allowedCommands = "echo,pwd,ls,cat,head,tail,wc,sort,uniq,grep,jq";
         private long timeoutMs = 10_000L;
         private int maxMemoryMb = 128;
+        private double maxCpuCores = 0.25;
         private int maxOutputBytes = 32_768;
         private int maxPids = 16;
+        private boolean isolationVerified = false;
     }
 
     public static Set<String> parseCsv(String raw, boolean lowercase) {

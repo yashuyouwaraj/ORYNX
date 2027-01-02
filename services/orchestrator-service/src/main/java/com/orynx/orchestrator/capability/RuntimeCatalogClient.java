@@ -1,5 +1,6 @@
 package com.orynx.orchestrator.capability;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
@@ -23,6 +24,7 @@ import java.util.Set;
 @Slf4j
 public class RuntimeCatalogClient {
 
+    @JsonIgnoreProperties(ignoreUnknown = true)
     public record RuntimeInfo(
             String runtimeId,
             String runtimeType,
@@ -31,9 +33,12 @@ public class RuntimeCatalogClient {
             boolean enabled,
             boolean isolationVerified,
             Set<String> capabilities,
+            String description,
             long maxTimeoutMs,
             int maxMemoryMb,
-            boolean networkDefaultDisabled
+            boolean networkDefaultDisabled,
+            String lastHealthStatus,
+            String lastFailureCategory
     ) {}
 
     private static final ObjectMapper MAPPER = new ObjectMapper();

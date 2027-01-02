@@ -468,6 +468,39 @@ public class ExecutionMetrics {
                 .increment();
     }
 
+    public void recordRuntimeExecution(String runtimeType, String outcome, String failureCategory, long durationMs) {
+        String safeType = switch (runtimeType == null ? "" : runtimeType.trim().toUpperCase(Locale.ROOT)) {
+            case "PYTHON", "BROWSER", "DOCKER", "TERMINAL" -> runtimeType.trim().toUpperCase(Locale.ROOT);
+            default -> "UNKNOWN";
+        };
+        String safeOutcome = switch (outcome == null ? "" : outcome.trim().toUpperCase(Locale.ROOT)) {
+            case "SUCCESS", "FAILED", "CANCELLED", "TIMEOUT", "HITL_REQUIRED" -> outcome.trim().toUpperCase(Locale.ROOT);
+            default -> "FAILED";
+        };
+        String safeCategory = switch (failureCategory == null ? "NONE" : failureCategory.trim().toUpperCase(Locale.ROOT)) {
+            case "NONE", "RUNTIME_DISABLED", "INVALID_INPUT", "POLICY_DENIED", "SSRF_BLOCKED",
+                    "HITL_REQUIRED", "RESOURCE_LIMIT", "TIMEOUT", "CANCELLED", "ISOLATION_ERROR",
+                    "EXECUTION_ERROR" -> (failureCategory == null || failureCategory.isBlank()
+                    ? "NONE" : failureCategory.trim().toUpperCase(Locale.ROOT));
+            default -> "OTHER";
+        };
+        Counter.builder("orynx.runtime.executions.total")
+                .tag("runtime_type", safeType)
+                .tag("outcome", safeOutcome)
+                .tag("failure_category", safeCategory)
+                .description("Total execution runtime invocations by bounded type, outcome, and failure category")
+                .register(registry)
+                .increment();
+        if (durationMs >= 0) {
+            Timer.builder("orynx.runtime.execution.duration")
+                    .tag("runtime_type", safeType)
+                    .tag("outcome", safeOutcome)
+                    .description("Duration of execution runtime invocations")
+                    .register(registry)
+                    .record(durationMs, TimeUnit.MILLISECONDS);
+        }
+    }
+
     private String normalizeKafkaTopicTag(String topic) {
         if (topic == null || topic.isBlank()) {
             return "other";

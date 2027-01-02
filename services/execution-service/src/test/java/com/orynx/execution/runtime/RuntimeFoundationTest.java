@@ -92,8 +92,11 @@ class RuntimeFoundationTest {
         assertTrue(ok.success());
         assertEquals(42, ok.output().get("result"));
         assertFalse(ok.stdout().contains("eyJhbGciOiJIUzI1NiJ9"));
-        assertEquals(Map.of("PYTHONDONTWRITEBYTECODE", "1"), capturedEnv);
+        assertTrue(capturedCmd.contains("PYTHONDONTWRITEBYTECODE=1"));
         assertTrue(capturedCmd.contains("--network=none"));
+        assertFalse(capturedEnv.keySet().stream().anyMatch(k -> k.toUpperCase(Locale.ROOT).contains("SECRET")
+                || k.toUpperCase(Locale.ROOT).contains("TOKEN")
+                || k.toUpperCase(Locale.ROOT).contains("PASSWORD")));
 
         // Timeout
         PythonSandboxRuntime timeoutPy = new PythonSandboxRuntime(props, (c, s, e, t, m, ck, cl) ->
@@ -144,6 +147,20 @@ class RuntimeFoundationTest {
                 new RuntimeExecutionRequest(RuntimeType.BROWSER, "navigate", Map.of("url", "https://notallowed.org/"), null, null)));
         assertEquals(RuntimeFailureCategory.HITL_REQUIRED, br.validatePolicy(
                 new RuntimeExecutionRequest(RuntimeType.BROWSER, "fill_payment", Map.of("url", "https://public.example.com/pay"), null, null)));
+        assertEquals(RuntimeFailureCategory.SSRF_BLOCKED, br.validatePolicy(
+                new RuntimeExecutionRequest(RuntimeType.BROWSER, "navigate", Map.of("url", "http://postgres:5432/orynx"), null, null)));
+        assertEquals(RuntimeFailureCategory.SSRF_BLOCKED, br.validatePolicy(
+                new RuntimeExecutionRequest(RuntimeType.BROWSER, "navigate", Map.of("url", "http://orchestrator-service/api/v1/missions"), null, null)));
+        assertEquals(RuntimeFailureCategory.SSRF_BLOCKED, br.validatePolicy(
+                new RuntimeExecutionRequest(RuntimeType.BROWSER, "navigate", Map.of("url", "http://93.184.216.34/"), null, null)));
+        assertEquals(RuntimeFailureCategory.SSRF_BLOCKED, br.validatePolicy(
+                new RuntimeExecutionRequest(RuntimeType.BROWSER, "navigate", Map.of(
+                        "url", "https://public.example.com/start",
+                        "redirectUrls", List.of("http://169.254.169.254/latest/meta-data/")), null, null)));
+        assertEquals(RuntimeFailureCategory.RESOURCE_LIMIT, br.validatePolicy(
+                new RuntimeExecutionRequest(RuntimeType.BROWSER, "navigate", Map.of(
+                        "url", "https://public.example.com/start",
+                        "redirectUrls", List.of("/r1", "/r2", "/r3", "/r4")), null, null)));
         assertNull(br.validatePolicy(
                 new RuntimeExecutionRequest(RuntimeType.BROWSER, "navigate", Map.of("url", "https://public.example.com/docs"), null, null)));
     }
@@ -163,14 +180,41 @@ class RuntimeFoundationTest {
                 RuntimeType.DOCKER, "run", Map.of("image", "python:3.12-slim", "volumes", List.of("/:/host")), null, null)));
         assertNotNull(dk.validatePolicy(new RuntimeExecutionRequest(
                 RuntimeType.DOCKER, "run", Map.of("image", "evil/image:latest"), null, null)));
+        assertNotNull(dk.validatePolicy(new RuntimeExecutionRequest(
+                RuntimeType.DOCKER, "run", Map.of("image", "python:3.12-slim", "memoryMb", 4096), null, null)));
+        assertNotNull(dk.validatePolicy(new RuntimeExecutionRequest(
+                RuntimeType.DOCKER, "run", Map.of("image", "python:3.12-slim", "capAdd", List.of("NET_ADMIN")), null, null)));
         assertNull(dk.validatePolicy(new RuntimeExecutionRequest(
                 RuntimeType.DOCKER, "run", Map.of("image", "python:3.12-slim"), null, null)));
+
+        // Digest-pinned image match
+        props.getDocker().setAllowedImages("python");
+        assertNull(dk.validatePolicy(new RuntimeExecutionRequest(
+                RuntimeType.DOCKER, "run",
+                Map.of("image", "python@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76"),
+                null, null)));
+
+        // Cross-org mismatch
+        RuntimeProperties enabledDkProps = new RuntimeProperties();
+        enabledDkProps.setEnabled(true);
+        enabledDkProps.getDocker().setEnabled(true);
+        enabledDkProps.getDocker().setAllowedImages("alpine:3.17");
+        DockerSandboxRuntime dkCross = new DockerSandboxRuntime(enabledDkProps, (c, s, e, t, m, ck, cl) -> null);
+        RuntimeExecutionResult crossRes = dkCross.execute(new RuntimeExecutionRequest(
+                RuntimeType.DOCKER, "run", Map.of("image", "alpine:3.17", "orgRefId", 999L), null,
+                new RuntimeExecutionContext(1L, 10L, "m-1", 5L, "exec-1", "t1", "corr-1", () -> false)));
+        assertFalse(crossRes.success());
+        assertEquals(RuntimeFailureCategory.POLICY_DENIED, crossRes.failureCategory());
 
         TerminalSandboxRuntime tm = new TerminalSandboxRuntime(props);
         assertNotNull(tm.validatePolicy(new RuntimeExecutionRequest(
                 RuntimeType.TERMINAL, "exec", Map.of("command", "ls; rm -rf /"), null, null)));
         assertNotNull(tm.validatePolicy(new RuntimeExecutionRequest(
                 RuntimeType.TERMINAL, "exec", Map.of("command", "cat ../../etc/passwd"), null, null)));
+        assertNotNull(tm.validatePolicy(new RuntimeExecutionRequest(
+                RuntimeType.TERMINAL, "exec", Map.of("command", "cat /etc/passwd"), null, null)));
+        assertNotNull(tm.validatePolicy(new RuntimeExecutionRequest(
+                RuntimeType.TERMINAL, "exec", Map.of("command", "sh -c id"), null, null)));
         assertNotNull(tm.validatePolicy(new RuntimeExecutionRequest(
                 RuntimeType.TERMINAL, "exec", Map.of("command", "/bin/sh -c id"), null, null)));
         assertNotNull(tm.validatePolicy(new RuntimeExecutionRequest(

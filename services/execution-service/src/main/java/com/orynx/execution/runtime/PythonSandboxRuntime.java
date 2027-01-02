@@ -8,6 +8,7 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.stereotype.Component;
 
 import java.util.*;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Pattern;
 
 /**
@@ -31,6 +32,8 @@ public class PythonSandboxRuntime implements ExecutionRuntime {
 
     private final RuntimeProperties properties;
     private final ProcessCommandExecutor commandExecutor;
+    private final AtomicReference<String> lastHealthStatus = new AtomicReference<>("DISABLED");
+    private final AtomicReference<String> lastFailureCategory = new AtomicReference<>(null);
 
     @Autowired
     public PythonSandboxRuntime(RuntimeProperties properties, ProcessCommandExecutor commandExecutor) {
@@ -42,6 +45,7 @@ public class PythonSandboxRuntime implements ExecutionRuntime {
     public RuntimeDescriptor descriptor() {
         RuntimeProperties.PythonProperties py = properties.getPython();
         boolean active = properties.isEnabled() && py.isEnabled();
+        String health = active ? (lastHealthStatus.get().equals("DISABLED") ? "HEALTHY" : lastHealthStatus.get()) : "DISABLED";
         return new RuntimeDescriptor(
                 RUNTIME_ID,
                 RuntimeType.PYTHON,
@@ -53,7 +57,9 @@ public class PythonSandboxRuntime implements ExecutionRuntime {
                 "Hardened zero-network Python 3.12 container sandbox (default disabled)",
                 py.getTimeoutMs(),
                 py.getMaxMemoryMb(),
-                true
+                true,
+                health,
+                lastFailureCategory.get()
         );
     }
 
@@ -72,19 +78,21 @@ public class PythonSandboxRuntime implements ExecutionRuntime {
         Map<String, Object> audit = buildAudit(request);
 
         if (!properties.isEnabled() || !py.isEnabled()) {
-            return RuntimeExecutionResult.failed(
-                    RuntimeFailureCategory.RUNTIME_DISABLED,
+            return recordFailure(RuntimeFailureCategory.RUNTIME_DISABLED,
                     "Python sandbox runtime is disabled by configuration",
-                    "", "", null, System.currentTimeMillis() - start, false, audit
-            );
+                    "", "", null, System.currentTimeMillis() - start, false, audit);
+        }
+
+        if (DockerCliSupport.hasOrgMismatch(request)) {
+            return recordFailure(RuntimeFailureCategory.POLICY_DENIED,
+                    "Organization mismatch between request payload and authenticated context",
+                    "", "", null, System.currentTimeMillis() - start, false, audit);
         }
 
         if (request.context() != null && request.context().isCancelled()) {
-            return RuntimeExecutionResult.failed(
-                    RuntimeFailureCategory.CANCELLED,
+            return recordFailure(RuntimeFailureCategory.CANCELLED,
                     "Execution cancelled before sandbox launch",
-                    "", "", null, System.currentTimeMillis() - start, false, audit
-            );
+                    "", "", null, System.currentTimeMillis() - start, false, audit);
         }
 
         Object rawCode = request.payload().get("code");
@@ -159,7 +167,7 @@ public class PythonSandboxRuntime implements ExecutionRuntime {
         ProcessCommandExecutor.ProcessResult pr = commandExecutor.execute(
                 cmd,
                 stdinJson,
-                Map.of("PYTHONDONTWRITEBYTECODE", "1"), // Never inherit host env vars
+                DockerCliSupport.minimalDockerCliEnv(), // Host CLI lookup only; container gets zero host env vars
                 effPolicy.timeoutMs(),
                 effPolicy.maxOutputBytes(),
                 request.context() != null ? request.context()::isCancelled : null,
@@ -168,21 +176,17 @@ public class PythonSandboxRuntime implements ExecutionRuntime {
 
         long durationMs = System.currentTimeMillis() - start;
         if (pr.cancelled()) {
-            return RuntimeExecutionResult.failed(
-                    RuntimeFailureCategory.CANCELLED,
+            return recordFailure(RuntimeFailureCategory.CANCELLED,
                     "Python sandbox execution cancelled",
-                    pr.stdout(), pr.stderr(), pr.exitCode(), durationMs, false, audit
-            );
+                    pr.stdout(), pr.stderr(), pr.exitCode(), durationMs, false, audit);
         }
         if (pr.timedOut()) {
-            return RuntimeExecutionResult.failed(
-                    RuntimeFailureCategory.TIMEOUT,
+            return recordFailure(RuntimeFailureCategory.TIMEOUT,
                     "Python sandbox execution exceeded timeout of " + effPolicy.timeoutMs() + "ms",
-                    pr.stdout(), pr.stderr(), pr.exitCode(), durationMs, true, audit
-            );
+                    pr.stdout(), pr.stderr(), pr.exitCode(), durationMs, true, audit);
         }
 
-        return parseRunnerOutput(pr, effPolicy, durationMs, audit);
+        return parseRunnerOutput(pr, effPolicy, request, durationMs, audit);
     }
 
     List<String> buildHardenedDockerCommand(
@@ -195,6 +199,9 @@ public class PythonSandboxRuntime implements ExecutionRuntime {
         cmd.add(py.getDockerBinary());
         cmd.add("run");
         cmd.add("--rm");
+        if (py.getPullPolicy() != null && !py.getPullPolicy().isBlank()) {
+            cmd.add("--pull=" + py.getPullPolicy().trim());
+        }
         cmd.add("-i");
         cmd.add("--name");
         cmd.add(containerName);
@@ -212,13 +219,24 @@ public class PythonSandboxRuntime implements ExecutionRuntime {
         cmd.add("/tmp:rw,noexec,nosuid,size=32m");
         cmd.add("-e");
         cmd.add("PYTHONDONTWRITEBYTECODE=1");
-        cmd.add(py.getImage());
+        if (py.getRunnerMountPath() != null && !py.getRunnerMountPath().isBlank()) {
+            cmd.add("-v");
+            cmd.add(py.getRunnerMountPath().trim() + ":/app/runner.py:ro");
+            cmd.add("--entrypoint");
+            cmd.add("python3");
+            cmd.add(py.getImage());
+            cmd.add("-I");
+            cmd.add("/app/runner.py");
+        } else {
+            cmd.add(py.getImage());
+        }
         return cmd;
     }
 
     private RuntimeExecutionResult parseRunnerOutput(
             ProcessCommandExecutor.ProcessResult pr,
             RuntimeExecutionPolicy effPolicy,
+            RuntimeExecutionRequest request,
             long durationMs,
             Map<String, Object> audit
     ) {
@@ -226,19 +244,15 @@ public class PythonSandboxRuntime implements ExecutionRuntime {
         String stderr = RuntimeSecretRedactor.truncateAndRedact(pr.stderr(), effPolicy.maxOutputBytes());
 
         if (pr.exitCode() == 137) {
-            return RuntimeExecutionResult.failed(
-                    RuntimeFailureCategory.RESOURCE_LIMIT,
+            return recordFailure(RuntimeFailureCategory.RESOURCE_LIMIT,
                     "Python sandbox terminated by memory/resource limit (SIGKILL)",
-                    stdout, stderr, 137, durationMs, false, audit
-            );
+                    stdout, stderr, 137, durationMs, false, audit);
         }
 
         if (stdout.isBlank()) {
-            return RuntimeExecutionResult.failed(
-                    RuntimeFailureCategory.ISOLATION_ERROR,
+            return recordFailure(RuntimeFailureCategory.ISOLATION_ERROR,
                     "Python sandbox returned empty output (exitCode=" + pr.exitCode() + ")",
-                    stdout, stderr, pr.exitCode(), durationMs, false, audit
-            );
+                    stdout, stderr, pr.exitCode(), durationMs, false, audit);
         }
 
         try {
@@ -249,25 +263,44 @@ public class PythonSandboxRuntime implements ExecutionRuntime {
             String rStderr = RuntimeSecretRedactor.truncateAndRedact(
                     String.valueOf(parsed.getOrDefault("stderr", "")), effPolicy.maxOutputBytes());
             if (ok) {
+                lastHealthStatus.set("HEALTHY");
+                lastFailureCategory.set(null);
                 Map<String, Object> out = new LinkedHashMap<>();
                 out.put("result", parsed.get("result"));
                 out.put("stdout", rStdout);
                 out.put("stderr", rStderr);
                 out.put("runtimeId", RUNTIME_ID);
                 out.put("durationMs", durationMs);
+                if (Boolean.TRUE.equals(request.payload().get("emitArtifact"))) {
+                    String artName = request.payload().get("artifactName") instanceof String s && !s.isBlank()
+                            ? s : "python-result.json";
+                    String jsonText = MAPPER.writeValueAsString(parsed.get("result"));
+                    out.put("emittedArtifacts", List.of(
+                            DockerCliSupport.buildEmittedArtifact(artName, "application/json", jsonText, request.context())
+                    ));
+                }
                 return RuntimeExecutionResult.ok(out, rStdout, rStderr, pr.exitCode(), durationMs, audit);
             }
             RuntimeFailureCategory cat = parseCategory(String.valueOf(parsed.getOrDefault("failure_category", "EXECUTION_ERROR")));
             String err = String.valueOf(parsed.getOrDefault("error", "Python sandbox execution failed"));
             boolean retryable = cat == RuntimeFailureCategory.TIMEOUT;
-            return RuntimeExecutionResult.failed(cat, err, rStdout, rStderr, pr.exitCode(), durationMs, retryable, audit);
+            return recordFailure(cat, err, rStdout, rStderr, pr.exitCode(), durationMs, retryable, audit);
         } catch (Exception ex) {
-            return RuntimeExecutionResult.failed(
-                    RuntimeFailureCategory.EXECUTION_ERROR,
+            return recordFailure(RuntimeFailureCategory.EXECUTION_ERROR,
                     "Failed to parse sandbox response JSON",
-                    stdout, stderr, pr.exitCode(), durationMs, false, audit
-            );
+                    stdout, stderr, pr.exitCode(), durationMs, false, audit);
         }
+    }
+
+    private RuntimeExecutionResult recordFailure(
+            RuntimeFailureCategory cat, String err, String stdout, String stderr,
+            Integer exitCode, long durationMs, boolean retryable, Map<String, Object> audit
+    ) {
+        if (cat != RuntimeFailureCategory.RUNTIME_DISABLED && cat != RuntimeFailureCategory.CANCELLED) {
+            lastHealthStatus.set("DEGRADED");
+            lastFailureCategory.set(cat.name());
+        }
+        return RuntimeExecutionResult.failed(cat, err, stdout, stderr, exitCode, durationMs, retryable, audit);
     }
 
     private static RuntimeFailureCategory parseCategory(String raw) {
