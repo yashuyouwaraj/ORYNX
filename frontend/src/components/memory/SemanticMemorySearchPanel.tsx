@@ -98,8 +98,8 @@ export default function SemanticMemorySearchPanel({ authToken }: Props) {
           <span>Collection: {status.collectionName}</span>
           <span>Qdrant: {status.qdrantHealthy ? "READY" : "OFFLINE"}</span>
           <span>
-            Outbox: {status.outboxPending} pending · {status.outboxFailed} failed ·{" "}
-            {status.outboxCompleted} indexed
+            Outbox: {status.outboxPending} pending · {status.outboxProcessing ?? 0} processing ·{" "}
+            {status.outboxFailed} failed · {status.outboxCompleted} indexed
           </span>
         </div>
       )}

@@ -148,6 +148,36 @@ public class MemoryMetrics {
                 .increment();
     }
 
+    public void recordExpiredLeasesRecovered(int count) {
+        if (meterRegistry == null || count <= 0) {
+            return;
+        }
+        Counter.builder("orynx.memory.index.expired_leases_recovered.total")
+                .description("Total expired semantic memory outbox processing leases recovered for retry")
+                .register(meterRegistry)
+                .increment(count);
+    }
+
+    public void recordClaimConflict() {
+        if (meterRegistry == null) {
+            return;
+        }
+        Counter.builder("orynx.memory.index.claim_conflicts.total")
+                .description("Total semantic memory outbox claim or scheduler overlap conflicts")
+                .register(meterRegistry)
+                .increment();
+    }
+
+    public void recordStaleFinalizationRejected() {
+        if (meterRegistry == null) {
+            return;
+        }
+        Counter.builder("orynx.memory.index.stale_finalizations_rejected.total")
+                .description("Total stale semantic memory outbox finalizations rejected by claim fencing")
+                .register(meterRegistry)
+                .increment();
+    }
+
     private static String normalizeOperation(String raw) {
         if (raw == null) {
             return "error";

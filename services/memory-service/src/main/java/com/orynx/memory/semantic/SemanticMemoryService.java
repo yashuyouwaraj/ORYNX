@@ -38,6 +38,7 @@ public class SemanticMemoryService {
     private final VectorStore vectorStore;
     private final SemanticMemoryProperties properties;
     private final MemoryMetrics memoryMetrics;
+    private final String instanceWorkerId;
 
     @Autowired(required = false)
     private com.orynx.memory.security.ScopeOwnershipVerifier ownershipVerifier;
@@ -59,6 +60,18 @@ public class SemanticMemoryService {
         this.vectorStore = vectorStore;
         this.properties = properties;
         this.memoryMetrics = memoryMetrics;
+        this.instanceWorkerId = "memory-worker-" + UUID.randomUUID().toString().substring(0, 8);
+    }
+
+    String resolveWorkerId() {
+        String configured = properties.getWorkerId();
+        return (configured != null && !configured.isBlank()) ? configured.trim() : instanceWorkerId;
+    }
+
+    void recordClaimConflict() {
+        if (memoryMetrics != null) {
+            memoryMetrics.recordClaimConflict();
+        }
     }
 
     public static String sha256Hex(String input) {
@@ -109,8 +122,9 @@ public class SemanticMemoryService {
 
     /**
      * Drains due outbox rows into Qdrant WITHOUT holding a PostgreSQL transaction open
-     * across external HTTP embedding or Qdrant calls. Uses short claim/finalize transactions
-     * when a PlatformTransactionManager is present, and falls back gracefully in unit tests.
+     * across external HTTP embedding or Qdrant calls. Recovers expired PROCESSING leases,
+     * claims with FOR UPDATE SKIP LOCKED + claim_generation fencing, and rejects stale
+     * finalizations if a worker's lease expired before completion.
      */
     public int processPendingOutboxBatch() {
         if (!properties.isEnabled() || !vectorStore.isConfigured()) {
@@ -119,21 +133,25 @@ public class SemanticMemoryService {
         long now = System.currentTimeMillis();
         int batchSize = Math.max(1, Math.min(properties.getOutboxBatchSize(), 100));
         int maxAttempts = Math.max(1, properties.getOutboxMaxAttempts());
-        List<MemoryVectorOutboxEntry> due = claimDueOutbox(maxAttempts, now, batchSize);
+        long leaseDurationMs = Math.max(1_000L, properties.getOutboxLeaseDurationMs());
+        List<MemoryVectorOutboxEntry> due = claimDueOutbox(maxAttempts, now, batchSize, resolveWorkerId(), now + leaseDurationMs);
         int processed = 0;
 
         for (MemoryVectorOutboxEntry item : due) {
             String pointId = QdrantVectorStore.stablePointId(item.getMemoryId());
+            long claimGen = item.getClaimGeneration() != null ? item.getClaimGeneration() : 0L;
             try {
                 if ("DELETE".equals(item.getOperation())) {
                     long qStart = System.nanoTime();
                     vectorStore.deletePoint(pointId);
                     recordQdrant("delete", qStart);
-                    runInTx(() -> markCompleted(item, now));
-                    if (memoryMetrics != null) {
-                        memoryMetrics.recordIndexOutbox("completed", "delete");
+                    boolean finalized = finalizeCompletedFenced(item, claimGen, System.currentTimeMillis());
+                    if (finalized) {
+                        if (memoryMetrics != null) {
+                            memoryMetrics.recordIndexOutbox("completed", "delete");
+                        }
+                        processed++;
                     }
-                    processed++;
                     continue;
                 }
 
@@ -143,16 +161,18 @@ public class SemanticMemoryService {
                     long qStart = System.nanoTime();
                     vectorStore.deletePoint(pointId);
                     recordQdrant("orphan_delete", qStart);
-                    runInTx(() -> markCompleted(item, now));
-                    if (memoryMetrics != null) {
-                        memoryMetrics.recordIndexOutbox("orphan_cleaned", "delete");
+                    boolean finalized = finalizeCompletedFenced(item, claimGen, System.currentTimeMillis());
+                    if (finalized) {
+                        if (memoryMetrics != null) {
+                            memoryMetrics.recordIndexOutbox("orphan_cleaned", "delete");
+                        }
+                        processed++;
                     }
-                    processed++;
                     continue;
                 }
 
                 if (!embeddingProvider.isAvailable()) {
-                    runInTx(() -> scheduleRetry(item, now, "Embedding provider unavailable", false));
+                    finalizeFailedFenced(item, claimGen, System.currentTimeMillis(), "Embedding provider unavailable", false);
                     continue;
                 }
 
@@ -167,45 +187,141 @@ public class SemanticMemoryService {
                 vectorStore.upsertPoint(new VectorStore.VectorPoint(pointId, entry.getId(), vector, payload));
                 recordQdrant("upsert", qEnsureStart);
 
-                runInTx(() -> {
-                    entry.setEmbeddingStatus("INDEXED");
-                    entry.setEmbeddingModel(embeddingProvider.modelName());
-                    entry.setContentHash(item.getContentHash());
-                    entry.setLastIndexError(null);
-                    entry.setIndexedAt(now);
-                    memoryRepository.save(entry);
-                    markCompleted(item, now);
-                });
-                if (memoryMetrics != null) {
-                    memoryMetrics.recordIndexOutbox("completed", "upsert");
+                long doneAt = System.currentTimeMillis();
+                boolean finalized = finalizeUpsertSuccessFenced(item, entry, claimGen, doneAt);
+                if (finalized) {
+                    if (memoryMetrics != null) {
+                        memoryMetrics.recordIndexOutbox("completed", "upsert");
+                    }
+                    processed++;
                 }
-                processed++;
             } catch (EmbeddingException ex) {
                 recordEmbedding("index", -1L, ex.getCategory().name().toLowerCase(Locale.ROOT));
-                runInTx(() -> scheduleRetry(item, now, sanitizeError(ex.getMessage()), ex.isRetryable()));
+                finalizeFailedFenced(item, claimGen, System.currentTimeMillis(), sanitizeError(ex.getMessage()), ex.isRetryable());
             } catch (Exception ex) {
-                runInTx(() -> scheduleRetry(item, now, sanitizeError(ex.getClass().getSimpleName()), true));
+                finalizeFailedFenced(item, claimGen, System.currentTimeMillis(), sanitizeError(ex.getClass().getSimpleName()), true);
             }
         }
         return processed;
     }
 
-    private List<MemoryVectorOutboxEntry> claimDueOutbox(int maxAttempts, long now, int batchSize) {
+    private List<MemoryVectorOutboxEntry> claimDueOutbox(
+            int maxAttempts, long now, int batchSize, String workerId, long leaseExpiresAt
+    ) {
         if (transactionManager != null) {
             var tx = new org.springframework.transaction.support.TransactionTemplate(transactionManager);
-            List<MemoryVectorOutboxEntry> claimed = tx.execute(status ->
-                    outboxRepository.claimDueBatch(maxAttempts, now, batchSize));
+            List<MemoryVectorOutboxEntry> claimed = tx.execute(status -> {
+                int recovered = outboxRepository.recoverExpiredLeases(now);
+                if (recovered > 0 && memoryMetrics != null) {
+                    memoryMetrics.recordExpiredLeasesRecovered(recovered);
+                }
+                return outboxRepository.claimDueBatch(maxAttempts, now, batchSize, workerId, leaseExpiresAt);
+            });
             return claimed != null ? claimed : List.of();
         }
         return outboxRepository.findDueBatch(maxAttempts, now, PageRequest.of(0, batchSize));
     }
 
-    private void runInTx(Runnable action) {
-        if (transactionManager != null) {
-            var tx = new org.springframework.transaction.support.TransactionTemplate(transactionManager);
-            tx.executeWithoutResult(status -> action.run());
-        } else {
-            action.run();
+    private boolean finalizeCompletedFenced(MemoryVectorOutboxEntry item, long claimGen, long now) {
+        if (transactionManager == null) {
+            markCompleted(item, now);
+            return true;
+        }
+        var tx = new org.springframework.transaction.support.TransactionTemplate(transactionManager);
+        Integer updated = tx.execute(status -> outboxRepository.finalizeCompleted(item.getId(), claimGen, now));
+        if (updated == null || updated == 0) {
+            rejectStaleFinalization(item, claimGen);
+            return false;
+        }
+        item.setStatus("COMPLETED");
+        item.setLastError(null);
+        item.setClaimedBy(null);
+        item.setClaimedAt(null);
+        item.setLeaseExpiresAt(null);
+        item.setUpdatedAt(now);
+        return true;
+    }
+
+    private boolean finalizeUpsertSuccessFenced(
+            MemoryVectorOutboxEntry item, MemoryEntry entry, long claimGen, long now
+    ) {
+        if (transactionManager == null) {
+            entry.setEmbeddingStatus("INDEXED");
+            entry.setEmbeddingModel(embeddingProvider.modelName());
+            entry.setContentHash(item.getContentHash());
+            entry.setLastIndexError(null);
+            entry.setIndexedAt(now);
+            memoryRepository.save(entry);
+            markCompleted(item, now);
+            return true;
+        }
+        var tx = new org.springframework.transaction.support.TransactionTemplate(transactionManager);
+        Integer updated = tx.execute(status -> {
+            int count = outboxRepository.finalizeCompleted(item.getId(), claimGen, now);
+            if (count == 0) {
+                return 0;
+            }
+            entry.setEmbeddingStatus("INDEXED");
+            entry.setEmbeddingModel(embeddingProvider.modelName());
+            entry.setContentHash(item.getContentHash());
+            entry.setLastIndexError(null);
+            entry.setIndexedAt(now);
+            memoryRepository.save(entry);
+            return count;
+        });
+        if (updated == null || updated == 0) {
+            rejectStaleFinalization(item, claimGen);
+            return false;
+        }
+        item.setStatus("COMPLETED");
+        item.setLastError(null);
+        item.setClaimedBy(null);
+        item.setClaimedAt(null);
+        item.setLeaseExpiresAt(null);
+        item.setUpdatedAt(now);
+        return true;
+    }
+
+    private void finalizeFailedFenced(
+            MemoryVectorOutboxEntry item, long claimGen, long now, String error, boolean retryable
+    ) {
+        int nextAttempts = (item.getAttempts() != null ? item.getAttempts() : 0) + 1;
+        long delay = retryable
+                ? Math.min(MAX_RETRY_BACKOFF_MS, BASE_RETRY_BACKOFF_MS * (1L << Math.min(nextAttempts, 6)))
+                : MAX_RETRY_BACKOFF_MS;
+        long nextAttemptAt = now + delay;
+        if (transactionManager == null) {
+            scheduleRetry(item, now, error, retryable);
+            return;
+        }
+        var tx = new org.springframework.transaction.support.TransactionTemplate(transactionManager);
+        Integer updated = tx.execute(status ->
+                outboxRepository.finalizeFailed(item.getId(), claimGen, nextAttemptAt, error, now));
+        if (updated == null || updated == 0) {
+            rejectStaleFinalization(item, claimGen);
+            return;
+        }
+        item.setAttempts(nextAttempts);
+        item.setStatus("FAILED");
+        item.setLastError(error);
+        item.setNextAttemptAt(nextAttemptAt);
+        item.setClaimedBy(null);
+        item.setClaimedAt(null);
+        item.setLeaseExpiresAt(null);
+        item.setUpdatedAt(now);
+        if (memoryMetrics != null) {
+            memoryMetrics.recordIndexOutbox("failed", item.getOperation().toLowerCase(Locale.ROOT));
+            if (retryable) {
+                memoryMetrics.recordIndexRetry();
+            }
+        }
+    }
+
+    private void rejectStaleFinalization(MemoryVectorOutboxEntry item, long claimGen) {
+        log.warn("Rejected stale outbox finalization: outboxId={}, claimGeneration={}, workerId={}",
+                item.getId(), claimGen, resolveWorkerId());
+        if (memoryMetrics != null) {
+            memoryMetrics.recordStaleFinalizationRejected();
         }
     }
 
@@ -215,7 +331,11 @@ public class SemanticMemoryService {
      */
     @Transactional(readOnly = true)
     public SemanticSearchResponse search(SemanticSearchRequest request) {
-        Long userId = MemoryUserContext.getUserId();
+        return searchForUser(MemoryUserContext.getUserId(), request, MemoryUserContext.getBearerToken());
+    }
+
+    @Transactional(readOnly = true)
+    public SemanticSearchResponse searchForUser(Long userId, SemanticSearchRequest request, String bearerToken) {
         if (userId == null || userId <= 0) {
             throw new UnauthorizedException("Valid authenticated userId is required");
         }
@@ -227,9 +347,11 @@ public class SemanticMemoryService {
                     "Semantic memory search unavailable: live embedding provider or Qdrant is not configured");
         }
         // Never trust a client-supplied orgRefId without authoritative membership verification.
-        if (request.orgRefId() != null && ownershipVerifier != null) {
-            ownershipVerifier.resolveAuthorizedOrgRefId(
-                    userId, null, request.orgRefId(), MemoryUserContext.getBearerToken());
+        if (request.orgRefId() != null) {
+            if (ownershipVerifier == null) {
+                throw new UnauthorizedException("Organization verification unavailable (fail closed)");
+            }
+            ownershipVerifier.resolveAuthorizedOrgRefId(userId, null, request.orgRefId(), bearerToken);
         }
 
         int topK = request.topK() != null
@@ -267,8 +389,9 @@ public class SemanticMemoryService {
         recordQdrant("search", qStart);
 
         String queryLower = request.query().trim().toLowerCase(Locale.ROOT);
-        List<SemanticSearchResultItem> verified = new ArrayList<>();
+        List<Map.Entry<VectorStore.VectorSearchHit, MemoryEntry>> candidates = new ArrayList<>();
         Set<Long> seenIds = new HashSet<>();
+        Set<Long> candidateOrgIds = new LinkedHashSet<>();
 
         for (VectorStore.VectorSearchHit hit : hits) {
             if (!seenIds.add(hit.memoryId())) {
@@ -286,6 +409,28 @@ public class SemanticMemoryService {
                 continue;
             }
             if (request.scope() != null && entry.getScope() != request.scope()) {
+                continue;
+            }
+            if (request.orgRefId() == null && entry.getOrgRefId() != null) {
+                candidateOrgIds.add(entry.getOrgRefId());
+            }
+            candidates.add(Map.entry(hit, entry));
+        }
+
+        // Batch-verify every distinct non-null orgRefId on null-orgRefId searches (1 RPC, fail closed).
+        Set<Long> authorizedOrgIds = Set.of();
+        if (request.orgRefId() == null && !candidateOrgIds.isEmpty()) {
+            authorizedOrgIds = ownershipVerifier != null
+                    ? ownershipVerifier.filterAuthorizedOrgRefIds(userId, candidateOrgIds, bearerToken)
+                    : Set.of();
+        }
+
+        List<SemanticSearchResultItem> verified = new ArrayList<>();
+        for (Map.Entry<VectorStore.VectorSearchHit, MemoryEntry> pair : candidates) {
+            VectorStore.VectorSearchHit hit = pair.getKey();
+            MemoryEntry entry = pair.getValue();
+            if (request.orgRefId() == null && entry.getOrgRefId() != null
+                    && !authorizedOrgIds.contains(entry.getOrgRefId())) {
                 continue;
             }
             Map<String, Object> valueMap = parseJsonMap(entry.getValueJson());
@@ -339,6 +484,7 @@ public class SemanticMemoryService {
                 vectorStore.healthCheck(),
                 properties.getCollectionName(),
                 outboxRepository.countByStatus("PENDING"),
+                outboxRepository.countByStatus("PROCESSING"),
                 outboxRepository.countByStatus("FAILED"),
                 outboxRepository.countByStatus("COMPLETED")
         );

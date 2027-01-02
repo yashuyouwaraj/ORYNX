@@ -57,9 +57,31 @@ public final class SemanticMemoryDtos {
             boolean qdrantHealthy,
             String collectionName,
             long outboxPending,
+            long outboxProcessing,
             long outboxFailed,
             long outboxCompleted
-    ) {}
+    ) {
+        public SemanticIndexStatusResponse(
+                boolean semanticEnabled,
+                boolean embeddingProviderAvailable,
+                String embeddingProvider,
+                String embeddingModel,
+                int vectorDimensions,
+                boolean qdrantHealthy,
+                String collectionName,
+                long outboxPending,
+                long outboxFailed,
+                long outboxCompleted
+        ) {
+            this(semanticEnabled, embeddingProviderAvailable, embeddingProvider, embeddingModel,
+                    vectorDimensions, qdrantHealthy, collectionName, outboxPending, 0L, outboxFailed, outboxCompleted);
+        }
+    }
 
     public record ReindexResponse(int queuedCount) {}
+
+    public record InternalSemanticSearchRequest(
+            Long userId,
+            SemanticSearchRequest search
+    ) {}
 }

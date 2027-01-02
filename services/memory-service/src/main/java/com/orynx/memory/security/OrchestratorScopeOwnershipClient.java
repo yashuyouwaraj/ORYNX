@@ -184,6 +184,62 @@ public class OrchestratorScopeOwnershipClient implements ScopeOwnershipVerifier 
         }
     }
 
+    @Override
+    public java.util.Set<Long> filterAuthorizedOrgRefIds(
+            Long userId, java.util.Set<Long> orgRefIds, String bearerToken
+    ) {
+        if (orgRefIds == null || orgRefIds.isEmpty()) {
+            return java.util.Set.of();
+        }
+        if (userId == null || userId <= 0 || !hasText(internalServiceAuthToken)) {
+            return java.util.Set.of();
+        }
+        java.util.Set<Long> requested = new java.util.LinkedHashSet<>();
+        for (Long id : orgRefIds) {
+            if (id != null && id > 0) {
+                requested.add(id);
+            }
+        }
+        if (requested.isEmpty()) {
+            return java.util.Set.of();
+        }
+        try {
+            String payload = objectMapper.writeValueAsString(java.util.Map.of("orgRefIds", requested));
+            String url = orchestratorBaseUrl + "/api/v1/internal/ownership/orgs/authorize-batch";
+            HttpRequest request = HttpRequest.newBuilder(URI.create(url))
+                    .POST(HttpRequest.BodyPublishers.ofString(payload))
+                    .timeout(requestTimeout)
+                    .header(MemoryAuthFilter.SERVICE_AUTH_HEADER, internalServiceAuthToken)
+                    .header("X-User-Id", String.valueOf(userId))
+                    .header("Content-Type", "application/json")
+                    .header("Accept", "application/json")
+                    .build();
+            HttpResponse<String> resp = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            if (resp.statusCode() != 200 || resp.body() == null || resp.body().isBlank()) {
+                log.warn("Batch org authorization failed closed (HTTP {}) for userId={}", resp.statusCode(), userId);
+                return java.util.Set.of();
+            }
+            JsonNode arr = objectMapper.readTree(resp.body()).path("authorizedOrgRefIds");
+            if (!arr.isArray()) {
+                return java.util.Set.of();
+            }
+            java.util.Set<Long> allowed = new java.util.HashSet<>();
+            for (JsonNode item : arr) {
+                if (item.isNumber()) {
+                    long id = item.asLong();
+                    if (requested.contains(id)) {
+                        allowed.add(id);
+                    }
+                }
+            }
+            return allowed;
+        } catch (Exception ex) {
+            log.warn("Batch org authorization error (fail-closed) for userId={}: {}",
+                    userId, ex.getClass().getSimpleName());
+            return java.util.Set.of();
+        }
+    }
+
     private Long fetchOrgRefId(String url, Long userId, String bearerToken) {
         try {
             HttpRequest.Builder b = HttpRequest.newBuilder(URI.create(url))

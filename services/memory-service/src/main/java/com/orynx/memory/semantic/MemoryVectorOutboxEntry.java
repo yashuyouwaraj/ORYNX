@@ -48,6 +48,19 @@ public class MemoryVectorOutboxEntry {
     @Column(name = "last_error", length = 256)
     private String lastError;
 
+    @Column(name = "claimed_by", length = 128)
+    private String claimedBy;
+
+    @Column(name = "claimed_at")
+    private Long claimedAt;
+
+    @Column(name = "lease_expires_at")
+    private Long leaseExpiresAt;
+
+    @Column(name = "claim_generation", nullable = false)
+    @Builder.Default
+    private Long claimGeneration = 0L;
+
     @Column(name = "created_at", nullable = false)
     private Long createdAt;
 

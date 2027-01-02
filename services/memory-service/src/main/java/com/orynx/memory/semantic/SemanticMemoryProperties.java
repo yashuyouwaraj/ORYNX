@@ -48,6 +48,8 @@ public class SemanticMemoryProperties {
     private int outboxBatchSize = 20;
     private int outboxMaxAttempts = 5;
     private long outboxPollIntervalMs = 5_000L;
+    private long outboxLeaseDurationMs = 60_000L;
+    private String workerId = "";
 
     @PostConstruct
     public void validateConfiguration() {
@@ -59,6 +61,9 @@ public class SemanticMemoryProperties {
                     "orynx.memory.semantic.indexer-enabled=true requires orynx.memory.semantic.enabled=true");
         }
         validateHttpUrl("orynx.memory.semantic.qdrant-url", qdrantUrl);
+        if (qdrantApiKey == null || qdrantApiKey.isBlank()) {
+            throw new IllegalStateException("QDRANT_API_KEY is required when semantic memory is enabled");
+        }
         if (collectionName == null || collectionName.isBlank()) {
             throw new IllegalStateException("orynx.memory.semantic.collection-name is required when semantic memory is enabled");
         }
@@ -85,6 +90,9 @@ public class SemanticMemoryProperties {
         }
         if (outboxPollIntervalMs < 500L) {
             throw new IllegalStateException("orynx.memory.semantic.outbox-poll-interval-ms must be >= 500");
+        }
+        if (outboxLeaseDurationMs < 1_000L) {
+            throw new IllegalStateException("orynx.memory.semantic.outbox-lease-duration-ms must be >= 1000");
         }
     }
 

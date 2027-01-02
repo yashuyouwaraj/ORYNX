@@ -87,6 +87,7 @@ export interface SemanticIndexStatus {
   qdrantHealthy: boolean;
   collectionName: string;
   outboxPending: number;
+  outboxProcessing: number;
   outboxFailed: number;
   outboxCompleted: number;
 }

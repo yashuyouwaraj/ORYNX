@@ -30,4 +30,32 @@ public interface ScopeOwnershipVerifier {
     default Long resolveAuthorizedOrgRefId(Long userId, String orgKey, Long assertedOrgRefId, String bearerToken) {
         return null;
     }
+
+    /**
+     * Authoritatively filters a batch of organization reference IDs down to those
+     * where {@code userId} currently holds ACTIVE membership in an ACTIVE organization.
+     * Implementations MUST fail closed (returning empty set) on auth or transport failures.
+     */
+    default java.util.Set<Long> filterAuthorizedOrgRefIds(
+            Long userId, java.util.Set<Long> orgRefIds, String bearerToken
+    ) {
+        if (userId == null || userId <= 0 || orgRefIds == null || orgRefIds.isEmpty()) {
+            return java.util.Set.of();
+        }
+        java.util.Set<Long> allowed = new java.util.HashSet<>();
+        for (Long orgId : orgRefIds) {
+            if (orgId == null || orgId <= 0) {
+                continue;
+            }
+            try {
+                Long resolved = resolveAuthorizedOrgRefId(userId, null, orgId, bearerToken);
+                if (orgId.equals(resolved)) {
+                    allowed.add(orgId);
+                }
+            } catch (com.orynx.memory.exception.UnauthorizedException ignored) {
+                // Fail closed per orgId.
+            }
+        }
+        return allowed;
+    }
 }

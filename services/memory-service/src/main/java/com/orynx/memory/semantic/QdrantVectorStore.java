@@ -74,6 +74,9 @@ public class QdrantVectorStore implements VectorStore {
             ensurePayloadIndexes();
             return;
         }
+        if (existing.statusCode() != 404) {
+            throw new IllegalStateException("Qdrant collection check failed (HTTP " + existing.statusCode() + ")");
+        }
         Map<String, Object> body = Map.of(
                 "vectors", Map.of("size", dimensions, "distance", dist)
         );

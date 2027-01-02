@@ -116,8 +116,16 @@ class SemanticMemoryPhase31HardeningTest {
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("enabled=true");
 
+        SemanticMemoryProperties noKey = new SemanticMemoryProperties();
+        noKey.setEnabled(true);
+        noKey.setQdrantApiKey("   ");
+        assertThatThrownBy(noKey::validateConfiguration)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("QDRANT_API_KEY");
+
         SemanticMemoryProperties noDims = new SemanticMemoryProperties();
         noDims.setEnabled(true);
+        noDims.setQdrantApiKey("test-qdrant-key");
         noDims.setEmbeddingProvider("nvidia");
         noDims.setEmbeddingApiKey("k");
         noDims.setEmbeddingModel("m");
@@ -128,6 +136,7 @@ class SemanticMemoryPhase31HardeningTest {
 
         SemanticMemoryProperties badDist = new SemanticMemoryProperties();
         badDist.setEnabled(true);
+        badDist.setQdrantApiKey("test-qdrant-key");
         badDist.setDistance("Manhattan");
         assertThatThrownBy(badDist::validateConfiguration)
                 .isInstanceOf(IllegalStateException.class)
@@ -135,6 +144,7 @@ class SemanticMemoryPhase31HardeningTest {
 
         SemanticMemoryProperties badPoll = new SemanticMemoryProperties();
         badPoll.setEnabled(true);
+        badPoll.setQdrantApiKey("test-qdrant-key");
         badPoll.setOutboxPollIntervalMs(100L);
         assertThatThrownBy(badPoll::validateConfiguration)
                 .isInstanceOf(IllegalStateException.class)
@@ -217,8 +227,11 @@ class SemanticMemoryPhase31HardeningTest {
         MemoryVectorOutboxEntry row = MemoryVectorOutboxEntry.builder()
                 .id(1L).eventId("ev-claim").memoryId(10L).userId(7L).orgRefId(100L)
                 .operation("UPSERT").status("PROCESSING").attempts(0).nextAttemptAt(now - 10)
-                .createdAt(now).updatedAt(now).build();
-        when(outboxRepo.claimDueBatch(anyInt(), anyLong(), anyInt())).thenReturn(List.of(row));
+                .claimGeneration(1L).createdAt(now).updatedAt(now).build();
+        when(outboxRepo.recoverExpiredLeases(anyLong())).thenReturn(0);
+        when(outboxRepo.claimDueBatch(anyInt(), anyLong(), anyInt(), anyString(), anyLong())).thenReturn(List.of(row));
+        when(outboxRepo.finalizeFailed(eq(1L), eq(1L), anyLong(), anyString(), anyLong())).thenReturn(1);
+        when(outboxRepo.finalizeCompleted(eq(1L), eq(1L), anyLong())).thenReturn(1);
         when(memRepo.findByIdAndUserId(10L, 7L)).thenReturn(Optional.of(MemoryEntry.builder()
                 .id(10L).userId(7L).orgRefId(100L).scope(MemoryScope.ORG).scopeKey("default")
                 .memoryKey("k").valueJson("{}").createdAt(now).updatedAt(now).build()));
@@ -227,7 +240,7 @@ class SemanticMemoryPhase31HardeningTest {
         when(embedder.embed(anyString())).thenThrow(new EmbeddingException(
                 EmbeddingException.ErrorCategory.RATE_LIMITED, true, "429"));
         assertThat(svc.processPendingOutboxBatch()).isZero();
-        verify(outboxRepo).claimDueBatch(anyInt(), anyLong(), anyInt());
+        verify(outboxRepo).claimDueBatch(anyInt(), anyLong(), anyInt(), anyString(), anyLong());
         verify(outboxRepo, never()).findDueBatch(anyInt(), anyLong(), any());
         assertThat(row.getStatus()).isEqualTo("FAILED");
         assertThat(registry.find("orynx.memory.index.retries.total").counter().count()).isEqualTo(1.0);
@@ -248,7 +261,34 @@ class SemanticMemoryPhase31HardeningTest {
 
         // Scheduler wrapper handles exceptions gracefully
         MemoryVectorOutboxScheduler scheduler = new MemoryVectorOutboxScheduler(svc);
-        when(outboxRepo.claimDueBatch(anyInt(), anyLong(), anyInt())).thenThrow(new RuntimeException("db down"));
+        when(outboxRepo.claimDueBatch(anyInt(), anyLong(), anyInt(), anyString(), anyLong())).thenThrow(new RuntimeException("db down"));
         assertThatCode(scheduler::drainOutbox).doesNotThrowAnyException();
+    }
+
+    @Test
+    void qdrantEnsureCollectionFailsFastOnUnauthorizedWithoutPut() throws Exception {
+        java.util.concurrent.atomic.AtomicInteger putCalls = new java.util.concurrent.atomic.AtomicInteger();
+        mockQdrant = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        int port = mockQdrant.getAddress().getPort();
+        mockQdrant.createContext("/collections/orynx_memories", ex -> {
+            if ("PUT".equalsIgnoreCase(ex.getRequestMethod())) {
+                putCalls.incrementAndGet();
+            }
+            ex.sendResponseHeaders(401, -1);
+            ex.close();
+        });
+        mockQdrant.start();
+
+        SemanticMemoryProperties props = new SemanticMemoryProperties();
+        props.setEnabled(true);
+        props.setQdrantUrl("http://127.0.0.1:" + port);
+        props.setQdrantApiKey("invalid-key");
+        props.setCollectionName("orynx_memories");
+        QdrantVectorStore store = new QdrantVectorStore(props);
+
+        assertThatThrownBy(() -> store.ensureCollection(4, "Cosine"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("HTTP 401");
+        assertThat(putCalls.get()).isZero();
     }
 }

@@ -34,6 +34,7 @@ public class MemoryServiceClient {
     public static final String SERVICE_AUTH_HEADER = "X-Service-Auth";
     public static final String SNAPSHOT_PATH = "/api/v1/memory/internal/snapshots";
     public static final String INTERNAL_ENTRIES_PATH = "/api/v1/memory/internal/entries";
+    public static final String INTERNAL_SEMANTIC_SEARCH_PATH = "/api/v1/memory/internal/search/semantic";
 
     private final boolean enabled;
     private final boolean failOpen;
@@ -247,6 +248,101 @@ public class MemoryServiceClient {
             throw new MemoryServiceUnavailableException("memory-service internal upsert interrupted: " + ex.getMessage(), ex);
         } catch (Exception ex) {
             throw new MemoryServiceUnavailableException("memory-service internal upsert failed: " + ex.getMessage(), ex);
+        }
+    }
+
+    public List<com.orynx.orchestrator.ai.kernel.SemanticMemoryContextHelper.RetrievedMemorySnippet> searchSemantic(
+            Long userId,
+            Long orgRefId,
+            String query,
+            int topK,
+            double minScore,
+            boolean hybridRanking
+    ) {
+        if (userId == null || userId <= 0) {
+            throw new com.orynx.orchestrator.common.exception.UnauthorizedException(
+                    "Valid authenticated userId is required for semantic memory search");
+        }
+        if (query == null || query.isBlank()) {
+            return List.of();
+        }
+        if (serviceAuthToken.isEmpty()) {
+            throw new MemoryServiceUnavailableException(
+                    "orynx.internal.service-auth-token is not configured for semantic memory search");
+        }
+        try {
+            Map<String, Object> search = new LinkedHashMap<>();
+            search.put("query", query.trim());
+            if (orgRefId != null) {
+                search.put("orgRefId", orgRefId);
+            }
+            search.put("topK", Math.max(1, Math.min(topK, 50)));
+            search.put("minScore", Math.max(-1.0, Math.min(minScore, 1.0)));
+            search.put("hybridRanking", hybridRanking);
+
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("userId", userId);
+            payload.put("search", search);
+
+            String body = objectMapper.writeValueAsString(payload);
+            HttpRequest.Builder reqBuilder = HttpRequest.newBuilder(URI.create(baseUrl + INTERNAL_SEMANTIC_SEARCH_PATH))
+                    .POST(HttpRequest.BodyPublishers.ofString(body))
+                    .timeout(timeout)
+                    .header("Content-Type", "application/json")
+                    .header("Accept", "application/json")
+                    .header(SERVICE_AUTH_HEADER, serviceAuthToken);
+
+            Long contextUserId = UserContext.getUserId();
+            String userToken = UserContext.getBearerToken();
+            if (contextUserId != null && contextUserId.equals(userId) && userToken != null && !userToken.isBlank()) {
+                reqBuilder.header("Authorization", "Bearer " + userToken.trim());
+            }
+
+            HttpResponse<String> response = httpClient.send(reqBuilder.build(), HttpResponse.BodyHandlers.ofString());
+            int status = response.statusCode();
+            if (status == 401 || status == 403) {
+                throw new com.orynx.orchestrator.common.exception.UnauthorizedException(
+                        "Semantic memory search authorization rejected (HTTP " + status + ")");
+            }
+            if (status != 200) {
+                throw new MemoryServiceUnavailableException(
+                        "memory-service semantic search returned HTTP " + status);
+            }
+            String respBody = response.body();
+            if (respBody == null || respBody.isBlank()) {
+                throw new MemoryServiceUnavailableException("memory-service returned empty semantic search response");
+            }
+            JsonNode results = objectMapper.readTree(respBody).path("results");
+            if (!results.isArray()) {
+                return List.of();
+            }
+            List<com.orynx.orchestrator.ai.kernel.SemanticMemoryContextHelper.RetrievedMemorySnippet> snippets =
+                    new java.util.ArrayList<>(results.size());
+            for (JsonNode item : results) {
+                long memoryId = item.path("memoryId").asLong(-1L);
+                if (memoryId <= 0) {
+                    continue;
+                }
+                String scope = item.path("scope").asText("ORG");
+                String memoryKey = item.path("memoryKey").asText("");
+                String sourceAgentKey = item.path("sourceAgentKey").isTextual()
+                        ? item.path("sourceAgentKey").asText() : null;
+                double score = item.path("finalScore").isNumber()
+                        ? item.path("finalScore").asDouble() : item.path("vectorScore").asDouble(0.0);
+                JsonNode valNode = item.path("value");
+                String content = valNode.isMissingNode() || valNode.isNull() ? "" : objectMapper.writeValueAsString(valNode);
+                snippets.add(new com.orynx.orchestrator.ai.kernel.SemanticMemoryContextHelper.RetrievedMemorySnippet(
+                        memoryId, scope, memoryKey, sourceAgentKey, score, content));
+            }
+            return snippets;
+        } catch (com.orynx.orchestrator.common.exception.UnauthorizedException | MemoryServiceUnavailableException ex) {
+            throw ex;
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new MemoryServiceUnavailableException("memory-service semantic search interrupted", ex);
+        } catch (Exception ex) {
+            throw new MemoryServiceUnavailableException(
+                    "memory-service semantic search failed: " + ex.getClass().getSimpleName(), ex);
         }
     }
 

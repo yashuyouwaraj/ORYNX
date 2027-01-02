@@ -138,6 +138,18 @@ public final class AiKernelDtos {
         }
     }
 
+    public record SemanticMemoryRetrievalSummary(
+            boolean enabled,
+            boolean degraded,
+            int includedCount,
+            int droppedCount,
+            int totalChars,
+            boolean promptInjectionFiltered,
+            List<Long> includedMemoryIds,
+            String untrustedContextBlock
+    ) {
+    }
+
     public record KernelDecisionResponse(
             String decisionId,
             String missionId,
@@ -153,7 +165,29 @@ public final class AiKernelDtos {
             int contextBytes,
             boolean secretsRedacted,
             String correlationId,
-            long timestamp
+            long timestamp,
+            SemanticMemoryRetrievalSummary semanticMemory
     ) {
+        public KernelDecisionResponse(
+                String decisionId,
+                String missionId,
+                String redactedIntent,
+                TaskClassification classification,
+                String riskLevel,
+                KernelDecisionStage stage,
+                ModelSelectionDecision routingDecision,
+                MissionIntelligenceAssessResponse assessment,
+                List<IntelligenceRecommendation> recommendations,
+                boolean requiresHumanApproval,
+                boolean authorizesSensitiveOperations,
+                int contextBytes,
+                boolean secretsRedacted,
+                String correlationId,
+                long timestamp
+        ) {
+            this(decisionId, missionId, redactedIntent, classification, riskLevel, stage, routingDecision,
+                    assessment, recommendations, requiresHumanApproval, authorizesSensitiveOperations,
+                    contextBytes, secretsRedacted, correlationId, timestamp, null);
+        }
     }
 }

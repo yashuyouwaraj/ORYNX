@@ -12,8 +12,12 @@ import com.orynx.orchestrator.enterprise.EnterpriseDtos.ModelPolicyCheckRequest;
 import com.orynx.orchestrator.enterprise.EnterpriseDtos.ModelPolicyCheckResponse;
 import com.orynx.orchestrator.enterprise.EnterpriseDtos.RecordUsageRequest;
 import com.orynx.orchestrator.enterprise.EnterpriseService;
+import com.orynx.orchestrator.memory.MemoryServiceClient;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -34,13 +38,28 @@ public class AiKernelService {
     private final MissionIntelligenceService missionIntelligenceService;
     private final MissionOrganizationService organizationService;
     private final EnterpriseService enterpriseService;
+    private final MemoryServiceClient memoryServiceClient;
+    private final MeterRegistry meterRegistry;
+    private final boolean semanticMemoryEnabled;
+    private final int semanticMemoryTopK;
+    private final int semanticMemoryMaxContextChars;
+    private final double semanticMemoryMinScore;
 
     public AiKernelService(
             ModelRouter modelRouter,
             MissionIntelligenceService missionIntelligenceService,
             MissionOrganizationService organizationService
     ) {
-        this(modelRouter, missionIntelligenceService, organizationService, null);
+        this(modelRouter, missionIntelligenceService, organizationService, null, null, null, false, 5, 4_000, 0.25);
+    }
+
+    public AiKernelService(
+            ModelRouter modelRouter,
+            MissionIntelligenceService missionIntelligenceService,
+            MissionOrganizationService organizationService,
+            EnterpriseService enterpriseService
+    ) {
+        this(modelRouter, missionIntelligenceService, organizationService, enterpriseService, null, null, false, 5, 4_000, 0.25);
     }
 
     @Autowired
@@ -48,12 +67,24 @@ public class AiKernelService {
             ModelRouter modelRouter,
             MissionIntelligenceService missionIntelligenceService,
             MissionOrganizationService organizationService,
-            @Autowired(required = false) EnterpriseService enterpriseService
+            @Autowired(required = false) EnterpriseService enterpriseService,
+            @Autowired(required = false) MemoryServiceClient memoryServiceClient,
+            @Autowired(required = false) MeterRegistry meterRegistry,
+            @Value("${orynx.ai.kernel.semantic-memory.enabled:false}") boolean semanticMemoryEnabled,
+            @Value("${orynx.ai.kernel.semantic-memory.top-k:5}") int semanticMemoryTopK,
+            @Value("${orynx.ai.kernel.semantic-memory.max-context-chars:4000}") int semanticMemoryMaxContextChars,
+            @Value("${orynx.ai.kernel.semantic-memory.min-score:0.25}") double semanticMemoryMinScore
     ) {
         this.modelRouter = modelRouter;
         this.missionIntelligenceService = missionIntelligenceService;
         this.organizationService = organizationService;
         this.enterpriseService = enterpriseService;
+        this.memoryServiceClient = memoryServiceClient;
+        this.meterRegistry = meterRegistry;
+        this.semanticMemoryEnabled = semanticMemoryEnabled;
+        this.semanticMemoryTopK = Math.max(1, Math.min(semanticMemoryTopK, 50));
+        this.semanticMemoryMaxContextChars = Math.max(128, Math.min(semanticMemoryMaxContextChars, 16_000));
+        this.semanticMemoryMinScore = Math.max(-1.0, Math.min(semanticMemoryMinScore, 1.0));
     }
 
     public List<ModelDescriptor> listAvailableModels() {
@@ -122,6 +153,13 @@ public class AiKernelService {
             ctxBytes = assessment.context().contextBytes();
         }
 
+        SemanticMemoryRetrievalSummary semanticSummary = retrieveSemanticMemoryIfEnabled(
+                userId, request.orgKey(), redactedIntent
+        );
+        if (semanticSummary != null) {
+            ctxBytes += semanticSummary.totalChars();
+        }
+
         boolean requiresApproval = "HIGH".equals(riskLevel) || "CRITICAL".equals(riskLevel)
                 || recs.stream().anyMatch(IntelligenceRecommendation::requiresApproval);
 
@@ -144,8 +182,90 @@ public class AiKernelService {
                 ctxBytes,
                 true,
                 request.correlationId(),
-                System.currentTimeMillis()
+                System.currentTimeMillis(),
+                semanticSummary
         );
+    }
+
+    /**
+     * Retrieves bounded, redacted semantic memories when explicitly enabled.
+     * Security/authorization failures propagate (fail closed); infrastructure/provider
+     * unavailability degrades gracefully without blocking kernel reasoning.
+     * Returned memories NEVER grant permissions, alter riskLevel, or waive HITL approvals.
+     */
+    private SemanticMemoryRetrievalSummary retrieveSemanticMemoryIfEnabled(
+            Long userId, String orgKey, String redactedIntent
+    ) {
+        if (!semanticMemoryEnabled) {
+            return null;
+        }
+        Long orgRefId = null;
+        if (orgKey != null && !orgKey.isBlank()) {
+            if (enterpriseService == null) {
+                recordSemanticOutcome("auth_denied");
+                throw new UnauthorizedException("EnterpriseService unavailable for semantic memory org verification");
+            }
+            try {
+                orgRefId = enterpriseService.resolveOrgForCreate(userId, orgKey.trim());
+            } catch (UnauthorizedException ex) {
+                recordSemanticOutcome("auth_denied");
+                throw ex;
+            }
+        }
+        if (memoryServiceClient == null) {
+            recordSemanticOutcome("degraded");
+            recordMetricCounter("orynx.ai.kernel.semantic_memory.graceful_degradations.total", 1.0);
+            return new SemanticMemoryRetrievalSummary(true, true, 0, 0, 0, false, List.of(), "");
+        }
+        try {
+            List<SemanticMemoryContextHelper.RetrievedMemorySnippet> snippets =
+                    memoryServiceClient.searchSemantic(
+                            userId, orgRefId, redactedIntent, semanticMemoryTopK, semanticMemoryMinScore, true);
+            SemanticMemoryContextHelper.AssembledMemoryContext assembled =
+                    SemanticMemoryContextHelper.assemble(snippets, semanticMemoryMaxContextChars);
+            if (assembled.includedCount() > 0) {
+                recordSemanticOutcome("hit");
+                recordMetricCounter("orynx.ai.kernel.semantic_memory.context_additions.total", assembled.includedCount());
+            } else {
+                recordSemanticOutcome("empty");
+            }
+            if (assembled.droppedCount() > 0) {
+                recordMetricCounter("orynx.ai.kernel.semantic_memory.budget_truncations.total", assembled.droppedCount());
+            }
+            return new SemanticMemoryRetrievalSummary(
+                    true,
+                    false,
+                    assembled.includedCount(),
+                    assembled.droppedCount(),
+                    assembled.totalChars(),
+                    assembled.containsPromptInjectionSignals(),
+                    assembled.includedMemoryIds(),
+                    assembled.fencedPromptBlock()
+            );
+        } catch (UnauthorizedException ex) {
+            recordSemanticOutcome("auth_denied");
+            throw ex;
+        } catch (Exception ex) {
+            log.warn("AI Kernel semantic memory degraded for userId={}: {}", userId, ex.getClass().getSimpleName());
+            recordSemanticOutcome("degraded");
+            recordMetricCounter("orynx.ai.kernel.semantic_memory.graceful_degradations.total", 1.0);
+            return new SemanticMemoryRetrievalSummary(true, true, 0, 0, 0, false, List.of(), "");
+        }
+    }
+
+    private void recordSemanticOutcome(String outcome) {
+        if (meterRegistry != null) {
+            Counter.builder("orynx.ai.kernel.semantic_memory.retrievals.total")
+                    .tag("outcome", outcome)
+                    .register(meterRegistry)
+                    .increment();
+        }
+    }
+
+    private void recordMetricCounter(String name, double amount) {
+        if (meterRegistry != null && amount > 0.0) {
+            Counter.builder(name).register(meterRegistry).increment(amount);
+        }
     }
 
     /**

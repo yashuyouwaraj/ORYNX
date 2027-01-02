@@ -119,7 +119,14 @@ public class InternalOwnershipController {
             throw new IllegalStateException("EnterpriseService unavailable");
         }
         Map<String, Object> body = new LinkedHashMap<>();
+        boolean hasOrgKey = orgKey != null && !orgKey.isBlank();
         if (orgRefId != null) {
+            if (hasOrgKey) {
+                Long resolvedByKey = enterpriseService.resolveOrgForCreate(userId, orgKey);
+                if (!java.util.Objects.equals(orgRefId, resolvedByKey)) {
+                    throw new UnauthorizedException("Conflicting orgKey and orgRefId");
+                }
+            }
             enterpriseService.verifyOrgAccess(userId, orgRefId, true);
             body.put("authorized", true);
             body.put("orgRefId", orgRefId);
@@ -131,6 +138,37 @@ public class InternalOwnershipController {
             body.put("orgRefId", resolved);
         }
         return ResponseEntity.ok(body);
+    }
+
+    public record BatchOrgAuthorizeRequest(java.util.List<Long> orgRefIds) {}
+
+    @PostMapping("/orgs/authorize-batch")
+    public ResponseEntity<Map<String, Object>> authorizeOrganizationsBatch(
+            @RequestBody(required = false) BatchOrgAuthorizeRequest request
+    ) {
+        Long userId = requireTenantUserId();
+        if (enterpriseService == null) {
+            throw new IllegalStateException("EnterpriseService unavailable");
+        }
+        java.util.List<Long> raw = request != null && request.orgRefIds() != null
+                ? request.orgRefIds() : java.util.List.of();
+        java.util.List<Long> authorized = new java.util.ArrayList<>();
+        java.util.Set<Long> seen = new java.util.LinkedHashSet<>();
+        for (Long orgRefId : raw) {
+            if (seen.size() >= 200) {
+                break;
+            }
+            if (orgRefId == null || orgRefId <= 0 || !seen.add(orgRefId)) {
+                continue;
+            }
+            try {
+                enterpriseService.verifyOrgAccess(userId, orgRefId, true);
+                authorized.add(orgRefId);
+            } catch (UnauthorizedException ignored) {
+                // Omit unauthorized, suspended, or revoked organizations (fail closed).
+            }
+        }
+        return ResponseEntity.ok(Map.of("authorizedOrgRefIds", authorized));
     }
 
     @GetMapping("/agents/{agentKey}")

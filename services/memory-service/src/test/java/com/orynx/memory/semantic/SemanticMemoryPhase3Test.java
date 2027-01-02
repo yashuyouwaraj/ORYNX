@@ -186,6 +186,9 @@ class SemanticMemoryPhase3Test {
         when(store.isConfigured()).thenReturn(true);
 
         SemanticMemoryService svc = new SemanticMemoryService(memRepo, outboxRepo, embedder, store, props, metrics);
+        com.orynx.memory.security.ScopeOwnershipVerifier verifier = mock(com.orynx.memory.security.ScopeOwnershipVerifier.class);
+        when(verifier.resolveAuthorizedOrgRefId(eq(7L), isNull(), eq(100L), any())).thenReturn(100L);
+        org.springframework.test.util.ReflectionTestUtils.setField(svc, "ownershipVerifier", verifier);
 
         long now = System.currentTimeMillis();
         // 1. Outbox orphan cleanup when authoritative PG row vanished

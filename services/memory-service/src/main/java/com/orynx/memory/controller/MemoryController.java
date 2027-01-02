@@ -103,6 +103,21 @@ public class MemoryController {
         return ResponseEntity.ok(memoryService.buildExecutionMemoryBundle(request, extractBearer(authorizationHeader)));
     }
 
+    @PostMapping("/internal/search/semantic")
+    public ResponseEntity<com.orynx.memory.semantic.SemanticMemoryDtos.SemanticSearchResponse> searchSemanticInternal(
+            @RequestBody com.orynx.memory.semantic.SemanticMemoryDtos.InternalSemanticSearchRequest request,
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorizationHeader
+    ) {
+        if (semanticMemoryService == null) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build();
+        }
+        return ResponseEntity.ok(semanticMemoryService.searchForUser(
+                request != null ? request.userId() : null,
+                request != null ? request.search() : null,
+                extractBearer(authorizationHeader)
+        ));
+    }
+
     @PutMapping("/internal/entries")
     public ResponseEntity<MemoryEntryResponse> upsertInternal(
             @RequestBody InternalUpsertMemoryRequest request,
