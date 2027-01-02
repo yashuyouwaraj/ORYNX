@@ -28,6 +28,9 @@ public class MemoryVectorOutboxScheduler {
 
     @Scheduled(fixedDelayString = "${orynx.memory.semantic.outbox-poll-interval-ms:5000}")
     public void drainOutbox() {
+        if (!semanticMemoryService.isIndexerEnabled()) {
+            return;
+        }
         if (!running.compareAndSet(false, true)) {
             semanticMemoryService.recordClaimConflict();
             log.debug("Skipping overlapping semantic memory outbox drain invocation");

@@ -43,13 +43,18 @@ class MemoryVectorOutboxCrashRecoveryTest {
         props.setVectorDimensions(3);
         props.setOutboxLeaseDurationMs(30_000L);
         props.setWorkerId("worker-alpha");
+        props.setAllowedOrgRefIds(List.of("10"));
         when(embedder.isAvailable()).thenReturn(true);
         when(embedder.modelName()).thenReturn("embed-m");
         when(embedder.embed(anyString())).thenReturn(new float[]{1f, 0f, 0f});
         when(store.isConfigured()).thenReturn(true);
 
+        com.orynx.memory.security.ScopeOwnershipVerifier verifier = mock(com.orynx.memory.security.ScopeOwnershipVerifier.class);
+        when(verifier.resolveAuthorizedOrgRefId(1L, null, 10L, null)).thenReturn(10L);
+
         SemanticMemoryService svc = new SemanticMemoryService(memRepo, outboxRepo, embedder, store, props, metrics);
         ReflectionTestUtils.setField(svc, "transactionManager", txMgr);
+        ReflectionTestUtils.setField(svc, "ownershipVerifier", verifier);
 
         long now = System.currentTimeMillis();
         MemoryVectorOutboxEntry staleClaim = MemoryVectorOutboxEntry.builder()
@@ -93,24 +98,29 @@ class MemoryVectorOutboxCrashRecoveryTest {
         props.setEnabled(true);
         props.setVectorDimensions(3);
         props.setWorkerId("worker-beta");
+        props.setAllowedOrgRefIds(List.of("10"));
         when(embedder.isAvailable()).thenReturn(true);
-        when(embedder.embed(anyString())).thenThrow(
+        when(embedder.embedPassage(anyString())).thenThrow(
                 new EmbeddingException(EmbeddingException.ErrorCategory.TIMEOUT, true, "timeout"));
         when(store.isConfigured()).thenReturn(true);
 
+        com.orynx.memory.security.ScopeOwnershipVerifier verifier = mock(com.orynx.memory.security.ScopeOwnershipVerifier.class);
+        when(verifier.resolveAuthorizedOrgRefId(1L, null, 10L, null)).thenReturn(10L);
+
         SemanticMemoryService svc = new SemanticMemoryService(memRepo, outboxRepo, embedder, store, props, metrics);
         ReflectionTestUtils.setField(svc, "transactionManager", txMgr);
+        ReflectionTestUtils.setField(svc, "ownershipVerifier", verifier);
 
         long now = System.currentTimeMillis();
         MemoryVectorOutboxEntry claim = MemoryVectorOutboxEntry.builder()
-                .id(8L).eventId("ev-8").memoryId(80L).userId(1L).operation("UPSERT")
+                .id(8L).eventId("ev-8").memoryId(80L).userId(1L).orgRefId(10L).operation("UPSERT")
                 .status("PROCESSING").attempts(0).nextAttemptAt(now - 10)
                 .claimGeneration(1L).createdAt(now).updatedAt(now).build();
         when(outboxRepo.recoverExpiredLeases(anyLong())).thenReturn(0);
         when(outboxRepo.claimDueBatch(anyInt(), anyLong(), anyInt(), eq("worker-beta"), anyLong()))
                 .thenReturn(List.of(claim));
         when(memRepo.findByIdAndUserId(80L, 1L)).thenReturn(Optional.of(MemoryEntry.builder()
-                .id(80L).userId(1L).scope(MemoryScope.ORG).scopeKey("default")
+                .id(80L).userId(1L).orgRefId(10L).scope(MemoryScope.ORG).scopeKey("default")
                 .memoryKey("k80").valueJson("{}").createdAt(now).updatedAt(now).build()));
         when(outboxRepo.finalizeFailed(eq(8L), eq(1L), anyLong(), anyString(), anyLong())).thenReturn(0);
 
@@ -162,6 +172,7 @@ class MemoryVectorOutboxCrashRecoveryTest {
                 .run(ctx -> assertThat(ctx).hasSingleBean(MemoryVectorOutboxScheduler.class));
 
         SemanticMemoryService slowSvc = mock(SemanticMemoryService.class);
+        when(slowSvc.isIndexerEnabled()).thenReturn(true);
         CountDownLatch entered = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
         AtomicBoolean first = new AtomicBoolean(true);

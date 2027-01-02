@@ -7,8 +7,13 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
 
 import java.net.URI;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 @Component
 @ConfigurationProperties(prefix = "orynx.memory.semantic")
@@ -17,12 +22,21 @@ import java.util.Set;
 public class SemanticMemoryProperties {
 
     private static final Set<String> ALLOWED_DISTANCES = Set.of("cosine", "dot", "euclid");
+    private static final Pattern CANONICAL_ORG_ID_PATTERN = Pattern.compile("^[1-9][0-9]{0,18}$");
 
     /** Master flag; disabled by default until Qdrant and a live embedding provider are configured. */
     private boolean enabled = false;
 
     /** Background outbox indexer polling flag. */
     private boolean indexerEnabled = false;
+
+    /**
+     * Immutable server-side allowlist of canonical numeric organization IDs eligible for
+     * semantic memory. Empty by default (fail-closed: no organization is enabled).
+     */
+    private List<String> allowedOrgRefIds = List.of();
+    private volatile Set<Long> parsedAllowedOrgRefIds = Set.of();
+    private volatile boolean allowlistFrozen = false;
 
     private String qdrantUrl = "http://qdrant:6333";
     private String qdrantApiKey = "";
@@ -53,8 +67,69 @@ public class SemanticMemoryProperties {
     private long outboxLeaseDurationMs = 60_000L;
     private String workerId = "";
 
+    public List<String> getAllowedOrgRefIds() {
+        return allowedOrgRefIds;
+    }
+
+    public void setAllowedOrgRefIds(List<String> raw) {
+        if (allowlistFrozen) {
+            throw new IllegalStateException("orynx.memory.semantic.allowed-org-ref-ids is immutable after startup");
+        }
+        if (raw == null || raw.isEmpty()) {
+            this.allowedOrgRefIds = List.of();
+            this.parsedAllowedOrgRefIds = Set.of();
+            return;
+        }
+        this.allowedOrgRefIds = Collections.unmodifiableList(new ArrayList<>(raw));
+        this.parsedAllowedOrgRefIds = parseAndValidateAllowedOrgRefIds(this.allowedOrgRefIds);
+    }
+
+    public Set<Long> getAllowedOrgRefIdSet() {
+        if (allowlistFrozen) {
+            return parsedAllowedOrgRefIds;
+        }
+        return parseAndValidateAllowedOrgRefIds(this.allowedOrgRefIds);
+    }
+
+    public static Set<Long> parseAndValidateAllowedOrgRefIds(List<String> raw) {
+        if (raw == null || raw.isEmpty()) {
+            return Set.of();
+        }
+        Set<Long> parsed = new LinkedHashSet<>();
+        for (String entry : raw) {
+            if (entry == null) {
+                throw new IllegalStateException(
+                        "orynx.memory.semantic.allowed-org-ref-ids must not contain null entries");
+            }
+            String trimmed = entry.trim();
+            if (trimmed.isEmpty()) {
+                throw new IllegalStateException(
+                        "orynx.memory.semantic.allowed-org-ref-ids must not contain blank entries");
+            }
+            if (!CANONICAL_ORG_ID_PATTERN.matcher(trimmed).matches()) {
+                throw new IllegalStateException(
+                        "orynx.memory.semantic.allowed-org-ref-ids contains invalid organization ID");
+            }
+            final long id;
+            try {
+                id = Long.parseLong(trimmed);
+            } catch (NumberFormatException ex) {
+                throw new IllegalStateException(
+                        "orynx.memory.semantic.allowed-org-ref-ids contains out-of-range organization ID");
+            }
+            if (id <= 0) {
+                throw new IllegalStateException(
+                        "orynx.memory.semantic.allowed-org-ref-ids must contain positive organization IDs");
+            }
+            parsed.add(id);
+        }
+        return Set.copyOf(parsed);
+    }
+
     @PostConstruct
     public void validateConfiguration() {
+        this.parsedAllowedOrgRefIds = parseAndValidateAllowedOrgRefIds(this.allowedOrgRefIds);
+        this.allowlistFrozen = true;
         if (!enabled && !indexerEnabled) {
             return;
         }

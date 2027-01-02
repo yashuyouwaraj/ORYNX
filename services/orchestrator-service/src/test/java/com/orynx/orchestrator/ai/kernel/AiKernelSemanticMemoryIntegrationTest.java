@@ -44,13 +44,14 @@ class AiKernelSemanticMemoryIntegrationTest {
         when(enterpriseService.evaluateModelPolicy(anyLong(), anyString(), any(ModelPolicyCheckRequest.class)))
                 .thenReturn(new ModelPolicyCheckResponse(true, "ALLOW", "ok"));
         when(enterpriseService.resolveOrgForCreate(eq(10L), eq("acme"))).thenReturn(42L);
+        when(enterpriseService.resolveOrgForCreate(eq(10L), isNull())).thenReturn(42L);
         router = new ModelRouter("nvapi-test-key", organizationService);
     }
 
     private AiKernelService kernel(boolean enabled, int topK, int maxChars, double minScore) {
         return new AiKernelService(
                 router, intelligenceService, organizationService, enterpriseService,
-                memoryClient, registry, enabled, topK, maxChars, minScore);
+                memoryClient, registry, enabled, topK, maxChars, minScore, "42");
     }
 
     private static KernelReasonRequest req(String intent, String orgKey) {

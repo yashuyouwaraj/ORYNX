@@ -66,6 +66,7 @@ class SemanticMemoryPhase3911OperationalHardeningTest {
 
         SemanticMemoryProperties props = new SemanticMemoryProperties();
         props.setEnabled(true);
+        props.setAllowedOrgRefIds(List.of("100"));
         when(embedder.isAvailable()).thenReturn(true);
         when(embedder.providerName()).thenReturn("local");
         when(embedder.modelName()).thenReturn("intfloat/multilingual-e5-small");

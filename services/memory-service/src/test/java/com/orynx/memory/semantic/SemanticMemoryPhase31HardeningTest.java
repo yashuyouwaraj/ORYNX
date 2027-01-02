@@ -212,7 +212,9 @@ class SemanticMemoryPhase31HardeningTest {
 
         SemanticMemoryProperties props = new SemanticMemoryProperties();
         props.setEnabled(true);
+        props.setIndexerEnabled(true);
         props.setVectorDimensions(3);
+        props.setAllowedOrgRefIds(List.of("100"));
         when(embedder.isAvailable()).thenReturn(true);
         when(embedder.providerName()).thenReturn("test");
         when(embedder.modelName()).thenReturn("test-m");
@@ -230,6 +232,7 @@ class SemanticMemoryPhase31HardeningTest {
                 .claimGeneration(1L).createdAt(now).updatedAt(now).build();
         when(outboxRepo.recoverExpiredLeases(anyLong())).thenReturn(0);
         when(outboxRepo.claimDueBatch(anyInt(), anyLong(), anyInt(), anyString(), anyLong())).thenReturn(List.of(row));
+        when(verifier.resolveAuthorizedOrgRefId(7L, null, 100L, null)).thenReturn(100L);
         when(outboxRepo.finalizeFailed(eq(1L), eq(1L), anyLong(), anyString(), anyLong())).thenReturn(1);
         when(outboxRepo.finalizeCompleted(eq(1L), eq(1L), anyLong())).thenReturn(1);
         when(memRepo.findByIdAndUserId(10L, 7L)).thenReturn(Optional.of(MemoryEntry.builder()

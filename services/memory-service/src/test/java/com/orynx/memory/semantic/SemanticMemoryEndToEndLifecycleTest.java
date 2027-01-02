@@ -81,12 +81,14 @@ class SemanticMemoryEndToEndLifecycleTest {
 
         SemanticMemoryProperties props = new SemanticMemoryProperties();
         props.setEnabled(true);
+        props.setIndexerEnabled(true);
         props.setQdrantUrl("http://127.0.0.1:" + port);
         props.setQdrantApiKey("e2e-test-qdrant-key");
         props.setCollectionName("orynx_memories");
         props.setVectorDimensions(4);
         props.setOutboxBatchSize(20);
         props.setOutboxMaxAttempts(5);
+        props.setAllowedOrgRefIds(List.of("10", "20"));
 
         MemoryEntryRepository memoryRepo = mock(MemoryEntryRepository.class);
         when(memoryRepo.save(any(MemoryEntry.class))).thenAnswer(inv -> {
@@ -274,11 +276,12 @@ class SemanticMemoryEndToEndLifecycleTest {
                 "rollback", 20L, null, null, null, null, null, 10, 0.5, false)))
                 .isInstanceOf(UnauthorizedException.class);
 
-        // User 1 null orgRefId -> active u1o10 + legacy u1Null ONLY (revoked u1o20, expired, User 2 all excluded)
+        // User 1 null orgRefId resolving to active allowlisted Org 10 -> only u1o10
+        when(verifier.resolveAuthorizedOrgRefId(eq(1L), isNull(), isNull(), any())).thenReturn(10L);
         var u1NullRes = semanticService.search(new SemanticSearchRequest(
                 "rollback", null, null, null, null, null, null, 10, 0.5, false));
         assertThat(u1NullRes.results()).extracting(SemanticMemoryDtos.SemanticSearchResultItem::memoryId)
-                .containsExactlyInAnyOrder(u1o10, u1Null);
+                .containsExactly(u1o10);
 
         // User 2 Org 20 -> only u2o20
         MemoryUserContext.set(2L, "tok-2");

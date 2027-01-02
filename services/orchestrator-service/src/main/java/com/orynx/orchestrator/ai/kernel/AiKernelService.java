@@ -44,13 +44,14 @@ public class AiKernelService {
     private final int semanticMemoryTopK;
     private final int semanticMemoryMaxContextChars;
     private final double semanticMemoryMinScore;
+    private final AiKernelSemanticMemoryAccessPolicy semanticMemoryAccessPolicy;
 
     public AiKernelService(
             ModelRouter modelRouter,
             MissionIntelligenceService missionIntelligenceService,
             MissionOrganizationService organizationService
     ) {
-        this(modelRouter, missionIntelligenceService, organizationService, null, null, null, false, 5, 4_000, 0.25);
+        this(modelRouter, missionIntelligenceService, organizationService, null, null, null, false, 5, 4_000, 0.25, "");
     }
 
     public AiKernelService(
@@ -59,7 +60,24 @@ public class AiKernelService {
             MissionOrganizationService organizationService,
             EnterpriseService enterpriseService
     ) {
-        this(modelRouter, missionIntelligenceService, organizationService, enterpriseService, null, null, false, 5, 4_000, 0.25);
+        this(modelRouter, missionIntelligenceService, organizationService, enterpriseService, null, null, false, 5, 4_000, 0.25, "");
+    }
+
+    public AiKernelService(
+            ModelRouter modelRouter,
+            MissionIntelligenceService missionIntelligenceService,
+            MissionOrganizationService organizationService,
+            EnterpriseService enterpriseService,
+            MemoryServiceClient memoryServiceClient,
+            MeterRegistry meterRegistry,
+            boolean semanticMemoryEnabled,
+            int semanticMemoryTopK,
+            int semanticMemoryMaxContextChars,
+            double semanticMemoryMinScore
+    ) {
+        this(modelRouter, missionIntelligenceService, organizationService, enterpriseService,
+                memoryServiceClient, meterRegistry, semanticMemoryEnabled, semanticMemoryTopK,
+                semanticMemoryMaxContextChars, semanticMemoryMinScore, "");
     }
 
     @Autowired
@@ -73,7 +91,8 @@ public class AiKernelService {
             @Value("${orynx.ai.kernel.semantic-memory.enabled:false}") boolean semanticMemoryEnabled,
             @Value("${orynx.ai.kernel.semantic-memory.top-k:5}") int semanticMemoryTopK,
             @Value("${orynx.ai.kernel.semantic-memory.max-context-chars:4000}") int semanticMemoryMaxContextChars,
-            @Value("${orynx.ai.kernel.semantic-memory.min-score:0.25}") double semanticMemoryMinScore
+            @Value("${orynx.ai.kernel.semantic-memory.min-score:0.25}") double semanticMemoryMinScore,
+            @Value("${orynx.ai.kernel.semantic-memory.allowed-org-ref-ids:}") String semanticMemoryAllowedOrgRefIds
     ) {
         this.modelRouter = modelRouter;
         this.missionIntelligenceService = missionIntelligenceService;
@@ -85,6 +104,7 @@ public class AiKernelService {
         this.semanticMemoryTopK = Math.max(1, Math.min(semanticMemoryTopK, 50));
         this.semanticMemoryMaxContextChars = Math.max(128, Math.min(semanticMemoryMaxContextChars, 16_000));
         this.semanticMemoryMinScore = Math.max(-1.0, Math.min(semanticMemoryMinScore, 1.0));
+        this.semanticMemoryAccessPolicy = new AiKernelSemanticMemoryAccessPolicy(semanticMemoryAllowedOrgRefIds);
     }
 
     public List<ModelDescriptor> listAvailableModels() {
@@ -196,22 +216,24 @@ public class AiKernelService {
     private SemanticMemoryRetrievalSummary retrieveSemanticMemoryIfEnabled(
             Long userId, String orgKey, String redactedIntent
     ) {
-        if (!semanticMemoryEnabled) {
-            return null;
-        }
-        Long orgRefId = null;
-        if (orgKey != null && !orgKey.isBlank()) {
-            if (enterpriseService == null) {
-                recordSemanticOutcome("auth_denied");
-                throw new UnauthorizedException("EnterpriseService unavailable for semantic memory org verification");
+        AiKernelSemanticMemoryAccessPolicy.AccessDecision decision =
+                semanticMemoryAccessPolicy.evaluate(semanticMemoryEnabled, userId, orgKey, enterpriseService);
+        if (!decision.allowed()) {
+            switch (decision.reason()) {
+                case FEATURE_DISABLED -> {
+                    return null;
+                }
+                case MISSING_USER, ENTERPRISE_UNAVAILABLE, ORG_UNAUTHORIZED_OR_INACTIVE -> {
+                    recordSemanticOutcome("auth_denied");
+                    throw new UnauthorizedException("Organization authorization failed for semantic memory");
+                }
+                default -> {
+                    recordSemanticOutcome("org_denied");
+                    return null;
+                }
             }
-            try {
-                orgRefId = enterpriseService.resolveOrgForCreate(userId, orgKey.trim());
-            } catch (UnauthorizedException ex) {
-                recordSemanticOutcome("auth_denied");
-                throw ex;
-            }
         }
+        Long orgRefId = decision.authorizedOrgRefId();
         if (memoryServiceClient == null) {
             recordSemanticOutcome("degraded");
             recordMetricCounter("orynx.ai.kernel.semantic_memory.graceful_degradations.total", 1.0);

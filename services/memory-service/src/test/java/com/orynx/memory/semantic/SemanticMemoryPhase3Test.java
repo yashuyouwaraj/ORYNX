@@ -178,6 +178,7 @@ class SemanticMemoryPhase3Test {
         SemanticMemoryProperties props = new SemanticMemoryProperties();
         props.setEnabled(true);
         props.setVectorDimensions(3);
+        props.setAllowedOrgRefIds(List.of("100"));
         when(embedder.isAvailable()).thenReturn(true);
         when(embedder.providerName()).thenReturn("test-provider");
         when(embedder.modelName()).thenReturn("test-model");
@@ -193,7 +194,7 @@ class SemanticMemoryPhase3Test {
         long now = System.currentTimeMillis();
         // 1. Outbox orphan cleanup when authoritative PG row vanished
         MemoryVectorOutboxEntry orphan = MemoryVectorOutboxEntry.builder()
-                .id(1L).eventId("ev-1").memoryId(999L).userId(7L).operation("UPSERT")
+                .id(1L).eventId("ev-1").memoryId(999L).userId(7L).orgRefId(100L).operation("UPSERT")
                 .status("PENDING").attempts(0).nextAttemptAt(now - 10).createdAt(now).updatedAt(now).build();
         when(outboxRepo.findDueBatch(anyInt(), anyLong(), any(Pageable.class))).thenReturn(List.of(orphan));
         when(memRepo.findByIdAndUserId(999L, 7L)).thenReturn(Optional.empty());

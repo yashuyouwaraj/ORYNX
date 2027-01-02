@@ -46,6 +46,7 @@ class SemanticMemoryPhase399RemediationTest {
 
         SemanticMemoryProperties props = new SemanticMemoryProperties();
         props.setEnabled(true);
+        props.setAllowedOrgRefIds(List.of("100"));
         SemanticMemoryService svc = new SemanticMemoryService(memRepo, outboxRepo, embedder, store, props, null);
         ReflectionTestUtils.setField(svc, "ownershipVerifier", verifier);
 
@@ -180,8 +181,10 @@ class SemanticMemoryPhase399RemediationTest {
         SemanticMemoryProperties props = new SemanticMemoryProperties();
         props.setEnabled(true);
         props.setOutboxMaxAttempts(3);
+        props.setAllowedOrgRefIds(List.of("100"));
         when(embedder.isAvailable()).thenReturn(true);
         when(store.isConfigured()).thenReturn(true);
+        when(verifier.resolveAuthorizedOrgRefId(7L, null, 100L, null)).thenReturn(100L);
 
         SemanticMemoryService svc = new SemanticMemoryService(memRepo, outboxRepo, embedder, store, props, metrics);
         ReflectionTestUtils.setField(svc, "ownershipVerifier", verifier);

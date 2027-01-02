@@ -50,6 +50,7 @@ public class SemanticMemoryService {
     private final SemanticMemoryProperties properties;
     private final MemoryMetrics memoryMetrics;
     private final String instanceWorkerId;
+    private final SemanticMemoryOrganizationAccessPolicy accessPolicy;
 
     @Autowired(required = false)
     private com.orynx.memory.security.ScopeOwnershipVerifier ownershipVerifier;
@@ -72,6 +73,11 @@ public class SemanticMemoryService {
         this.properties = properties;
         this.memoryMetrics = memoryMetrics;
         this.instanceWorkerId = "memory-worker-" + UUID.randomUUID().toString().substring(0, 8);
+        this.accessPolicy = new SemanticMemoryOrganizationAccessPolicy(properties, null);
+    }
+
+    boolean isIndexerEnabled() {
+        return properties.isEnabled() && properties.isIndexerEnabled();
     }
 
     String resolveWorkerId() {
@@ -118,6 +124,15 @@ public class SemanticMemoryService {
             }
             boolean previouslyIndexed = "INDEXED".equals(entry.getEmbeddingStatus()) || entry.getIndexedAt() != null;
             if (!previouslyIndexed) {
+                return;
+            }
+        } else if ("UPSERT".equals(op)) {
+            if (!accessPolicy.isOrgAllowlisted(entry.getOrgRefId())) {
+                return;
+            }
+        } else {
+            boolean previouslyIndexed = "INDEXED".equals(entry.getEmbeddingStatus()) || entry.getIndexedAt() != null;
+            if (!previouslyIndexed && !accessPolicy.isOrgAllowlisted(entry.getOrgRefId())) {
                 return;
             }
         }
@@ -191,6 +206,21 @@ public class SemanticMemoryService {
                         }
                         processed++;
                     }
+                    continue;
+                }
+
+                var workerDecision = accessPolicy.evaluateWorkerUpsert(
+                        item.getUserId(), entry.getOrgRefId(), item.getOrgRefId(), ownershipVerifier);
+                if (!workerDecision.allowed()) {
+                    recordSemanticAuthDenial("index");
+                    finalizeFailedFenced(
+                            item,
+                            claimGen,
+                            System.currentTimeMillis(),
+                            "Organization not eligible for semantic indexing",
+                            false,
+                            maxAttempts
+                    );
                     continue;
                 }
 
@@ -405,18 +435,19 @@ public class SemanticMemoryService {
             throw new EmbeddingException(EmbeddingException.ErrorCategory.UNAVAILABLE, false,
                     "Semantic memory search unavailable: live embedding provider or Qdrant is not configured");
         }
-        // Never trust a client-supplied orgRefId without authoritative membership verification.
-        if (request.orgRefId() != null) {
-            if (ownershipVerifier == null) {
-                recordSemanticAuthDenial("search");
-                throw new UnauthorizedException("Organization verification unavailable (fail closed)");
-            }
-            try {
-                ownershipVerifier.resolveAuthorizedOrgRefId(userId, null, request.orgRefId(), bearerToken);
-            } catch (UnauthorizedException ex) {
-                recordSemanticAuthDenial("search");
-                throw ex;
-            }
+        Long authorizedOrgRefId;
+        try {
+            authorizedOrgRefId = accessPolicy.requireAllowed(
+                    SemanticMemoryOrganizationAccessPolicy.Operation.SEARCH,
+                    userId,
+                    null,
+                    request.orgRefId(),
+                    bearerToken,
+                    ownershipVerifier
+            );
+        } catch (UnauthorizedException ex) {
+            recordSemanticAuthDenial("search");
+            throw ex;
         }
 
         int topK = request.topK() != null
@@ -441,7 +472,7 @@ public class SemanticMemoryService {
 
         VectorStore.VectorSearchFilter filter = new VectorStore.VectorSearchFilter(
                 userId,
-                request.orgRefId(),
+                authorizedOrgRefId,
                 request.scope() != null ? request.scope().name() : null,
                 request.scopeKey(),
                 request.missionId(),
@@ -465,20 +496,20 @@ public class SemanticMemoryService {
         String requestedMissionId = (request.missionId() != null && !request.missionId().isBlank())
                 ? request.missionId().trim() : null;
         String queryLower = request.query().trim().toLowerCase(Locale.ROOT);
-        List<Map.Entry<VectorStore.VectorSearchHit, MemoryEntry>> candidates = new ArrayList<>();
+        List<SemanticSearchResultItem> verified = new ArrayList<>();
         Set<Long> seenIds = new HashSet<>();
-        Set<Long> candidateOrgIds = new LinkedHashSet<>();
 
         for (VectorStore.VectorSearchHit hit : hits) {
             if (!seenIds.add(hit.memoryId())) {
                 continue;
             }
-            // Authoritative PostgreSQL re-verification: enforces ownership, orgRefId, expiry, and deletion.
+            // Authoritative PostgreSQL re-verification: enforces ownership, orgRefId, allowlist, expiry, and deletion.
             MemoryEntry entry = memoryRepository.findByIdAndUserId(hit.memoryId(), userId).orElse(null);
             if (entry == null) {
                 continue;
             }
-            if (request.orgRefId() != null && !Objects.equals(request.orgRefId(), entry.getOrgRefId())) {
+            if (!Objects.equals(authorizedOrgRefId, entry.getOrgRefId())
+                    || !accessPolicy.isOrgAllowlisted(entry.getOrgRefId())) {
                 continue;
             }
             if (entry.getExpiresAt() != null && entry.getExpiresAt() <= now) {
@@ -502,28 +533,6 @@ public class SemanticMemoryService {
             // Authoritative missionId post-verification (never trust Qdrant metadata alone).
             if (requestedMissionId != null
                     && !requestedMissionId.equals(extractAuthoritativeMissionId(entry))) {
-                continue;
-            }
-            if (request.orgRefId() == null && entry.getOrgRefId() != null) {
-                candidateOrgIds.add(entry.getOrgRefId());
-            }
-            candidates.add(Map.entry(hit, entry));
-        }
-
-        // Batch-verify every distinct non-null orgRefId on null-orgRefId searches (1 RPC, fail closed).
-        Set<Long> authorizedOrgIds = Set.of();
-        if (request.orgRefId() == null && !candidateOrgIds.isEmpty()) {
-            authorizedOrgIds = ownershipVerifier != null
-                    ? ownershipVerifier.filterAuthorizedOrgRefIds(userId, candidateOrgIds, bearerToken)
-                    : Set.of();
-        }
-
-        List<SemanticSearchResultItem> verified = new ArrayList<>();
-        for (Map.Entry<VectorStore.VectorSearchHit, MemoryEntry> pair : candidates) {
-            VectorStore.VectorSearchHit hit = pair.getKey();
-            MemoryEntry entry = pair.getValue();
-            if (request.orgRefId() == null && entry.getOrgRefId() != null
-                    && !authorizedOrgIds.contains(entry.getOrgRefId())) {
                 continue;
             }
             Map<String, Object> valueMap = parseJsonMap(entry.getValueJson());
@@ -577,7 +586,7 @@ public class SemanticMemoryService {
         String bearerToken = MemoryUserContext.getBearerToken();
         Long authorizedOrgRefId = requireAuthorizedOrgRefId(userId, orgKey, assertedOrgRefId, bearerToken);
         return new SemanticIndexStatusResponse(
-                properties.isEnabled(),
+                properties.isEnabled() && accessPolicy.isOrgAllowlisted(authorizedOrgRefId),
                 embeddingProvider.isAvailable(),
                 embeddingProvider.providerName(),
                 embeddingProvider.modelName(),
@@ -635,10 +644,19 @@ public class SemanticMemoryService {
     public ReindexResponse reindexCurrentUser(String orgKey, Long assertedOrgRefId) {
         Long userId = MemoryUserContext.getUserId();
         String bearerToken = MemoryUserContext.getBearerToken();
-        Long authorizedOrgRefId = requireAuthorizedOrgRefId(userId, orgKey, assertedOrgRefId, bearerToken);
-        if (!properties.isEnabled()) {
-            throw new EmbeddingException(EmbeddingException.ErrorCategory.UNAVAILABLE, false,
-                    "Semantic memory is disabled");
+        Long authorizedOrgRefId;
+        try {
+            authorizedOrgRefId = accessPolicy.requireAllowed(
+                    SemanticMemoryOrganizationAccessPolicy.Operation.REINDEX,
+                    userId,
+                    orgKey,
+                    assertedOrgRefId,
+                    bearerToken,
+                    ownershipVerifier
+            );
+        } catch (UnauthorizedException ex) {
+            recordSemanticAuthDenial("reindex");
+            throw ex;
         }
         long now = System.currentTimeMillis();
         int queued = 0;
@@ -673,7 +691,20 @@ public class SemanticMemoryService {
     public boolean replayDeadLetterForCurrentUser(long outboxId, String orgKey, Long assertedOrgRefId) {
         Long userId = MemoryUserContext.getUserId();
         String bearerToken = MemoryUserContext.getBearerToken();
-        Long authorizedOrgRefId = requireAuthorizedOrgRefId(userId, orgKey, assertedOrgRefId, bearerToken);
+        Long authorizedOrgRefId;
+        try {
+            authorizedOrgRefId = accessPolicy.requireAllowed(
+                    SemanticMemoryOrganizationAccessPolicy.Operation.REPLAY_DEAD_LETTER,
+                    userId,
+                    orgKey,
+                    assertedOrgRefId,
+                    bearerToken,
+                    ownershipVerifier
+            );
+        } catch (UnauthorizedException ex) {
+            recordSemanticAuthDenial("replay");
+            throw ex;
+        }
         int updated = outboxRepository.replayDeadLetter(outboxId, userId, authorizedOrgRefId, System.currentTimeMillis());
         if (updated > 0) {
             log.info("Replayed dead-letter outbox entry: outboxId={}, userId={}, orgRefId={}",

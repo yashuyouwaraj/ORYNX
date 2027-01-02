@@ -177,6 +177,7 @@ public class SemanticMemoryFullRealInfraE2ETest {
                             "orynx.observability.metrics.enabled=false",
                             "orynx.memory.semantic.enabled=true",
                             "orynx.memory.semantic.indexer-enabled=false",
+                            "orynx.memory.semantic.allowed-org-ref-ids=1001,2002",
                             "orynx.memory.semantic.embedding-provider=local",
                             "orynx.memory.semantic.embedding-base-url=" + EMBED_URL,
                             "orynx.memory.semantic.embedding-local-allowed-origins=" + EMBED_ORIGINS,

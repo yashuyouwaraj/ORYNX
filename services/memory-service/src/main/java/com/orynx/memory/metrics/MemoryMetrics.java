@@ -171,7 +171,7 @@ public class MemoryMetrics {
         if (meterRegistry == null) {
             return;
         }
-        String opTag = Set.of("search", "reindex", "status", "replay").contains(operation) ? operation : "other";
+        String opTag = Set.of("search", "reindex", "status", "replay", "index").contains(operation) ? operation : "other";
         Counter.builder("orynx.memory.semantic.auth_denials.total")
                 .tag("operation", opTag)
                 .description("Semantic memory authorization denials by bounded operation")

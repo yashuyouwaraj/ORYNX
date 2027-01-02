@@ -30,24 +30,23 @@ class SemanticMemoryPhase34SecurityTest {
     }
 
     @Test
-    void nullOrgSearchBatchFiltersSuspendedRevokedCrossOrgAndPreservesLegacyAndActive() {
+    void nullOrgSearchFailsClosedAndNeverCallsQdrantWhenOrgMissingOrUnverified() {
         MemoryEntryRepository memoryRepo = mock(MemoryEntryRepository.class);
-        MemoryVectorOutboxRepository outboxRepo = mock(MemoryVectorOutboxRepository.class);
         EmbeddingProvider embedder = mock(EmbeddingProvider.class);
         VectorStore vectorStore = mock(VectorStore.class);
         ScopeOwnershipVerifier verifier = mock(ScopeOwnershipVerifier.class);
 
         SemanticMemoryService svc = new SemanticMemoryService(
-                memoryRepo, outboxRepo, embedder, vectorStore, enabledProps(), null);
+                memoryRepo, mock(MemoryVectorOutboxRepository.class), embedder, vectorStore, enabledProps(), null);
         ReflectionTestUtils.setField(svc, "ownershipVerifier", verifier);
 
         when(embedder.isAvailable()).thenReturn(true);
         when(embedder.providerName()).thenReturn("stub");
         when(embedder.modelName()).thenReturn("stub-model");
-        when(embedder.embed(anyString())).thenReturn(new float[]{1f, 0f});
+        when(embedder.embedQuery(anyString())).thenReturn(new float[]{1f, 0f});
         when(vectorStore.isConfigured()).thenReturn(true);
         when(vectorStore.search(any(), any(), anyInt(), anyDouble())).thenReturn(List.of(
-                new VectorStore.VectorSearchHit("p1", 1L, 0.95, Map.of()), // active org 100
+                new VectorStore.VectorSearchHit("p1", 1L, 0.95, Map.of()), // active allowlisted org 100
                 new VectorStore.VectorSearchHit("p2", 2L, 0.90, Map.of()), // suspended org 200
                 new VectorStore.VectorSearchHit("p3", 3L, 0.85, Map.of()), // revoked org 300
                 new VectorStore.VectorSearchHit("p4", 4L, 0.80, Map.of()), // legacy null org
@@ -63,21 +62,20 @@ class SemanticMemoryPhase34SecurityTest {
         when(memoryRepo.findByIdAndUserId(5L, 7L)).thenReturn(Optional.empty());
         when(memoryRepo.findByIdAndUserId(6L, 7L)).thenReturn(Optional.of(entry(6L, 7L, 100L, now - 1_000)));
 
-        // Only org 100 is authorized and active.
-        when(verifier.filterAuthorizedOrgRefIds(eq(7L), eq(Set.of(100L, 200L, 300L)), eq("tok")))
-                .thenReturn(Set.of(100L));
+        // Null orgRefId resolving to authorized allowlisted org 100 strictly isolates to org 100.
+        when(verifier.resolveAuthorizedOrgRefId(eq(7L), isNull(), isNull(), eq("tok"))).thenReturn(100L);
 
         MemoryUserContext.set(7L, "tok");
         SemanticSearchResponse resp = svc.search(new SemanticSearchRequest(
                 "rollback policy", null, null, null, null, null, null, 10, 0.1, false));
 
         assertThat(resp.results()).extracting(SemanticMemoryDtos.SemanticSearchResultItem::memoryId)
-                .containsExactly(1L, 4L);
-        verify(verifier, times(1)).filterAuthorizedOrgRefIds(eq(7L), eq(Set.of(100L, 200L, 300L)), eq("tok"));
+                .containsExactly(1L);
+        verify(verifier, times(1)).resolveAuthorizedOrgRefId(eq(7L), isNull(), isNull(), eq("tok"));
     }
 
     @Test
-    void nullOrgSearchFailsClosedWhenVerifierUnavailableAndDropsOrgScopedEntries() {
+    void nullOrgSearchFailsClosedWhenVerifierUnavailableOrOrgUnresolved() {
         MemoryEntryRepository memoryRepo = mock(MemoryEntryRepository.class);
         EmbeddingProvider embedder = mock(EmbeddingProvider.class);
         VectorStore vectorStore = mock(VectorStore.class);
@@ -88,25 +86,17 @@ class SemanticMemoryPhase34SecurityTest {
         when(embedder.isAvailable()).thenReturn(true);
         when(embedder.providerName()).thenReturn("stub");
         when(embedder.modelName()).thenReturn("stub-model");
-        when(embedder.embed(anyString())).thenReturn(new float[]{1f, 0f});
         when(vectorStore.isConfigured()).thenReturn(true);
-        when(vectorStore.search(any(), any(), anyInt(), anyDouble())).thenReturn(List.of(
-                new VectorStore.VectorSearchHit("p1", 1L, 0.9, Map.of()),
-                new VectorStore.VectorSearchHit("p2", 2L, 0.8, Map.of())
-        ));
-        when(memoryRepo.findByIdAndUserId(1L, 7L)).thenReturn(Optional.of(entry(1L, 7L, 100L, null)));
-        when(memoryRepo.findByIdAndUserId(2L, 7L)).thenReturn(Optional.of(entry(2L, 7L, null, null)));
 
         MemoryUserContext.set(7L, "tok");
-        SemanticSearchResponse resp = svc.search(new SemanticSearchRequest(
-                "policy", null, null, null, null, null, null, 10, 0.1, false));
-        assertThat(resp.results()).extracting(SemanticMemoryDtos.SemanticSearchResultItem::memoryId)
-                .containsExactly(2L);
-
-        // Explicit orgRefId without verifier must fail closed.
+        // Both null and explicit orgRefId without verifier fail closed BEFORE Qdrant access.
+        assertThatThrownBy(() -> svc.search(new SemanticSearchRequest(
+                "policy", null, null, null, null, null, null, 10, 0.1, false)))
+                .isInstanceOf(UnauthorizedException.class);
         assertThatThrownBy(() -> svc.search(new SemanticSearchRequest(
                 "policy", 100L, null, null, null, null, null, 10, 0.1, false)))
                 .isInstanceOf(UnauthorizedException.class);
+        verify(vectorStore, never()).search(any(), any(), anyInt(), anyDouble());
     }
 
     @Test
@@ -151,6 +141,7 @@ class SemanticMemoryPhase34SecurityTest {
         SemanticMemoryProperties p = new SemanticMemoryProperties();
         p.setEnabled(true);
         p.setQdrantApiKey("unit-test-key");
+        p.setAllowedOrgRefIds(List.of("100"));
         return p;
     }
 
