@@ -42,6 +42,9 @@ public class AuthSchemaInvariantVerifier implements ApplicationRunner {
         verifyIdentityOrDefault("auth_role_audit", "id", violations);
         verifyIndexColumns("auth_login_attempts", "idx_auth_login_attempts_expires", List.of("expires_at"), violations);
         verifyIndexColumns("auth_revoked_tokens", "idx_auth_revoked_tokens_expires", List.of("expires_at"), violations);
+        for (String ssoTable : List.of("sso_oidc_providers", "scim_tokens", "scim_groups", "scim_users", "scim_audit_events")) {
+            verifyIdentityOrDefault(ssoTable, "id", violations);
+        }
 
         if (!violations.isEmpty()) {
             String message = "auth-service PostgreSQL schema invariant verification failed: " + String.join("; ", violations);

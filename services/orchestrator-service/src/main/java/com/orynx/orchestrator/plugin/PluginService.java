@@ -204,6 +204,43 @@ public class PluginService {
         return toResponse(plugin, inst);
     }
 
+    /**
+     * Authoritative pre-execution governance check for plugin invocations.
+     * Blocks inactive/uninstalled/revoked plugins, cross-org access, and unauthorized external actions.
+     */
+    @Transactional
+    public PluginResponse assertPluginExecutable(
+            Long userId, String rawKey, String orgKey, boolean requiresExternalAction
+    ) {
+        requireUser(userId);
+        String key = PluginManifestValidator.validateKey(rawKey);
+        Long orgRefId = resolveOptionalOrg(userId, orgKey);
+        PluginInstallationEntity inst = installationRepository
+                .findByPluginKeyAndUserIdAndOrgRefId(key, userId, orgRefId)
+                .orElseThrow(() -> new UnauthorizedException("Plugin is not installed: " + key));
+        PluginEntity plugin = pluginRepository.findById(inst.getPluginId())
+                .orElseThrow(() -> new UnauthorizedException("Plugin record missing: " + key));
+        verifyVisibilityAccess(userId, plugin);
+        if (!"ACTIVE".equals(plugin.getStatus())) {
+            audit(key, plugin.getVersion(), userId, orgRefId, "EXECUTE_CHECK", "DENIED",
+                    "Plugin status=" + plugin.getStatus());
+            throw new UnauthorizedException("Plugin is not active globally: " + key);
+        }
+        if (!"ACTIVE".equals(inst.getStatus())) {
+            audit(key, inst.getPluginVersion(), userId, orgRefId, "EXECUTE_CHECK", "DENIED",
+                    "Installation status=" + inst.getStatus());
+            throw new UnauthorizedException("Plugin installation is not ACTIVE: " + key);
+        }
+        if (requiresExternalAction && !inst.isExternalActionsAuthorized()) {
+            audit(key, inst.getPluginVersion(), userId, orgRefId, "EXECUTE_CHECK", "DENIED",
+                    "External actions not authorized");
+            throw new UnauthorizedException("External actions are not authorized for plugin: " + key);
+        }
+        audit(key, inst.getPluginVersion(), userId, orgRefId, "EXECUTE_CHECK", "SUCCESS",
+                "Authorized (external=" + requiresExternalAction + ")");
+        return toResponse(plugin, inst);
+    }
+
     @Transactional(readOnly = true)
     public List<PluginAuditResponse> listAudit(Long userId, String rawKey) {
         requireUser(userId);

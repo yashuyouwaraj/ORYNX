@@ -2,16 +2,18 @@ package com.orynx.orchestrator.ai.kernel;
 
 import com.orynx.orchestrator.agent.AgentValidationException;
 import com.orynx.orchestrator.common.exception.UnauthorizedException;
+import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.*;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Bounded continuous-mission controller layered over existing scheduling semantics (NO Temporal).
+ * Durable PostgreSQL-backed bounded continuous-mission controller (NO Temporal).
  * Enforces explicit maxRuns, deadline, idempotent trigger keys, pause, resume, and cancel.
  */
 @Service
+@RequiredArgsConstructor
 public class ContinuousMissionService {
 
     public record ContinuousMissionState(
@@ -25,63 +27,79 @@ public class ContinuousMissionService {
             String lastIdempotencyKey
     ) {}
 
-    private final Map<String, ContinuousMissionState> store = new ConcurrentHashMap<>();
+    private final ContinuousMissionRepository repository;
 
+    @Transactional
     public ContinuousMissionState create(Long userId, String missionId, String cron, int maxRuns, Long deadlineAt) {
         requireUser(userId);
         if (missionId == null || missionId.isBlank() || cron == null || cron.isBlank()) {
             throw new AgentValidationException("missionId and cronExpression are required");
         }
+        String trimmedId = missionId.trim();
+        Optional<ContinuousMissionEntity> existing = repository.findByMissionId(trimmedId);
+        if (existing.isPresent()) {
+            if (!Objects.equals(existing.get().getUserId(), userId)) {
+                throw new UnauthorizedException("Access denied for continuous mission: " + trimmedId);
+            }
+            return toState(existing.get());
+        }
+        long now = System.currentTimeMillis();
         int boundedMax = Math.max(1, Math.min(maxRuns, 10_000));
-        ContinuousMissionState state = new ContinuousMissionState(
-                missionId.trim(), userId, cron.trim(), boundedMax, 0, deadlineAt, "ACTIVE", null);
-        store.put(missionId.trim(), state);
-        return state;
+        ContinuousMissionEntity saved = repository.save(ContinuousMissionEntity.builder()
+                .missionId(trimmedId)
+                .userId(userId)
+                .cronExpression(cron.trim())
+                .maxRuns(boundedMax)
+                .runsCompleted(0)
+                .deadlineAt(deadlineAt)
+                .status("ACTIVE")
+                .createdAt(now)
+                .updatedAt(now)
+                .build());
+        return toState(saved);
     }
 
+    @Transactional
     public ContinuousMissionState triggerTick(Long userId, String missionId, String idempotencyKey) {
-        ContinuousMissionState cur = requireOwned(userId, missionId);
-        if (!"ACTIVE".equals(cur.status())) {
-            throw new AgentValidationException("Cannot trigger continuous mission in state: " + cur.status());
+        ContinuousMissionEntity cur = requireOwned(userId, missionId);
+        if (!"ACTIVE".equals(cur.getStatus())) {
+            throw new AgentValidationException("Cannot trigger continuous mission in state: " + cur.getStatus());
         }
-        if (idempotencyKey != null && idempotencyKey.equals(cur.lastIdempotencyKey())) {
-            return cur; // Idempotent no-op
+        if (idempotencyKey != null && idempotencyKey.equals(cur.getLastIdempotencyKey())) {
+            return toState(cur);
         }
-        if (cur.deadlineAt() != null && System.currentTimeMillis() > cur.deadlineAt()) {
-            ContinuousMissionState expired = new ContinuousMissionState(
-                    cur.missionId(), cur.userId(), cur.cronExpression(), cur.maxRuns(),
-                    cur.runsCompleted(), cur.deadlineAt(), "EXPIRED", cur.lastIdempotencyKey());
-            store.put(cur.missionId(), expired);
-            return expired;
+        long now = System.currentTimeMillis();
+        if (cur.getDeadlineAt() != null && now > cur.getDeadlineAt()) {
+            cur.setStatus("EXPIRED");
+            cur.setUpdatedAt(now);
+            return toState(repository.save(cur));
         }
-        int nextRuns = cur.runsCompleted() + 1;
-        String nextStatus = nextRuns >= cur.maxRuns() ? "COMPLETED" : "ACTIVE";
-        ContinuousMissionState updated = new ContinuousMissionState(
-                cur.missionId(), cur.userId(), cur.cronExpression(), cur.maxRuns(),
-                nextRuns, cur.deadlineAt(), nextStatus, idempotencyKey);
-        store.put(cur.missionId(), updated);
-        return updated;
+        int nextRuns = cur.getRunsCompleted() + 1;
+        cur.setRunsCompleted(nextRuns);
+        cur.setLastIdempotencyKey(idempotencyKey);
+        if (nextRuns >= cur.getMaxRuns()) {
+            cur.setStatus("COMPLETED");
+        }
+        cur.setUpdatedAt(now);
+        return toState(repository.save(cur));
     }
 
+    @Transactional
     public ContinuousMissionState transition(Long userId, String missionId, String targetStatus) {
-        ContinuousMissionState cur = requireOwned(userId, missionId);
-        if ("CANCELLED".equals(cur.status()) || "COMPLETED".equals(cur.status()) || "EXPIRED".equals(cur.status())) {
-            throw new AgentValidationException("Cannot transition terminal continuous mission: " + cur.status());
+        ContinuousMissionEntity cur = requireOwned(userId, missionId);
+        if ("CANCELLED".equals(cur.getStatus()) || "COMPLETED".equals(cur.getStatus()) || "EXPIRED".equals(cur.getStatus())) {
+            throw new AgentValidationException("Cannot transition terminal continuous mission: " + cur.getStatus());
         }
-        ContinuousMissionState next = new ContinuousMissionState(
-                cur.missionId(), cur.userId(), cur.cronExpression(), cur.maxRuns(),
-                cur.runsCompleted(), cur.deadlineAt(), targetStatus, cur.lastIdempotencyKey());
-        store.put(cur.missionId(), next);
-        return next;
+        cur.setStatus(targetStatus);
+        cur.setUpdatedAt(System.currentTimeMillis());
+        return toState(repository.save(cur));
     }
 
-    private ContinuousMissionState requireOwned(Long userId, String missionId) {
+    private ContinuousMissionEntity requireOwned(Long userId, String missionId) {
         requireUser(userId);
-        ContinuousMissionState state = store.get(missionId);
-        if (state == null) {
-            throw new NoSuchElementException("Continuous mission not found: " + missionId);
-        }
-        if (!Objects.equals(state.userId(), userId)) {
+        ContinuousMissionEntity state = repository.findByMissionId(missionId)
+                .orElseThrow(() -> new NoSuchElementException("Continuous mission not found: " + missionId));
+        if (!Objects.equals(state.getUserId(), userId)) {
             throw new UnauthorizedException("Access denied for continuous mission: " + missionId);
         }
         return state;
@@ -91,5 +109,12 @@ public class ContinuousMissionService {
         if (userId == null || userId <= 0) {
             throw new UnauthorizedException("Valid authenticated user context is required");
         }
+    }
+
+    private static ContinuousMissionState toState(ContinuousMissionEntity e) {
+        return new ContinuousMissionState(
+                e.getMissionId(), e.getUserId(), e.getCronExpression(), e.getMaxRuns(),
+                e.getRunsCompleted(), e.getDeadlineAt(), e.getStatus(), e.getLastIdempotencyKey()
+        );
     }
 }

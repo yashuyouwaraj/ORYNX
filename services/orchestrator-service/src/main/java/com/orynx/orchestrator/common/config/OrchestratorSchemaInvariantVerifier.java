@@ -55,7 +55,10 @@ public class OrchestratorSchemaInvariantVerifier implements ApplicationRunner {
                 "enterprise_organizations", "enterprise_workspaces", "enterprise_memberships",
                 "enterprise_policies", "enterprise_usage_records", "enterprise_audit_events",
                 "mission_artifacts", "capability_skills", "plugins",
-                "plugin_installations", "plugin_audit_events")) {
+                "plugin_installations", "plugin_audit_events",
+                "mission_debates", "mission_reflections", "agent_evolution_metrics",
+                "continuous_missions", "billing_subscriptions", "billing_webhook_events",
+                "user_notifications", "self_dev_proposals")) {
             verifyIdentityOrDefault(table, "id", violations);
         }
 
@@ -125,6 +128,22 @@ public class OrchestratorSchemaInvariantVerifier implements ApplicationRunner {
                 List.of("plugin_key", "version"), violations);
         verifyUniqueConstraint("plugin_audit_events", "uk_plugin_audit_event_id",
                 List.of("event_id"), violations);
+        verifyUniqueConstraint("mission_debates", "uk_mission_debates_did",
+                List.of("debate_id"), violations);
+        verifyUniqueConstraint("mission_reflections", "uk_mission_reflections_rid",
+                List.of("reflection_id"), violations);
+        verifyUniqueConstraint("agent_evolution_metrics", "uk_agent_evo_user_key",
+                List.of("user_id", "agent_key"), violations);
+        verifyUniqueConstraint("continuous_missions", "uk_continuous_missions_mid",
+                List.of("mission_id"), violations);
+        verifyUniqueConstraint("billing_subscriptions", "uk_billing_sub_org",
+                List.of("org_ref_id"), violations);
+        verifyUniqueConstraint("billing_webhook_events", "uk_billing_wh_prov_evt",
+                List.of("provider", "event_id"), violations);
+        verifyUniqueConstraint("user_notifications", "uk_user_notif_id",
+                List.of("notification_id"), violations);
+        verifyUniqueConstraint("self_dev_proposals", "uk_self_dev_prop_id",
+                List.of("proposal_id"), violations);
 
         // 3. Check constraints (token-normalized via pg_get_constraintdef)
         verifyCheckConstraintExists("workflows", "chk_workflows_max_conc", violations);

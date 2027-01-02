@@ -83,31 +83,38 @@ export default function TemplatesCatalogView() {
   useEffect(() => {
     if (!createOpen) return;
     const token = readAuthToken();
-    if (!token) {
-      setMyOrgs([]);
-      return;
-    }
     let cancelled = false;
-    setOrgsLoading(true);
-    setOrgsError(null);
-    getMyOrganizations(token)
-      .then((orgs) => {
-        if (cancelled) return;
-        setMyOrgs(orgs);
-        setSelectedOrgKey(
-          (prev) => resolveOrgSelectionState(orgs, prev).selectedOrgKey,
-        );
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        setMyOrgs([]);
-        setOrgsError(
-          err instanceof Error ? err.message : "Failed to load organizations.",
-        );
-      })
-      .finally(() => {
-        if (!cancelled) setOrgsLoading(false);
+    if (!token) {
+      void Promise.resolve().then(() => {
+        if (!cancelled) setMyOrgs([]);
       });
+      return () => {
+        cancelled = true;
+      };
+    }
+    void Promise.resolve().then(() => {
+      if (cancelled) return;
+      setOrgsLoading(true);
+      setOrgsError(null);
+      return getMyOrganizations(token)
+        .then((orgs) => {
+          if (cancelled) return;
+          setMyOrgs(orgs);
+          setSelectedOrgKey(
+            (prev) => resolveOrgSelectionState(orgs, prev).selectedOrgKey,
+          );
+        })
+        .catch((err) => {
+          if (cancelled) return;
+          setMyOrgs([]);
+          setOrgsError(
+            err instanceof Error ? err.message : "Failed to load organizations.",
+          );
+        })
+        .finally(() => {
+          if (!cancelled) setOrgsLoading(false);
+        });
+    });
     return () => {
       cancelled = true;
     };

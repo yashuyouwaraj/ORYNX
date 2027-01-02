@@ -1,16 +1,19 @@
 package com.orynx.orchestrator.notification;
 
 import com.orynx.orchestrator.common.exception.UnauthorizedException;
+import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.*;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Tenant-scoped notifications with deduplication.
+ * Durable PostgreSQL-backed tenant-scoped notifications with multi-instance deduplication.
  * External Slack/webhook adapters provide at-least-once delivery (never claims exactly-once).
  */
 @Service
+@RequiredArgsConstructor
 public class NotificationService {
 
     public record NotificationItem(
@@ -21,60 +24,86 @@ public class NotificationService {
             String severity,
             String title,
             String body,
+            String externalDeliveryStatus,
             Long readAt,
             long createdAt
     ) {}
 
-    private final Map<String, NotificationItem> store = new ConcurrentHashMap<>();
-    private final Set<String> seenDedupKeys = ConcurrentHashMap.newKeySet();
+    private final NotificationRepository notificationRepository;
 
+    @Transactional
     public NotificationItem emit(Long userId, Long orgRefId, String dedupKey, String severity, String title, String body) {
-        if (dedupKey != null && !dedupKey.isBlank()) {
-            String scoped = userId + ":" + dedupKey.trim();
-            if (!seenDedupKeys.add(scoped)) {
-                return store.values().stream()
-                        .filter(n -> Objects.equals(n.userId(), userId) && dedupKey.trim().equals(n.dedupKey()))
-                        .findFirst().orElse(null);
+        String normalizedDedup = (dedupKey != null && !dedupKey.isBlank()) ? dedupKey.trim() : null;
+        if (normalizedDedup != null) {
+            Optional<NotificationEntity> existing = notificationRepository.findByUserIdAndDedupKey(userId, normalizedDedup);
+            if (existing.isPresent()) {
+                return toItem(existing.get());
             }
         }
         String id = "ntf-" + UUID.randomUUID().toString().substring(0, 12);
-        NotificationItem item = new NotificationItem(
-                id, userId, orgRefId, dedupKey,
-                severity != null ? severity.toUpperCase(Locale.ROOT) : "INFO",
-                title, body, null, System.currentTimeMillis()
-        );
-        store.put(id, item);
-        return item;
+        String safeSev = normalizeSeverity(severity);
+        try {
+            NotificationEntity saved = notificationRepository.saveAndFlush(NotificationEntity.builder()
+                    .notificationId(id)
+                    .userId(userId)
+                    .orgRefId(orgRefId)
+                    .dedupKey(normalizedDedup)
+                    .severity(safeSev)
+                    .title(title != null ? title : "")
+                    .body(body != null ? body : "")
+                    .externalDeliveryStatus("NONE")
+                    .createdAt(System.currentTimeMillis())
+                    .build());
+            return toItem(saved);
+        } catch (DataIntegrityViolationException ex) {
+            if (normalizedDedup != null) {
+                return notificationRepository.findByUserIdAndDedupKey(userId, normalizedDedup)
+                        .map(NotificationService::toItem)
+                        .orElseThrow(() -> ex);
+            }
+            throw ex;
+        }
     }
 
+    @Transactional(readOnly = true)
     public List<NotificationItem> listForUser(Long userId) {
         requireUser(userId);
-        return store.values().stream()
-                .filter(n -> Objects.equals(n.userId(), userId))
-                .sorted(Comparator.comparingLong(NotificationItem::createdAt).reversed())
+        return notificationRepository.findByUserIdOrderByCreatedAtDescIdDesc(userId).stream()
+                .map(NotificationService::toItem)
                 .toList();
     }
 
+    @Transactional
     public NotificationItem markRead(Long userId, String notificationId) {
         requireUser(userId);
-        NotificationItem item = store.get(notificationId);
-        if (item == null) {
-            throw new NoSuchElementException("Notification not found: " + notificationId);
-        }
-        if (!Objects.equals(item.userId(), userId)) {
+        NotificationEntity entity = notificationRepository.findByNotificationId(notificationId)
+                .orElseThrow(() -> new NoSuchElementException("Notification not found: " + notificationId));
+        if (!Objects.equals(entity.getUserId(), userId)) {
             throw new UnauthorizedException("Access denied for notification: " + notificationId);
         }
-        NotificationItem updated = new NotificationItem(
-                item.notificationId(), item.userId(), item.orgRefId(), item.dedupKey(),
-                item.severity(), item.title(), item.body(), System.currentTimeMillis(), item.createdAt()
-        );
-        store.put(notificationId, updated);
-        return updated;
+        if (entity.getReadAt() == null) {
+            entity.setReadAt(System.currentTimeMillis());
+            entity = notificationRepository.save(entity);
+        }
+        return toItem(entity);
+    }
+
+    private static String normalizeSeverity(String raw) {
+        String s = raw != null ? raw.trim().toUpperCase(Locale.ROOT) : "INFO";
+        return Set.of("INFO", "WARN", "ERROR", "CRITICAL").contains(s) ? s : "INFO";
     }
 
     private static void requireUser(Long userId) {
         if (userId == null || userId <= 0) {
             throw new UnauthorizedException("Valid authenticated user context is required");
         }
+    }
+
+    private static NotificationItem toItem(NotificationEntity e) {
+        return new NotificationItem(
+                e.getNotificationId(), e.getUserId(), e.getOrgRefId(), e.getDedupKey(),
+                e.getSeverity(), e.getTitle(), e.getBody(), e.getExternalDeliveryStatus(),
+                e.getReadAt(), e.getCreatedAt()
+        );
     }
 }

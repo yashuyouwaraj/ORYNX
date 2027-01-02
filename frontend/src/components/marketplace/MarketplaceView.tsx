@@ -40,7 +40,13 @@ export default function MarketplaceView() {
   }, []);
 
   useEffect(() => {
-    void loadData();
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) void loadData();
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [loadData]);
 
   const handleInstall = async (plugin: PluginCatalogItem) => {

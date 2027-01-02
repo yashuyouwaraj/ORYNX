@@ -1,17 +1,20 @@
 package com.orynx.orchestrator.ai.kernel;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.orynx.orchestrator.agent.AgentValidationException;
 import com.orynx.orchestrator.common.exception.UnauthorizedException;
+import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.*;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Evidence-backed mission reflection & policy-controlled agent trust scoring.
+ * Durable PostgreSQL-backed evidence-backed mission reflection & policy-controlled agent trust scoring.
  * Never allows an agent to grant itself additional permissions or bypass governance.
  */
 @Service
+@RequiredArgsConstructor
 public class MissionReflectionService {
 
     public record ReflectionRequest(
@@ -34,8 +37,12 @@ public class MissionReflectionService {
             List<String> improvementProposals
     ) {}
 
-    private final Map<String, Double> trustScores = new ConcurrentHashMap<>();
+    private static final ObjectMapper MAPPER = new ObjectMapper();
 
+    private final MissionReflectionRepository reflectionRepository;
+    private final AgentEvolutionMetricRepository evolutionRepository;
+
+    @Transactional
     public ReflectionResult reflect(Long userId, ReflectionRequest req) {
         if (userId == null || userId <= 0) {
             throw new UnauthorizedException("Valid authenticated user context is required");
@@ -48,12 +55,33 @@ public class MissionReflectionService {
         boolean succeeded = "COMPLETED".equals(outcome) || "SUCCESS".equals(outcome);
         double quality = succeeded ? (evidence.isEmpty() ? 0.70 : 0.90) : 0.35;
 
-        String key = userId + ":" + (req.agentKey() != null ? req.agentKey().trim() : "default");
-        double prev = trustScores.getOrDefault(key, 0.50);
+        String agentKey = (req.agentKey() != null && !req.agentKey().isBlank()) ? req.agentKey().trim() : "default";
+        long now = System.currentTimeMillis();
+
+        AgentEvolutionMetricEntity metric = evolutionRepository.findByUserIdAndAgentKey(userId, agentKey)
+                .orElseGet(() -> AgentEvolutionMetricEntity.builder()
+                        .userId(userId)
+                        .agentKey(agentKey)
+                        .totalTasks(0)
+                        .succeededTasks(0)
+                        .failedTasks(0)
+                        .trustScore(0.50)
+                        .privilegeEscalationBlocked(true)
+                        .updatedAt(now)
+                        .build());
+
         double delta = succeeded ? 0.04 : -0.06;
-        // Trust score strictly bounded [0.0, 1.0]; never grants permissions automatically.
-        double updated = Math.max(0.0, Math.min(1.0, Math.round((prev + delta) * 100.0) / 100.0));
-        trustScores.put(key, updated);
+        double updatedTrust = Math.max(0.0, Math.min(1.0, Math.round((metric.getTrustScore() + delta) * 100.0) / 100.0));
+        metric.setTotalTasks(metric.getTotalTasks() + 1);
+        if (succeeded) {
+            metric.setSucceededTasks(metric.getSucceededTasks() + 1);
+        } else {
+            metric.setFailedTasks(metric.getFailedTasks() + 1);
+        }
+        metric.setTrustScore(updatedTrust);
+        metric.setPrivilegeEscalationBlocked(true);
+        metric.setUpdatedAt(now);
+        evolutionRepository.save(metric);
 
         List<String> lessons = new ArrayList<>();
         List<String> proposals = new ArrayList<>();
@@ -67,15 +95,38 @@ public class MissionReflectionService {
             proposals.add("DENIED: Autonomous permission escalation is prohibited; submit explicit admin/HITL request");
         }
 
+        String reflectionId = "ref-" + UUID.randomUUID().toString().substring(0, 8);
+        reflectionRepository.save(MissionReflectionEntity.builder()
+                .reflectionId(reflectionId)
+                .userId(userId)
+                .missionId(req.missionId().trim())
+                .outcome(outcome)
+                .qualityScore(quality)
+                .failureCategory(req.failureCategory())
+                .summary(String.join("; ", lessons))
+                .lessonsJson(toJson(lessons))
+                .proposalsJson(toJson(proposals))
+                .evidenceRefsJson(toJson(evidence))
+                .createdAt(now)
+                .build());
+
         return new ReflectionResult(
-                "ref-" + UUID.randomUUID().toString().substring(0, 8),
+                reflectionId,
                 req.missionId(),
                 outcome,
                 quality,
-                updated,
+                updatedTrust,
                 req.requestedPermissionEscalation(),
                 lessons,
                 proposals
         );
+    }
+
+    private static String toJson(Object obj) {
+        try {
+            return MAPPER.writeValueAsString(obj);
+        } catch (Exception ex) {
+            return "[]";
+        }
     }
 }

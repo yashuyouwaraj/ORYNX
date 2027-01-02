@@ -65,7 +65,13 @@ export default function ArtifactsView() {
   }, [missionFilter]);
 
   useEffect(() => {
-    void loadAll();
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) void loadAll();
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [loadAll]);
 
   const handleUpload = async (e: React.FormEvent) => {

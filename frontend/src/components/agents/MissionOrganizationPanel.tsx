@@ -113,11 +113,15 @@ export default function MissionOrganizationPanel({
   const [plan, setPlan] = useState<MissionOrganizationPlan | null>(null);
 
   useEffect(() => {
-    if (!authToken) {
-      setMyOrgs([]);
-      return;
-    }
     let cancelled = false;
+    if (!authToken) {
+      void Promise.resolve().then(() => {
+        if (!cancelled) setMyOrgs([]);
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
     getMyOrganizations(authToken)
       .then((orgs) => {
         if (cancelled) return;
@@ -165,37 +169,45 @@ export default function MissionOrganizationPanel({
   const activeExecutionId = selectedExecutionId ?? liveExecutionId;
 
   useEffect(() => {
-    if (!plan || !authToken) {
-      setIntelAssessment(null);
-      setIntelProposal(null);
-      setIntelError(null);
-      setIntelLoading(false);
-      return;
-    }
     let cancelled = false;
-    setIntelLoading(true);
-    setIntelError(null);
+    if (!plan || !authToken) {
+      void Promise.resolve().then(() => {
+        if (cancelled) return;
+        setIntelAssessment(null);
+        setIntelProposal(null);
+        setIntelError(null);
+        setIntelLoading(false);
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
     const taskStatuses: Record<string, string> = {};
     for (const [k, v] of Object.entries(liveTaskStatuses)) {
       taskStatuses[k] = v.status;
     }
-    assessMissionIntelligence(plan.missionId, { taskStatuses }, authToken)
-      .then((res) => {
-        if (!cancelled) setIntelAssessment(res);
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setIntelAssessment(null);
-          setIntelError(
-            err instanceof Error
-              ? err.message
-              : "Failed to load mission intelligence assessment.",
-          );
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setIntelLoading(false);
-      });
+    void Promise.resolve().then(() => {
+      if (cancelled) return;
+      setIntelLoading(true);
+      setIntelError(null);
+      return assessMissionIntelligence(plan.missionId, { taskStatuses }, authToken)
+        .then((res) => {
+          if (!cancelled) setIntelAssessment(res);
+        })
+        .catch((err) => {
+          if (!cancelled) {
+            setIntelAssessment(null);
+            setIntelError(
+              err instanceof Error
+                ? err.message
+                : "Failed to load mission intelligence assessment.",
+            );
+          }
+        })
+        .finally(() => {
+          if (!cancelled) setIntelLoading(false);
+        });
+    });
     return () => {
       cancelled = true;
     };
@@ -236,45 +248,57 @@ export default function MissionOrganizationPanel({
 
   useEffect(() => {
     const workflowId = materialized?.workflowId;
-    if (!plan || !workflowId || !activeExecutionId || !authToken) {
-      setDelegations([]);
-      setDelegationsError(null);
-      setDelegationsLoading(false);
-      return;
-    }
     let cancelled = false;
-    setDelegationsLoading(true);
-    setDelegationsError(null);
-    listMissionDelegations(plan.missionId, workflowId, activeExecutionId, authToken)
-      .then((records) => {
-        if (!cancelled) {
-          setDelegations(Array.isArray(records) ? records : []);
-        }
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setDelegations([]);
-          setDelegationsError(
-            err instanceof Error
-              ? err.message
-              : "Failed to load persisted delegations.",
-          );
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setDelegationsLoading(false);
+    if (!plan || !workflowId || !activeExecutionId || !authToken) {
+      void Promise.resolve().then(() => {
+        if (cancelled) return;
+        setDelegations([]);
+        setDelegationsError(null);
+        setDelegationsLoading(false);
       });
+      return () => {
+        cancelled = true;
+      };
+    }
+    void Promise.resolve().then(() => {
+      if (cancelled) return;
+      setDelegationsLoading(true);
+      setDelegationsError(null);
+      return listMissionDelegations(plan.missionId, workflowId, activeExecutionId, authToken)
+        .then((records) => {
+          if (!cancelled) {
+            setDelegations(Array.isArray(records) ? records : []);
+          }
+        })
+        .catch((err) => {
+          if (!cancelled) {
+            setDelegations([]);
+            setDelegationsError(
+              err instanceof Error
+                ? err.message
+                : "Failed to load persisted delegations.",
+            );
+          }
+        })
+        .finally(() => {
+          if (!cancelled) setDelegationsLoading(false);
+        });
+    });
     return () => {
       cancelled = true;
     };
   }, [authToken, plan, materialized?.workflowId, activeExecutionId, delegationRefreshSeq]);
 
   useEffect(() => {
-    if (!plan || !authToken) {
-      setAssessment(null);
-      return;
-    }
     let cancelled = false;
+    if (!plan || !authToken) {
+      void Promise.resolve().then(() => {
+        if (!cancelled) setAssessment(null);
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
     const taskStatuses: Record<string, string> = {};
     for (const [k, v] of Object.entries(liveTaskStatuses)) {
       taskStatuses[k] = v.status;

@@ -201,27 +201,30 @@ function WorkflowDesignerInner() {
     const token = readToken();
     if (!token || workflowId !== null) return;
     let cancelled = false;
-    setOrgsLoading(true);
-    setOrgsError(null);
-    getMyOrganizations(token)
-      .then((orgs) => {
-        if (cancelled) return;
-        setMyOrgs(orgs);
-        const state = resolveOrgSelectionState(orgs, "");
-        setSelectedOrgKey((prev) =>
-          resolveOrgSelectionState(orgs, prev).selectedOrgKey || state.selectedOrgKey,
-        );
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        setMyOrgs([]);
-        setOrgsError(
-          err instanceof Error ? err.message : "Failed to load organizations.",
-        );
-      })
-      .finally(() => {
-        if (!cancelled) setOrgsLoading(false);
-      });
+    void Promise.resolve().then(() => {
+      if (cancelled) return;
+      setOrgsLoading(true);
+      setOrgsError(null);
+      return getMyOrganizations(token)
+        .then((orgs) => {
+          if (cancelled) return;
+          setMyOrgs(orgs);
+          const state = resolveOrgSelectionState(orgs, "");
+          setSelectedOrgKey((prev) =>
+            resolveOrgSelectionState(orgs, prev).selectedOrgKey || state.selectedOrgKey,
+          );
+        })
+        .catch((err) => {
+          if (cancelled) return;
+          setMyOrgs([]);
+          setOrgsError(
+            err instanceof Error ? err.message : "Failed to load organizations.",
+          );
+        })
+        .finally(() => {
+          if (!cancelled) setOrgsLoading(false);
+        });
+    });
     return () => {
       cancelled = true;
     };
