@@ -218,6 +218,35 @@ class QdrantVectorStoreHttpTest {
         assertThat(bodies.get(1)).contains("\"input_type\":\"query\"").contains("\"truncate\":\"NONE\"");
     }
 
+    @Test
+    void composeQdrantHealthcheckUsesAuthenticatedReadyzWithoutHardcodedKey() throws Exception {
+        java.nio.file.Path composePath = java.nio.file.Path.of("..", "..", "docker-compose.yml");
+        String yaml = java.nio.file.Files.readString(composePath, StandardCharsets.UTF_8);
+        int start = yaml.indexOf("\n  qdrant:");
+        int end = yaml.indexOf("\n  memory-service:", start);
+        assertThat(start).isGreaterThan(0);
+        assertThat(end).isGreaterThan(start);
+        String block = yaml.substring(start, end);
+
+        assertThat(block).contains("image: qdrant/qdrant:v1.13.6");
+        assertThat(block).contains("profiles: [\"semantic-memory\"]");
+        assertThat(block).contains("QDRANT__SERVICE__API_KEY: ${QDRANT_API_KEY:-}");
+        assertThat(block).contains("GET /readyz HTTP/1.1");
+        assertThat(block).contains("api-key: %s");
+        assertThat(block).contains("[ -n \"$$QDRANT__SERVICE__API_KEY\" ]");
+        assertThat(block).contains("HTTP/1.[01]\\ 200*");
+        assertThat(block).doesNotContain("wget");
+        assertThat(block).doesNotContain("curl");
+        assertThat(block).doesNotContain("ports:");
+        assertThat(block).contains("expose:");
+        assertThat(block).contains("orynx_qdrant_data:/qdrant/storage");
+        assertThat(block).contains("orynx-backend");
+        assertThat(block).contains("interval: 15s");
+        assertThat(block).contains("timeout: 5s");
+        assertThat(block).contains("retries: 5");
+        assertThat(block).contains("start_period: 15s");
+    }
+
     private static SemanticMemoryProperties props(int port, String apiKey, int timeoutMs) {
         SemanticMemoryProperties p = new SemanticMemoryProperties();
         p.setEnabled(true);
