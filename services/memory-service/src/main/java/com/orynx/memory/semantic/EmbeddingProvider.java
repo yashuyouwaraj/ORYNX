@@ -18,5 +18,15 @@ public interface EmbeddingProvider {
 
     float[] embed(String text);
 
+    /** Generates a document/passage embedding for indexing (defaults to {@link #embed(String)}). */
+    default float[] embedPassage(String text) {
+        return embed(text);
+    }
+
+    /** Generates a search/query embedding for retrieval (defaults to {@link #embed(String)}). */
+    default float[] embedQuery(String text) {
+        return embed(text);
+    }
+
     List<float[]> embedBatch(List<String> texts);
 }

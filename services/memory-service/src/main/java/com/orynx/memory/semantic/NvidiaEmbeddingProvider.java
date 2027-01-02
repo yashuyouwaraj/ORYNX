@@ -68,7 +68,21 @@ public class NvidiaEmbeddingProvider implements EmbeddingProvider {
 
     @Override
     public float[] embed(String text) {
-        List<float[]> batch = embedBatch(List.of(text == null ? "" : text));
+        return embedPassage(text);
+    }
+
+    @Override
+    public float[] embedPassage(String text) {
+        return embedSingleWithInputType(text, "passage");
+    }
+
+    @Override
+    public float[] embedQuery(String text) {
+        return embedSingleWithInputType(text, "query");
+    }
+
+    private float[] embedSingleWithInputType(String text, String inputType) {
+        List<float[]> batch = embedBatchWithInputType(List.of(text == null ? "" : text), inputType);
         if (batch.isEmpty()) {
             throw new EmbeddingException(EmbeddingException.ErrorCategory.INVALID_RESPONSE, false,
                     "Embedding provider returned empty result");
@@ -78,6 +92,10 @@ public class NvidiaEmbeddingProvider implements EmbeddingProvider {
 
     @Override
     public List<float[]> embedBatch(List<String> texts) {
+        return embedBatchWithInputType(texts, "passage");
+    }
+
+    private List<float[]> embedBatchWithInputType(List<String> texts, String inputType) {
         if (!isAvailable()) {
             throw new EmbeddingException(EmbeddingException.ErrorCategory.UNAVAILABLE, false,
                     "Live embedding provider is not configured (semantic embedding deferred)");
@@ -104,7 +122,9 @@ public class NvidiaEmbeddingProvider implements EmbeddingProvider {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("model", properties.getEmbeddingModel().trim());
         payload.put("input", validated.size() == 1 ? validated.get(0) : validated);
+        payload.put("input_type", inputType);
         payload.put("encoding_format", "float");
+        payload.put("truncate", "NONE");
 
         String body;
         try {

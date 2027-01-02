@@ -237,7 +237,7 @@ class SemanticMemoryPhase31HardeningTest {
                 .memoryKey("k").valueJson("{}").createdAt(now).updatedAt(now).build()));
 
         // First run: transient embedding failure -> retry scheduled & retry counter incremented
-        when(embedder.embed(anyString())).thenThrow(new EmbeddingException(
+        when(embedder.embedPassage(anyString())).thenThrow(new EmbeddingException(
                 EmbeddingException.ErrorCategory.RATE_LIMITED, true, "429"));
         assertThat(svc.processPendingOutboxBatch()).isZero();
         verify(outboxRepo).claimDueBatch(anyInt(), anyLong(), anyInt(), anyString(), anyLong());
@@ -246,7 +246,7 @@ class SemanticMemoryPhase31HardeningTest {
         assertThat(registry.find("orynx.memory.index.retries.total").counter().count()).isEqualTo(1.0);
 
         // Second run: succeeds -> updates last_success_timestamp_seconds gauge
-        doReturn(new float[]{1f, 0f, 0f}).when(embedder).embed(anyString());
+        doReturn(new float[]{1f, 0f, 0f}).when(embedder).embedPassage(anyString());
         assertThat(svc.processPendingOutboxBatch()).isEqualTo(1);
         assertThat(row.getStatus()).isEqualTo("COMPLETED");
         assertThat(registry.find("orynx.memory.index.last_success_timestamp_seconds").gauge().value()).isGreaterThan(0.0);

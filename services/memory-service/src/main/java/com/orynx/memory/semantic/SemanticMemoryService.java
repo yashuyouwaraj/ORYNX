@@ -178,7 +178,7 @@ public class SemanticMemoryService {
 
                 // External HTTP calls run OUTSIDE any open PostgreSQL transaction.
                 long eStart = System.nanoTime();
-                float[] vector = embeddingProvider.embed(buildIndexText(entry));
+                float[] vector = embeddingProvider.embedPassage(buildIndexText(entry));
                 recordEmbedding("index", eStart, null);
 
                 long qEnsureStart = System.nanoTime();
@@ -366,7 +366,7 @@ public class SemanticMemoryService {
         long eStart = System.nanoTime();
         float[] queryVec;
         try {
-            queryVec = embeddingProvider.embed(request.query().trim());
+            queryVec = embeddingProvider.embedQuery(request.query().trim());
             recordEmbedding("search", eStart, null);
         } catch (EmbeddingException ex) {
             recordEmbedding("search", eStart, ex.getCategory().name().toLowerCase(Locale.ROOT));
