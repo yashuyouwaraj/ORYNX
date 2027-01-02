@@ -124,7 +124,7 @@ public class MemoryMetrics {
         if (meterRegistry == null) {
             return;
         }
-        String outTag = Set.of("enqueued", "completed", "failed", "orphan_cleaned").contains(outcome)
+        String outTag = Set.of("enqueued", "completed", "failed", "orphan_cleaned", "dead_letter", "replayed").contains(outcome)
                 ? outcome : "other";
         String opTag = ("upsert".equals(operation) || "delete".equals(operation)) ? operation : "other";
         Counter.builder("orynx.memory.index.outbox.total")

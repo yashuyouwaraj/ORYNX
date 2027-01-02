@@ -30,9 +30,11 @@ public class SemanticMemoryProperties {
     private String distance = "Cosine";
     private int qdrantTimeoutMs = 5_000;
 
-    /** Provider identifier: "none" (default/deferred) or "nvidia" (OpenAI-compatible /embeddings). */
+    /** Provider identifier: "none" (default/deferred), "local", or "nvidia" (OpenAI-compatible /embeddings). */
     private String embeddingProvider = "none";
     private String embeddingBaseUrl = "https://integrate.api.nvidia.com/v1";
+    /** Explicit comma-separated canonical origins (scheme://host:port) trusted for local X-Service-Auth. */
+    private String embeddingLocalAllowedOrigins = "http://local-embedding-service:8087";
     private String embeddingApiKey = "";
     private String embeddingModel = "";
     /** 0 = unset until an embedding provider/model is explicitly chosen. */
@@ -84,6 +86,11 @@ public class SemanticMemoryProperties {
             }
         } else if ("local".equals(prov)) {
             validateHttpUrl("orynx.memory.semantic.embedding-base-url", embeddingBaseUrl);
+            try {
+                LocalEmbeddingProvider.validateTrustedEndpoint(embeddingBaseUrl, embeddingLocalAllowedOrigins);
+            } catch (EmbeddingException ex) {
+                throw new IllegalStateException(ex.getMessage(), ex);
+            }
             if (embeddingModel == null || embeddingModel.isBlank()) {
                 throw new IllegalStateException("ORYNX_EMBED_MODEL is required when embeddingProvider=local");
             }

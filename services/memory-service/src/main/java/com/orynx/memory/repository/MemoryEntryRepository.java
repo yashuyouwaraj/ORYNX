@@ -94,4 +94,18 @@ public interface MemoryEntryRepository extends JpaRepository<MemoryEntry, Long> 
             @Param("agentKeys") Collection<String> agentKeys,
             @Param("now") long now
     );
+
+    @Query("""
+            SELECT e FROM MemoryEntry e
+            WHERE e.userId = :userId
+              AND e.orgRefId = :orgRefId
+              AND (e.expiresAt IS NULL OR e.expiresAt > :now)
+            ORDER BY e.id ASC
+            """)
+    Page<MemoryEntry> findActiveByUserIdAndOrgRefId(
+            @Param("userId") Long userId,
+            @Param("orgRefId") Long orgRefId,
+            @Param("now") long now,
+            Pageable pageable
+    );
 }

@@ -28,9 +28,20 @@ import java.util.*;
 @Slf4j
 public class SemanticMemoryService {
 
+    public enum FailureClassification {
+        RETRYABLE,
+        NON_RETRYABLE,
+        TERMINAL
+    }
+
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final long BASE_RETRY_BACKOFF_MS = 5_000L;
     private static final long MAX_RETRY_BACKOFF_MS = 300_000L;
+    private static final int REINDEX_PAGE_SIZE = 100;
+    private static final int REINDEX_MAX_PAGES = 100;
+    private static final java.util.regex.Pattern ERROR_SECRET_PATTERN = java.util.regex.Pattern.compile(
+            "(?i)(Bearer\\s+\\S+|eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}|(?:api[_-]?key|password|secret|token|x-service-auth)\\s*[:=]\\s*\\S+)"
+    );
 
     private final MemoryEntryRepository memoryRepository;
     private final MemoryVectorOutboxRepository outboxRepository;
@@ -91,6 +102,9 @@ public class SemanticMemoryService {
     /**
      * Enqueues idempotent vector indexing work inside the caller's PostgreSQL transaction.
      * Never calls external embedding providers or Qdrant synchronously inside a DB transaction.
+     * When semantic memory is disabled:
+     * - {@code UPSERT} is suppressed to avoid unbounded backlog (authoritative PG row preserved; reindex on activation).
+     * - {@code DELETE} is enqueued ONLY if the entry was previously indexed, so Qdrant cleanup is never lost.
      */
     @Transactional
     public void enqueueIndexOperation(MemoryEntry entry, String operation) {
@@ -98,6 +112,15 @@ public class SemanticMemoryService {
             return;
         }
         String op = "DELETE".equalsIgnoreCase(operation) ? "DELETE" : "UPSERT";
+        if (!properties.isEnabled()) {
+            if ("UPSERT".equals(op)) {
+                return;
+            }
+            boolean previouslyIndexed = "INDEXED".equals(entry.getEmbeddingStatus()) || entry.getIndexedAt() != null;
+            if (!previouslyIndexed) {
+                return;
+            }
+        }
         long now = System.currentTimeMillis();
         String hash = "DELETE".equals(op) ? null : sha256Hex(buildIndexText(entry));
         long ver = entry.getVersion() != null ? entry.getVersion() : 0L;
@@ -172,7 +195,7 @@ public class SemanticMemoryService {
                 }
 
                 if (!embeddingProvider.isAvailable()) {
-                    finalizeFailedFenced(item, claimGen, System.currentTimeMillis(), "Embedding provider unavailable", false);
+                    finalizeFailedFenced(item, claimGen, System.currentTimeMillis(), "Embedding provider unavailable", false, maxAttempts);
                     continue;
                 }
 
@@ -197,9 +220,9 @@ public class SemanticMemoryService {
                 }
             } catch (EmbeddingException ex) {
                 recordEmbedding("index", -1L, ex.getCategory().name().toLowerCase(Locale.ROOT));
-                finalizeFailedFenced(item, claimGen, System.currentTimeMillis(), sanitizeError(ex.getMessage()), ex.isRetryable());
+                finalizeFailedFenced(item, claimGen, System.currentTimeMillis(), sanitizeError(ex.getMessage()), ex.isRetryable(), maxAttempts);
             } catch (Exception ex) {
-                finalizeFailedFenced(item, claimGen, System.currentTimeMillis(), sanitizeError(ex.getClass().getSimpleName()), true);
+                finalizeFailedFenced(item, claimGen, System.currentTimeMillis(), sanitizeError(ex.getClass().getSimpleName()), true, maxAttempts);
             }
         }
         return processed;
@@ -283,27 +306,59 @@ public class SemanticMemoryService {
     }
 
     private void finalizeFailedFenced(
-            MemoryVectorOutboxEntry item, long claimGen, long now, String error, boolean retryable
+            MemoryVectorOutboxEntry item, long claimGen, long now, String error, boolean retryable, int maxAttempts
     ) {
         int nextAttempts = (item.getAttempts() != null ? item.getAttempts() : 0) + 1;
-        long delay = retryable
-                ? Math.min(MAX_RETRY_BACKOFF_MS, BASE_RETRY_BACKOFF_MS * (1L << Math.min(nextAttempts, 6)))
-                : MAX_RETRY_BACKOFF_MS;
-        long nextAttemptAt = now + delay;
+        FailureClassification classification;
+        if (!retryable) {
+            classification = FailureClassification.NON_RETRYABLE;
+        } else if (nextAttempts >= maxAttempts) {
+            classification = FailureClassification.TERMINAL;
+        } else {
+            classification = FailureClassification.RETRYABLE;
+        }
+
         if (transactionManager == null) {
-            scheduleRetry(item, now, error, retryable);
+            scheduleRetry(item, now, error, retryable, maxAttempts);
             return;
         }
         var tx = new org.springframework.transaction.support.TransactionTemplate(transactionManager);
+        if (classification != FailureClassification.RETRYABLE) {
+            String safeError = sanitizeError(error);
+            Integer updated = tx.execute(status ->
+                    outboxRepository.finalizeDeadLetter(item.getId(), claimGen, classification.name(), safeError, now));
+            if (updated == null || updated == 0) {
+                rejectStaleFinalization(item, claimGen);
+                return;
+            }
+            item.setAttempts(nextAttempts);
+            item.setStatus("DEAD_LETTER");
+            item.setFailureClassification(classification.name());
+            item.setDeadLetteredAt(now);
+            item.setLastError(safeError);
+            item.setClaimedBy(null);
+            item.setClaimedAt(null);
+            item.setLeaseExpiresAt(null);
+            item.setUpdatedAt(now);
+            if (memoryMetrics != null) {
+                memoryMetrics.recordIndexOutbox("dead_letter", item.getOperation().toLowerCase(Locale.ROOT));
+            }
+            return;
+        }
+
+        long delay = Math.min(MAX_RETRY_BACKOFF_MS, BASE_RETRY_BACKOFF_MS * (1L << Math.min(nextAttempts, 6)));
+        long nextAttemptAt = now + delay;
+        String safeError = sanitizeError(error);
         Integer updated = tx.execute(status ->
-                outboxRepository.finalizeFailed(item.getId(), claimGen, nextAttemptAt, error, now));
+                outboxRepository.finalizeFailed(item.getId(), claimGen, nextAttemptAt, safeError, now));
         if (updated == null || updated == 0) {
             rejectStaleFinalization(item, claimGen);
             return;
         }
         item.setAttempts(nextAttempts);
         item.setStatus("FAILED");
-        item.setLastError(error);
+        item.setFailureClassification(FailureClassification.RETRYABLE.name());
+        item.setLastError(safeError);
         item.setNextAttemptAt(nextAttemptAt);
         item.setClaimedBy(null);
         item.setClaimedAt(null);
@@ -311,9 +366,7 @@ public class SemanticMemoryService {
         item.setUpdatedAt(now);
         if (memoryMetrics != null) {
             memoryMetrics.recordIndexOutbox("failed", item.getOperation().toLowerCase(Locale.ROOT));
-            if (retryable) {
-                memoryMetrics.recordIndexRetry();
-            }
+            memoryMetrics.recordIndexRetry();
         }
     }
 
@@ -473,8 +526,37 @@ public class SemanticMemoryService {
         );
     }
 
+    /**
+     * Tenant- and organization-scoped status for authenticated callers.
+     * Never exposes other organizations' or global outbox counts.
+     */
     @Transactional(readOnly = true)
-    public SemanticIndexStatusResponse getStatus() {
+    public SemanticIndexStatusResponse getStatusForCurrentUser(String orgKey, Long assertedOrgRefId) {
+        Long userId = MemoryUserContext.getUserId();
+        String bearerToken = MemoryUserContext.getBearerToken();
+        Long authorizedOrgRefId = requireAuthorizedOrgRefId(userId, orgKey, assertedOrgRefId, bearerToken);
+        return new SemanticIndexStatusResponse(
+                properties.isEnabled(),
+                embeddingProvider.isAvailable(),
+                embeddingProvider.providerName(),
+                embeddingProvider.modelName(),
+                embeddingProvider.dimensions(),
+                vectorStore.healthCheck(),
+                properties.getCollectionName(),
+                outboxRepository.countByUserIdAndOrgRefIdAndStatus(userId, authorizedOrgRefId, "PENDING"),
+                outboxRepository.countByUserIdAndOrgRefIdAndStatus(userId, authorizedOrgRefId, "PROCESSING"),
+                outboxRepository.countByUserIdAndOrgRefIdAndStatus(userId, authorizedOrgRefId, "FAILED"),
+                outboxRepository.countByUserIdAndOrgRefIdAndStatus(userId, authorizedOrgRefId, "DEAD_LETTER"),
+                outboxRepository.countByUserIdAndOrgRefIdAndStatus(userId, authorizedOrgRefId, "COMPLETED"),
+                authorizedOrgRefId
+        );
+    }
+
+    /**
+     * Global operational status for internal service-authenticated operators only.
+     */
+    @Transactional(readOnly = true)
+    public SemanticIndexStatusResponse getGlobalStatus() {
         return new SemanticIndexStatusResponse(
                 properties.isEnabled(),
                 embeddingProvider.isAvailable(),
@@ -486,27 +568,96 @@ public class SemanticMemoryService {
                 outboxRepository.countByStatus("PENDING"),
                 outboxRepository.countByStatus("PROCESSING"),
                 outboxRepository.countByStatus("FAILED"),
-                outboxRepository.countByStatus("COMPLETED")
+                outboxRepository.countByStatus("DEAD_LETTER"),
+                outboxRepository.countByStatus("COMPLETED"),
+                null
         );
+    }
+
+    /** Retained for internal/operator callers; user-facing endpoints MUST call {@link #getStatusForCurrentUser}. */
+    @Transactional(readOnly = true)
+    public SemanticIndexStatusResponse getStatus() {
+        return getGlobalStatus();
     }
 
     @Transactional
     public ReindexResponse reindexCurrentUser(Long orgRefId) {
+        return reindexCurrentUser(null, orgRefId);
+    }
+
+    /**
+     * Organization-authorized reindex over authoritative active PostgreSQL rows.
+     * Fails closed if ownership verification is unavailable, org is missing/ambiguous,
+     * org is suspended, or caller membership is revoked.
+     */
+    @Transactional
+    public ReindexResponse reindexCurrentUser(String orgKey, Long assertedOrgRefId) {
         Long userId = MemoryUserContext.getUserId();
+        String bearerToken = MemoryUserContext.getBearerToken();
+        Long authorizedOrgRefId = requireAuthorizedOrgRefId(userId, orgKey, assertedOrgRefId, bearerToken);
+        if (!properties.isEnabled()) {
+            throw new EmbeddingException(EmbeddingException.ErrorCategory.UNAVAILABLE, false,
+                    "Semantic memory is disabled");
+        }
+        long now = System.currentTimeMillis();
+        int queued = 0;
+        for (int pageNum = 0; pageNum < REINDEX_MAX_PAGES; pageNum++) {
+            var page = memoryRepository.findActiveByUserIdAndOrgRefId(
+                    userId, authorizedOrgRefId, now, PageRequest.of(pageNum, REINDEX_PAGE_SIZE));
+            if (page == null || page.isEmpty()) {
+                break;
+            }
+            for (MemoryEntry entry : page.getContent()) {
+                if (!Objects.equals(entry.getUserId(), userId)
+                        || !Objects.equals(entry.getOrgRefId(), authorizedOrgRefId)) {
+                    continue;
+                }
+                enqueueIndexOperation(entry, "UPSERT");
+                queued++;
+            }
+            if (!page.hasNext()) {
+                break;
+            }
+        }
+        log.info("Queued semantic reindex: userId={}, orgRefId={}, queuedCount={}",
+                userId, authorizedOrgRefId, queued);
+        return new ReindexResponse(queued);
+    }
+
+    /**
+     * Authorized replay of a terminal DEAD_LETTER outbox entry scoped strictly to tenant and org.
+     * Increments claim_generation to fence prior stale workers.
+     */
+    @Transactional
+    public boolean replayDeadLetterForCurrentUser(long outboxId, String orgKey, Long assertedOrgRefId) {
+        Long userId = MemoryUserContext.getUserId();
+        String bearerToken = MemoryUserContext.getBearerToken();
+        Long authorizedOrgRefId = requireAuthorizedOrgRefId(userId, orgKey, assertedOrgRefId, bearerToken);
+        int updated = outboxRepository.replayDeadLetter(outboxId, userId, authorizedOrgRefId, System.currentTimeMillis());
+        if (updated > 0) {
+            log.info("Replayed dead-letter outbox entry: outboxId={}, userId={}, orgRefId={}",
+                    outboxId, userId, authorizedOrgRefId);
+            if (memoryMetrics != null) {
+                memoryMetrics.recordIndexOutbox("replayed", "other");
+            }
+            return true;
+        }
+        return false;
+    }
+
+    private Long requireAuthorizedOrgRefId(Long userId, String orgKey, Long assertedOrgRefId, String bearerToken) {
         if (userId == null || userId <= 0) {
             throw new UnauthorizedException("Valid authenticated userId is required");
         }
-        long now = System.currentTimeMillis();
-        var page = memoryRepository.findActiveFiltered(userId, null, "", "", "", "", now, PageRequest.of(0, 100));
-        int queued = 0;
-        for (MemoryEntry entry : page.getContent()) {
-            if (orgRefId != null && !Objects.equals(orgRefId, entry.getOrgRefId())) {
-                continue;
-            }
-            enqueueIndexOperation(entry, "UPSERT");
-            queued++;
+        if (ownershipVerifier == null) {
+            throw new UnauthorizedException("Organization verification unavailable (fail closed)");
         }
-        return new ReindexResponse(queued);
+        String normalizedOrgKey = (orgKey == null || orgKey.isBlank()) ? null : orgKey.trim();
+        Long resolved = ownershipVerifier.resolveAuthorizedOrgRefId(userId, normalizedOrgKey, assertedOrgRefId, bearerToken);
+        if (resolved == null || resolved <= 0) {
+            throw new UnauthorizedException("Explicit authorized organization context is required");
+        }
+        return resolved;
     }
 
     /**
@@ -573,22 +724,40 @@ public class SemanticMemoryService {
         outboxRepository.save(item);
     }
 
-    private void scheduleRetry(MemoryVectorOutboxEntry item, long now, String error, boolean retryable) {
+    private void scheduleRetry(MemoryVectorOutboxEntry item, long now, String error, boolean retryable, int maxAttempts) {
         int nextAttempts = (item.getAttempts() != null ? item.getAttempts() : 0) + 1;
+        String safeError = sanitizeError(error);
         item.setAttempts(nextAttempts);
-        item.setStatus("FAILED");
-        item.setLastError(error);
+        item.setLastError(safeError);
         item.setUpdatedAt(now);
-        long delay = retryable
-                ? Math.min(MAX_RETRY_BACKOFF_MS, BASE_RETRY_BACKOFF_MS * (1L << Math.min(nextAttempts, 6)))
-                : MAX_RETRY_BACKOFF_MS;
+        if (!retryable) {
+            item.setStatus("DEAD_LETTER");
+            item.setFailureClassification(FailureClassification.NON_RETRYABLE.name());
+            item.setDeadLetteredAt(now);
+            outboxRepository.save(item);
+            if (memoryMetrics != null) {
+                memoryMetrics.recordIndexOutbox("dead_letter", item.getOperation().toLowerCase(Locale.ROOT));
+            }
+            return;
+        }
+        if (nextAttempts >= maxAttempts) {
+            item.setStatus("DEAD_LETTER");
+            item.setFailureClassification(FailureClassification.TERMINAL.name());
+            item.setDeadLetteredAt(now);
+            outboxRepository.save(item);
+            if (memoryMetrics != null) {
+                memoryMetrics.recordIndexOutbox("dead_letter", item.getOperation().toLowerCase(Locale.ROOT));
+            }
+            return;
+        }
+        item.setStatus("FAILED");
+        item.setFailureClassification(FailureClassification.RETRYABLE.name());
+        long delay = Math.min(MAX_RETRY_BACKOFF_MS, BASE_RETRY_BACKOFF_MS * (1L << Math.min(nextAttempts, 6)));
         item.setNextAttemptAt(now + delay);
         outboxRepository.save(item);
         if (memoryMetrics != null) {
             memoryMetrics.recordIndexOutbox("failed", item.getOperation().toLowerCase(Locale.ROOT));
-            if (retryable) {
-                memoryMetrics.recordIndexRetry();
-            }
+            memoryMetrics.recordIndexRetry();
         }
     }
 
@@ -606,7 +775,8 @@ public class SemanticMemoryService {
 
     private static String sanitizeError(String msg) {
         if (msg == null) return "error";
-        return msg.length() > 240 ? msg.substring(0, 240) : msg;
+        String redacted = ERROR_SECRET_PATTERN.matcher(msg).replaceAll("[REDACTED]");
+        return redacted.length() > 240 ? redacted.substring(0, 240) : redacted;
     }
 
     private static double round4(double v) {

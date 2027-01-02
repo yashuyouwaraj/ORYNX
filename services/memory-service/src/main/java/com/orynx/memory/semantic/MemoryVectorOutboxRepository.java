@@ -114,6 +114,7 @@ public interface MemoryVectorOutboxRepository extends JpaRepository<MemoryVector
                 attempts = attempts + 1,
                 next_attempt_at = :nextAttemptAt,
                 last_error = :lastError,
+                failure_classification = 'RETRYABLE',
                 claimed_by = NULL,
                 claimed_at = NULL,
                 lease_expires_at = NULL,
@@ -131,5 +132,67 @@ public interface MemoryVectorOutboxRepository extends JpaRepository<MemoryVector
             @Param("now") long now
     );
 
+    /**
+     * Fenced terminal transition: moves a PROCESSING row directly to DEAD_LETTER so normal
+     * workers can never reclaim it. Succeeds only for matching claim_generation and unexpired lease.
+     */
+    @Modifying
+    @Query(value = """
+            UPDATE memory_vector_outbox
+            SET status = 'DEAD_LETTER',
+                attempts = attempts + 1,
+                failure_classification = :failureClassification,
+                dead_lettered_at = :now,
+                last_error = :lastError,
+                claimed_by = NULL,
+                claimed_at = NULL,
+                lease_expires_at = NULL,
+                updated_at = :now
+            WHERE id = :id
+              AND status = 'PROCESSING'
+              AND claim_generation = :expectedGeneration
+              AND (lease_expires_at IS NULL OR lease_expires_at > :now)
+            """, nativeQuery = true)
+    int finalizeDeadLetter(
+            @Param("id") long id,
+            @Param("expectedGeneration") long expectedGeneration,
+            @Param("failureClassification") String failureClassification,
+            @Param("lastError") String lastError,
+            @Param("now") long now
+    );
+
+    /**
+     * Authorized replay of a DEAD_LETTER entry scoped strictly to tenant userId and orgRefId.
+     * Increments claim_generation to fence any prior stale workers.
+     */
+    @Modifying
+    @Query(value = """
+            UPDATE memory_vector_outbox
+            SET status = 'PENDING',
+                attempts = 0,
+                next_attempt_at = :now,
+                failure_classification = NULL,
+                dead_lettered_at = NULL,
+                replayed_at = :now,
+                last_error = NULL,
+                claimed_by = NULL,
+                claimed_at = NULL,
+                lease_expires_at = NULL,
+                claim_generation = claim_generation + 1,
+                updated_at = :now
+            WHERE id = :id
+              AND user_id = :userId
+              AND org_ref_id = :orgRefId
+              AND status = 'DEAD_LETTER'
+            """, nativeQuery = true)
+    int replayDeadLetter(
+            @Param("id") long id,
+            @Param("userId") long userId,
+            @Param("orgRefId") long orgRefId,
+            @Param("now") long now
+    );
+
     long countByStatus(String status);
+
+    long countByUserIdAndOrgRefIdAndStatus(Long userId, Long orgRefId, String status);
 }

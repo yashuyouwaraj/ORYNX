@@ -79,20 +79,32 @@ public class MemoryController {
 
     @PostMapping("/reindex")
     public ResponseEntity<com.orynx.memory.semantic.SemanticMemoryDtos.ReindexResponse> reindex(
+            @RequestParam(required = false) String orgKey,
             @RequestParam(required = false) Long orgRefId
     ) {
         if (semanticMemoryService == null) {
             return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build();
         }
-        return ResponseEntity.ok(semanticMemoryService.reindexCurrentUser(orgRefId));
+        return ResponseEntity.ok(semanticMemoryService.reindexCurrentUser(orgKey, orgRefId));
     }
 
     @GetMapping("/semantic/status")
-    public ResponseEntity<com.orynx.memory.semantic.SemanticMemoryDtos.SemanticIndexStatusResponse> semanticStatus() {
+    public ResponseEntity<com.orynx.memory.semantic.SemanticMemoryDtos.SemanticIndexStatusResponse> semanticStatus(
+            @RequestParam(required = false) String orgKey,
+            @RequestParam(required = false) Long orgRefId
+    ) {
         if (semanticMemoryService == null) {
             return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build();
         }
-        return ResponseEntity.ok(semanticMemoryService.getStatus());
+        return ResponseEntity.ok(semanticMemoryService.getStatusForCurrentUser(orgKey, orgRefId));
+    }
+
+    @GetMapping("/internal/semantic/status")
+    public ResponseEntity<com.orynx.memory.semantic.SemanticMemoryDtos.SemanticIndexStatusResponse> semanticStatusGlobal() {
+        if (semanticMemoryService == null) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build();
+        }
+        return ResponseEntity.ok(semanticMemoryService.getGlobalStatus());
     }
 
     @PostMapping("/internal/snapshots")

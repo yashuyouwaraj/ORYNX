@@ -17,12 +17,15 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Zero-cost local embedding provider calling the internal {@code local-embedding-service}
  * ({@code intfloat/multilingual-e5-small}, ONNX Runtime CPU) with {@code X-Service-Auth}.
- * Never fabricates fallback vectors, never switches silently to another provider,
+ * Enforces strict endpoint origin allowlisting before attaching credentials, disables redirects,
+ * never fabricates fallback vectors, never switches silently to another provider,
  * and never logs raw input text or service-auth tokens.
  */
 @Component
@@ -31,6 +34,9 @@ public class LocalEmbeddingProvider implements EmbeddingProvider {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
     public static final String SERVICE_AUTH_HEADER = "X-Service-Auth";
+    private static final Set<String> APPROVED_PLAIN_HTTP_HOSTS = Set.of(
+            "local-embedding-service", "127.0.0.1", "localhost", "::1"
+    );
 
     private final SemanticMemoryProperties properties;
     private final String internalServiceAuthToken;
@@ -49,6 +55,7 @@ public class LocalEmbeddingProvider implements EmbeddingProvider {
         this.internalServiceAuthToken = safe(internalServiceAuthToken);
         int connectTimeout = Math.max(1_000, Math.min(properties.getEmbeddingTimeoutMs(), 15_000));
         this.httpClient = HttpClient.newBuilder()
+                .version(HttpClient.Version.HTTP_1_1)
                 .connectTimeout(Duration.ofMillis(connectTimeout))
                 .followRedirects(HttpClient.Redirect.NEVER)
                 .build();
@@ -58,10 +65,125 @@ public class LocalEmbeddingProvider implements EmbeddingProvider {
     public boolean isAvailable() {
         return properties.isEnabled()
                 && "local".equalsIgnoreCase(safe(properties.getEmbeddingProvider()))
-                && !safe(properties.getEmbeddingBaseUrl()).isEmpty()
+                && isTrustedEndpoint(properties.getEmbeddingBaseUrl(), properties.getEmbeddingLocalAllowedOrigins())
                 && !safe(properties.getEmbeddingModel()).isEmpty()
                 && properties.getVectorDimensions() > 0
                 && !internalServiceAuthToken.isEmpty();
+    }
+
+    public static boolean isTrustedEndpoint(String rawBaseUrl, String allowedOriginsCsv) {
+        try {
+            validateTrustedEndpoint(rawBaseUrl, allowedOriginsCsv);
+            return true;
+        } catch (EmbeddingException ex) {
+            return false;
+        }
+    }
+
+    /**
+     * Validates that the configured local embedding base URL is safe to receive {@code X-Service-Auth}.
+     * Rejects malformed URLs, user-info, queries, fragments, non-http/https schemes, unexpected ports,
+     * plain HTTP to non-local hosts, and any origin not explicitly present in {@code allowedOriginsCsv}.
+     */
+    public static URI validateTrustedEndpoint(String rawBaseUrl, String allowedOriginsCsv) {
+        String base = normalizeBaseUrl(rawBaseUrl);
+        if (base.isEmpty()) {
+            throw new EmbeddingException(EmbeddingException.ErrorCategory.CONFIGURATION, false,
+                    "Local embedding base URL must not be blank");
+        }
+        URI uri;
+        try {
+            uri = URI.create(base);
+        } catch (IllegalArgumentException ex) {
+            throw new EmbeddingException(EmbeddingException.ErrorCategory.CONFIGURATION, false,
+                    "Malformed local embedding base URL", ex);
+        }
+        if (uri.getRawUserInfo() != null) {
+            throw new EmbeddingException(EmbeddingException.ErrorCategory.CONFIGURATION, false,
+                    "Local embedding base URL must not contain user-info");
+        }
+        if (uri.getRawQuery() != null || uri.getRawFragment() != null) {
+            throw new EmbeddingException(EmbeddingException.ErrorCategory.CONFIGURATION, false,
+                    "Local embedding base URL must not contain query or fragment components");
+        }
+        String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT);
+        if (!"http".equals(scheme) && !"https".equals(scheme)) {
+            throw new EmbeddingException(EmbeddingException.ErrorCategory.CONFIGURATION, false,
+                    "Local embedding base URL must use http or https");
+        }
+        String host = uri.getHost() == null ? "" : uri.getHost().toLowerCase(Locale.ROOT);
+        if (host.startsWith("[") && host.endsWith("]")) {
+            host = host.substring(1, host.length() - 1);
+        }
+        if (host.isBlank()) {
+            throw new EmbeddingException(EmbeddingException.ErrorCategory.CONFIGURATION, false,
+                    "Local embedding base URL must specify a valid host");
+        }
+        int port = uri.getPort();
+        if (port == -1) {
+            port = "https".equals(scheme) ? 443 : 80;
+        }
+        if (port < 1 || port > 65535) {
+            throw new EmbeddingException(EmbeddingException.ErrorCategory.CONFIGURATION, false,
+                    "Local embedding base URL port is invalid");
+        }
+        if ("http".equals(scheme) && !APPROVED_PLAIN_HTTP_HOSTS.contains(host)) {
+            throw new EmbeddingException(EmbeddingException.ErrorCategory.CONFIGURATION, false,
+                    "Plain HTTP is prohibited for non-local embedding host: " + host);
+        }
+        String canonicalOrigin = formatCanonicalOrigin(scheme, host, port);
+        Set<String> allowlist = parseAllowedOrigins(allowedOriginsCsv);
+        if (!allowlist.contains(canonicalOrigin)) {
+            throw new EmbeddingException(EmbeddingException.ErrorCategory.CONFIGURATION, false,
+                    "Local embedding origin is not in explicit allowlist: " + canonicalOrigin);
+        }
+        return URI.create(base + "/embeddings");
+    }
+
+    private static Set<String> parseAllowedOrigins(String csv) {
+        if (csv == null || csv.isBlank()) {
+            return Set.of();
+        }
+        java.util.HashSet<String> origins = new java.util.HashSet<>();
+        for (String token : csv.split(",")) {
+            String trimmed = token.trim();
+            if (trimmed.isEmpty()) {
+                continue;
+            }
+            try {
+                URI u = URI.create(trimmed);
+                if (u.getRawUserInfo() != null || u.getRawQuery() != null || u.getRawFragment() != null) {
+                    continue;
+                }
+                String s = u.getScheme() == null ? "" : u.getScheme().toLowerCase(Locale.ROOT);
+                if (!"http".equals(s) && !"https".equals(s)) {
+                    continue;
+                }
+                String h = u.getHost() == null ? "" : u.getHost().toLowerCase(Locale.ROOT);
+                if (h.startsWith("[") && h.endsWith("]")) {
+                    h = h.substring(1, h.length() - 1);
+                }
+                if (h.isBlank()) {
+                    continue;
+                }
+                int p = u.getPort() == -1 ? ("https".equals(s) ? 443 : 80) : u.getPort();
+                if (p < 1 || p > 65535) {
+                    continue;
+                }
+                if ("http".equals(s) && !APPROVED_PLAIN_HTTP_HOSTS.contains(h)) {
+                    continue;
+                }
+                origins.add(formatCanonicalOrigin(s, h, p));
+            } catch (IllegalArgumentException ignored) {
+                // Ignore malformed allowlist entry (fail closed).
+            }
+        }
+        return origins;
+    }
+
+    private static String formatCanonicalOrigin(String scheme, String host, int port) {
+        String formattedHost = host.contains(":") ? "[" + host + "]" : host;
+        return scheme + "://" + formattedHost + ":" + port;
     }
 
     @Override
@@ -131,7 +253,9 @@ public class LocalEmbeddingProvider implements EmbeddingProvider {
             validated.add(v);
         }
 
-        String endpoint = normalizeBaseUrl(properties.getEmbeddingBaseUrl()) + "/embeddings";
+        // Strictly validate endpoint origin BEFORE building request or attaching X-Service-Auth.
+        URI endpointUri = validateTrustedEndpoint(
+                properties.getEmbeddingBaseUrl(), properties.getEmbeddingLocalAllowedOrigins());
         String expectedModel = safe(properties.getEmbeddingModel());
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("model", expectedModel);
@@ -151,7 +275,7 @@ public class LocalEmbeddingProvider implements EmbeddingProvider {
         int timeoutMs = Math.max(1_000, properties.getEmbeddingTimeoutMs());
         try {
             HttpRequest req = HttpRequest.newBuilder()
-                    .uri(URI.create(endpoint))
+                    .uri(endpointUri)
                     .timeout(Duration.ofMillis(timeoutMs))
                     .header("Content-Type", "application/json")
                     .header(SERVICE_AUTH_HEADER, internalServiceAuthToken)

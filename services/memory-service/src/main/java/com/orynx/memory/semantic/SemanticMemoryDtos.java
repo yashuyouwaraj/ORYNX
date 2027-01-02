@@ -59,8 +59,28 @@ public final class SemanticMemoryDtos {
             long outboxPending,
             long outboxProcessing,
             long outboxFailed,
-            long outboxCompleted
+            long outboxDeadLetter,
+            long outboxCompleted,
+            Long scopedOrgRefId
     ) {
+        public SemanticIndexStatusResponse(
+                boolean semanticEnabled,
+                boolean embeddingProviderAvailable,
+                String embeddingProvider,
+                String embeddingModel,
+                int vectorDimensions,
+                boolean qdrantHealthy,
+                String collectionName,
+                long outboxPending,
+                long outboxProcessing,
+                long outboxFailed,
+                long outboxCompleted
+        ) {
+            this(semanticEnabled, embeddingProviderAvailable, embeddingProvider, embeddingModel,
+                    vectorDimensions, qdrantHealthy, collectionName, outboxPending, outboxProcessing,
+                    outboxFailed, 0L, outboxCompleted, null);
+        }
+
         public SemanticIndexStatusResponse(
                 boolean semanticEnabled,
                 boolean embeddingProviderAvailable,
@@ -74,7 +94,8 @@ public final class SemanticMemoryDtos {
                 long outboxCompleted
         ) {
             this(semanticEnabled, embeddingProviderAvailable, embeddingProvider, embeddingModel,
-                    vectorDimensions, qdrantHealthy, collectionName, outboxPending, 0L, outboxFailed, outboxCompleted);
+                    vectorDimensions, qdrantHealthy, collectionName, outboxPending, 0L, outboxFailed, 0L,
+                    outboxCompleted, null);
         }
     }
 

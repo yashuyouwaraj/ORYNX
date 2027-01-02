@@ -48,6 +48,15 @@ public class MemoryVectorOutboxEntry {
     @Column(name = "last_error", length = 256)
     private String lastError;
 
+    @Column(name = "failure_classification", length = 24)
+    private String failureClassification;
+
+    @Column(name = "dead_lettered_at")
+    private Long deadLetteredAt;
+
+    @Column(name = "replayed_at")
+    private Long replayedAt;
+
     @Column(name = "claimed_by", length = 128)
     private String claimedBy;
 
